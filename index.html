@@ -1051,7 +1051,16 @@ function usageHistoryTitle(q, contestName){
 // Admin -> Curriculum -> Add a whole new book, alongside the normal
 // Beast Academy book for that level); .find would silently return only
 // whichever book happened to come first and drop the other's chapters.
-function chaptersForLevel(level){ return allCurriculum().filter(b=>b.levels.includes(level)).flatMap(b=>b.chapters); }
+// Deduped by chapter code: questions are tagged by code, so the same code
+// listed under two books at one level is one chapter. Without this the
+// session builder treated it as two chapters and added that chapter's
+// questions to a paper twice (real report: "why question 27 repeated and
+// no question 28").
+function chaptersForLevel(level){
+  const seen = new Set();
+  return allCurriculum().filter(b=>b.levels.includes(level)).flatMap(b=>b.chapters)
+    .filter(ch=>{ if(seen.has(ch.code)) return false; seen.add(ch.code); return true; });
+}
 function chaptersForBook(bookId){ return (allCurriculum().find(b=>b.bookId===bookId)?.chapters) || []; }
 function bookIdForChapterCode(code){ return allCurriculum().find(b=>b.chapters.some(c=>c.code===code))?.bookId || ""; }
 function bookSelectOptions(selectedBookId){
@@ -4393,12 +4402,27 @@ function computeSessionBuild(session){
   const papers = []; // {day, slot, key}
   for(let d=1; d<=session.days; d++) for(let s=1; s<=session.slotsPerDay; s++) papers.push({day:d, slot:s, key:paperKey(d,s)});
   const placements = normalizePlacements(session.placements);
-  const usedThisSession = new Set();
+  // A question must never appear twice in ONE paper, whatever the overlap
+  // mode (overlap only ever meant reuse ACROSS a session's papers). Any
+  // repeat already saved in a paper (left behind by the duplicate-chapter
+  // bug fixed in chaptersForLevel()) is cleared here, keeping the first
+  // copy, so the slot shows as empty and "Add more now" refills it with a
+  // different question.
+  const paperUsed = {};
   papers.forEach(p=>{
+    const seen = paperUsed[p.key] = new Set();
     Object.values(placements[p.key]||{}).forEach(byDiff=>{
-      Object.values(byDiff||{}).forEach(arr=>{ arr.forEach(qid=>{ if(qid) usedThisSession.add(qid); }); });
+      ["medium","hard","very_hard"].forEach(d=>{
+        const arr = byDiff[d]||[];
+        for(let i=0; i<arr.length; i++){
+          if(!arr[i]) continue;
+          if(seen.has(arr[i])) arr[i] = null; else seen.add(arr[i]);
+        }
+      });
     });
   });
+  const usedThisSession = new Set();
+  papers.forEach(p=>paperUsed[p.key].forEach(qid=>usedThisSession.add(qid)));
   // A round-less question (reusable/cross-round content, e.g. IQ) is
   // always included regardless of session.round -- only a question
   // carrying a DIFFERENT round's own tag gets excluded.
@@ -4423,10 +4447,12 @@ function computeSessionBuild(session){
         if(slot[occurrence]) return; // already filled -- incremental rebuild skips it
         let pool = eligible.filter(q=>q.unit===ch.code && q.difficulty===diff);
         if(session.overlapMode!=="overlapping") pool = pool.filter(q=>!usedThisSession.has(q.id));
+        pool = pool.filter(q=>!paperUsed[p.key].has(q.id));
         if(pool.length===0){ shortfalls.push({day:p.day, slot:p.slot, unit:ch.code, difficulty:diff}); return; }
         const picked = pool[Math.floor(Math.random()*pool.length)];
         slot[occurrence] = picked.id;
         usedThisSession.add(picked.id);
+        paperUsed[p.key].add(picked.id);
         newlyPlaced.push({questionId:picked.id, day:p.day, slot:p.slot});
       });
     });
@@ -4437,9 +4463,10 @@ function computeSessionBuild(session){
   const paperQuestionIds = {};
   papers.forEach(p=>{
     const ids = [];
+    const added = new Set();
     chapters.forEach(ch=>{
       ["medium","hard","very_hard"].forEach(diff=>{
-        toDiffArray(placements[p.key]?.[ch.code]?.[diff]).forEach(qid=>{ if(qid) ids.push(qid); });
+        toDiffArray(placements[p.key]?.[ch.code]?.[diff]).forEach(qid=>{ if(qid && !added.has(qid)){ added.add(qid); ids.push(qid); } });
       });
     });
     paperQuestionIds[p.key] = ids;
@@ -4964,6 +4991,23 @@ function openSessionForm(){
   });
 }
 
+// Papers whose SAVED question list doesn't match what the session's
+// placements derive to -- e.g. a question listed twice, left behind by the
+// duplicate-chapter bug fixed in chaptersForLevel(). Compared as sets
+// (plus length and repeats), never by order, so a paper reordered by hand
+// in Edit is not flagged. A stale paper keeps the session out of
+// "Complete" so "Add more now" shows and rewrites the list cleanly.
+function sessionStalePaperKeys(session, freshBuild){
+  return freshBuild.papers.filter(p=>{
+    const c = contests.find(x=>x.id===(session.contestIds||{})[p.key]);
+    if(!c) return false;
+    const stored = c.questionIds||[];
+    const derived = freshBuild.paperQuestionIds[p.key]||[];
+    if(stored.length!==derived.length || new Set(stored).size!==stored.length) return true;
+    const set = new Set(derived);
+    return stored.some(id=>!set.has(id));
+  }).map(p=>p.key);
+}
 function openSessionResultsView(session){
   const root = document.getElementById("modal-root");
   const papers = [];
@@ -4992,7 +5036,8 @@ function openSessionResultsView(session){
   // (wrong) belief nothing was left to do. True completeness requires the
   // dry run to find NOTHING left to place at all -- both shortfalls AND
   // newlyPlaced empty.
-  const isComplete = freshBuild.shortfalls.length===0 && freshBuild.newlyPlaced.length===0;
+  const staleKeys = new Set(sessionStalePaperKeys(session, freshBuild));
+  const isComplete = freshBuild.shortfalls.length===0 && freshBuild.newlyPlaced.length===0 && staleKeys.size===0;
   const shortfallsByKey = {};
   freshBuild.shortfalls.forEach(sf=>{ const k=paperKey(sf.day,sf.slot); (shortfallsByKey[k]=shortfallsByKey[k]||[]).push(sf); });
   // Per-paper count of slots the dry run found eligible content for but
@@ -5020,7 +5065,7 @@ function openSessionResultsView(session){
             const extra = extraCounts[`${x.unit}|${x.difficulty}`]||0;
             return `${escapeHtml(chapterLabel(x.unit))} (${DIFFS.find(d=>d.v===x.difficulty)?.l||x.difficulty}) — <span style="${n>0?"color:var(--red); font-weight:700;":""}">${n} eligible available</span>${extra>0?` <span class="hint" style="color:var(--gold);">(+${extra} more in other rounds)</span>`:""}`;
           }).join(", ")}</div>
-          ${sf.some(x=>(liveCounts[`${x.unit}|${x.difficulty}`]||0)>0) ? `<div class="hint" style="margin-top:2px;">⚠ Some of these show eligible questions available but still unfilled — click "Add more now" below to pick them up.</div>` : sf.some(x=>(extraCounts[`${x.unit}|${x.difficulty}`]||0)>0) ? `<div class="hint" style="margin-top:2px;">None in <b>${escapeHtml(session.round)}</b> yet, but other rounds already have some — use "Also fill from other rounds" below if you want to pull them in for this one fill.</div>` : `<div class="hint" style="margin-top:2px;">No eligible question exists yet for any of these — lock a question matching that exact chapter, difficulty, and PMC level (${escapeHtml(session.pmcType)}) to fill it.</div>`}` : readyForPaper>0 ? `<div class="hint" style="color:var(--red); font-weight:700; margin-top:4px;">⚡ ${readyForPaper} question(s) eligible but not yet added — click "Add more now" below to commit them.</div>` : `<div class="hint" style="color:var(--accent); margin-top:4px;">Complete</div>`}
+          ${sf.some(x=>(liveCounts[`${x.unit}|${x.difficulty}`]||0)>0) ? `<div class="hint" style="margin-top:2px;">⚠ Some of these show eligible questions available but still unfilled — click "Add more now" below to pick them up.</div>` : sf.some(x=>(extraCounts[`${x.unit}|${x.difficulty}`]||0)>0) ? `<div class="hint" style="margin-top:2px;">None in <b>${escapeHtml(session.round)}</b> yet, but other rounds already have some — use "Also fill from other rounds" below if you want to pull them in for this one fill.</div>` : `<div class="hint" style="margin-top:2px;">No eligible question exists yet for any of these — lock a question matching that exact chapter, difficulty, and PMC level (${escapeHtml(session.pmcType)}) to fill it.</div>`}` : readyForPaper>0 ? `<div class="hint" style="color:var(--red); font-weight:700; margin-top:4px;">⚡ ${readyForPaper} question(s) eligible but not yet added — click "Add more now" below to commit them.</div>` : staleKeys.has(p.key) ? `<div class="hint" style="color:var(--red); font-weight:700; margin-top:4px;">⚠ This paper's saved list is out of date (e.g. a question appears twice) — click "Add more now" below to fix it.</div>` : `<div class="hint" style="color:var(--accent); margin-top:4px;">Complete</div>`}
           ${c ? `<div style="margin-top:8px; display:flex; gap:6px;">
             <button type="button" class="btn small" data-sr-edit="${c.id}">Edit</button>
             <button type="button" class="btn small" data-sr-print="${c.id}">Print / Export PDF</button>
@@ -5183,10 +5228,12 @@ function renderContests(){
           // newlyPlaced empty. A paper counts as "still short" for the
           // N/M papers-complete readout the same way -- either a genuine
           // shortfall or something still waiting to be committed.
-          const isComplete = freshBuild.shortfalls.length===0 && freshBuild.newlyPlaced.length===0;
+          const staleKeys = sessionStalePaperKeys(s, freshBuild);
+          const isComplete = freshBuild.shortfalls.length===0 && freshBuild.newlyPlaced.length===0 && staleKeys.length===0;
           const shortPapers = new Set([
             ...freshBuild.shortfalls.map(sf=>paperKey(sf.day,sf.slot)),
             ...freshBuild.newlyPlaced.map(np=>paperKey(np.day,np.slot)),
+            ...staleKeys,
           ]).size;
           const completePapers = totalPapers-shortPapers;
           // Real request (Nov 2026, "when more question are ready let it
@@ -7109,9 +7156,11 @@ function renderQuilgoBody(){
     const idx = opts.findIndex(o=>o.id===getCorrectOptionId(q));
     return idx>=0 ? String.fromCharCode(65+idx) : "?";
   };
-  const row = (q)=>{
+  // Numbered by POSITION in the paper, not qs.indexOf(q) -- if a question
+  // appears twice, indexOf returned the first position for both copies
+  // (real report: "why question 27 repeated and no question 28").
+  const row = ({q, num})=>{
     const info = uploadStatus[q.id];
-    const num = qs.indexOf(q)+1;
     return `
     <div class="progress-card" style="display:flex; align-items:center; gap:12px;">
       <span class="mono" style="width:26px; flex:0 0 auto;">${num}.</span>
@@ -7127,8 +7176,12 @@ function renderQuilgoBody(){
         : `<button class="btn small primary" data-mark="${q.id}">Mark uploaded</button>`}
     </div>`;
   };
-  const pending = qs.filter(q=>!uploadStatus[q.id]);
-  const done = qs.filter(q=>uploadStatus[q.id]);
+  const items = qs.map((q,i)=>({q, num:i+1}));
+  const pending = items.filter(t=>!uploadStatus[t.q.id]);
+  const done = items.filter(t=>uploadStatus[t.q.id]);
+  const repeats = [];
+  const firstPos = {};
+  items.forEach(t=>{ if(firstPos[t.q.id]) repeats.push(`Q${firstPos[t.q.id]} = Q${t.num}`); else firstPos[t.q.id] = t.num; });
   const paperLabel = c.contestLevel ? `${c.contestLevel} — Day ${c.day}, Slot ${c.slot} — ${escapeHtml(c.name)}` : escapeHtml(c.name);
   body.innerHTML = `
     <div class="section-label" style="margin-top:0;">${paperLabel}</div>
@@ -7136,7 +7189,8 @@ function renderQuilgoBody(){
     ${c.quilgoComplete
       ? `<div class="progress-card" style="border-color:var(--accent);"><span class="pill status-uploaded">Complete</span> <span class="hint">This contest's upload work is marked done.</span></div>`
       : isAdminUser ? `<button class="btn small" id="quilgo-mark-complete" style="margin-bottom:14px;" ${pending.length>0?`disabled title="${pending.length} question${pending.length===1?"":"s"} still pending upload"`:""}>Mark this contest's upload complete</button>` : ""}
-    ${pending.length>0 ? `<div class="callout">Up next: <b>${qs.indexOf(pending[0])+1}. ${escapeHtml(pending[0].titleEn||"Untitled")}</b></div>` : ""}
+    ${repeats.length ? `<div class="callout warn">⚠ The same question appears more than once in this paper (${repeats.join(", ")}). ${c.sessionId ? `An admin can fix it from the Contests tab: click "Add more now" on this paper's session and the repeat is replaced with a different question.` : `An admin can fix it by editing this paper in the Contests tab.`} Don't upload the repeat until then.</div>` : ""}
+    ${pending.length>0 ? `<div class="callout">Up next: <b>${pending[0].num}. ${escapeHtml(pending[0].q.titleEn||"Untitled")}</b></div>` : ""}
     ${qs.length>0 ? `
     <details>
       <summary class="section-label" style="cursor:pointer; display:inline-block; margin-top:0;">Answer key (${qs.length})</summary>
