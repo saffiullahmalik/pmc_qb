@@ -3515,28 +3515,139 @@ function flattenMathToImages(root){
   });
   return Promise.all(imgs.map(img=>img.decode().catch(()=>{})));
 }
-async function downloadQuestionImage(q, config={includeQuestion:true, includeOptions:true, includeAnswer:false}){
-  if(!window.html2canvas){ toast("Still loading — try again in a second"); return; }
+// Renders one question exactly as it's exported (off-screen, MathJax
+// flattened to images) and returns the canvas. Shared by the single
+// "Download image…" button and the Upload tab's "Download all as ZIP", so
+// the two can never produce different-looking images.
+async function renderQuestionCanvas(q, config){
   const node = document.createElement("div");
   node.style.cssText = "position:fixed; left:-9999px; top:0; width:800px; background:#fff; color:#161b19; padding:16px;";
   node.innerHTML = questionPreviewHtml(q, config);
   document.body.appendChild(node);
-  if(window.MathJax?.typesetPromise) await window.MathJax.typesetPromise([node]).catch(()=>{});
-  await flattenMathToImages(node);
   try{
-    const canvas = await window.html2canvas(node, {scale:2, backgroundColor:"#ffffff"});
-    // Suffix the filename with what's actually in it -- downloading the
-    // question and options separately shouldn't have both save over the
-    // same "question_name.png" and silently clobber each other.
-    const part = config.includeQuestion && config.includeOptions ? "" :
-      config.includeQuestion ? "_question" : config.includeOptions ? "_options" : "";
-    const base = config.filenameBase || (q.titleEn||"question").replace(/[^a-z0-9]+/gi,"_").toLowerCase();
+    if(window.MathJax?.typesetPromise) await window.MathJax.typesetPromise([node]).catch(()=>{});
+    await flattenMathToImages(node);
+    return await window.html2canvas(node, {scale:2, backgroundColor:"#ffffff"});
+  }finally{ node.remove(); }
+}
+// Suffix the filename with what's actually in it -- downloading the
+// question and options separately shouldn't have both save over the
+// same "question_name.png" and silently clobber each other.
+function questionImageFilename(q, config){
+  const part = config.includeQuestion && config.includeOptions ? "" :
+    config.includeQuestion ? "_question" : config.includeOptions ? "_options" : "";
+  const base = config.filenameBase || (q.titleEn||"question").replace(/[^a-z0-9]+/gi,"_").toLowerCase();
+  return base+part+(config.includeAnswer?"_answer":"")+".png";
+}
+async function downloadQuestionImage(q, config={includeQuestion:true, includeOptions:true, includeAnswer:false}){
+  if(!window.html2canvas){ toast("Still loading — try again in a second"); return; }
+  try{
+    const canvas = await renderQuestionCanvas(q, config);
     const a = document.createElement("a");
-    a.download = base+part+(config.includeAnswer?"_answer":"")+".png";
+    a.download = questionImageFilename(q, config);
     a.href = canvas.toDataURL("image/png");
     a.click();
   }catch(err){ console.error(err); toast("Couldn't generate image"); }
-  finally{ node.remove(); }
+}
+// JSZip is loaded only the first time someone downloads a whole paper as a
+// ZIP, not on every page load (most sessions never need it).
+let jszipLoading = null;
+function loadJSZip(){
+  if(window.JSZip) return Promise.resolve(window.JSZip);
+  if(!jszipLoading){
+    jszipLoading = new Promise((resolve, reject)=>{
+      const s = document.createElement("script");
+      s.src = "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js";
+      s.onload = ()=>resolve(window.JSZip);
+      s.onerror = ()=>{ jszipLoading = null; reject(new Error("Couldn't load the ZIP library")); };
+      document.head.appendChild(s);
+    });
+  }
+  return jszipLoading;
+}
+// Upload tab "Download all as ZIP" (Nov 2026, real request: "download all
+// images in zip file of contest... at once"). Same images and the same
+// filenames (paperFilenameBase() + _question/_options suffix) the per-row
+// button produces, rendered one after another into one ZIP, so files land
+// in paper order. A question that fails to render is skipped and reported
+// rather than aborting the whole paper.
+function openPaperZipPopup(c, qs, uploadStatus){
+  const root = document.getElementById("confirm-root");
+  const pendingCount = qs.filter(q=>!uploadStatus[q.id]).length;
+  root.innerHTML = `
+    <div class="overlay" id="zip-ov" style="z-index:210;">
+      <div class="gate-card" style="width:min(400px,92vw); text-align:left;">
+        <h2 style="margin-top:0; font-size:15px;">Download all as ZIP</h2>
+        <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin-bottom:8px;"><input type="radio" name="zip-mode" value="together" checked/> Question and options in one image</label>
+        <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin-bottom:12px;"><input type="radio" name="zip-mode" value="separate"/> Question and options as separate images</label>
+        <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin-bottom:12px;"><input type="checkbox" id="zip-pending" ${pendingCount===0?"disabled":""}/> Only questions not uploaded yet (${pendingCount})</label>
+        <p class="hint" style="margin:0 0 14px;">No answers are included — these are the student-facing images. Keep this tab open while it builds.</p>
+        <div id="zip-progress" class="hint" style="margin:0 0 12px; display:none;"></div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn ghost" id="zip-cancel" style="flex:1; justify-content:center;">Cancel</button>
+          <button class="btn primary" id="zip-go" style="flex:1; justify-content:center;">Download ZIP</button>
+        </div>
+      </div>
+    </div>`;
+  let running = false, cancelled = false;
+  const close = ()=>{ root.innerHTML = ""; };
+  document.getElementById("zip-cancel").addEventListener("click", ()=>{ if(running) cancelled = true; else close(); });
+  document.getElementById("zip-ov").addEventListener("click", e=>{ if(e.target.id==="zip-ov" && !running) close(); });
+  document.getElementById("zip-go").addEventListener("click", async ()=>{
+    if(!window.html2canvas){ toast("Still loading — try again in a second"); return; }
+    const separate = root.querySelector('input[name="zip-mode"]:checked').value==="separate";
+    const onlyPending = document.getElementById("zip-pending").checked;
+    const targets = qs.map((q,i)=>({q, num:i+1})).filter(t=>!onlyPending || !uploadStatus[t.q.id]);
+    if(targets.length===0){ toast("Nothing to download"); return; }
+    const configs = separate
+      ? [{includeQuestion:true, includeOptions:false}, {includeQuestion:false, includeOptions:true}]
+      : [{includeQuestion:true, includeOptions:true}];
+    const goBtn = document.getElementById("zip-go");
+    const progress = document.getElementById("zip-progress");
+    running = true; goBtn.disabled = true;
+    root.querySelectorAll("input").forEach(i=>i.disabled = true);
+    document.getElementById("zip-cancel").textContent = "Stop";
+    progress.style.display = "block";
+    const failed = [];
+    try{
+      progress.textContent = "Loading…";
+      const JSZip = await loadJSZip();
+      const zip = new JSZip();
+      for(let i=0; i<targets.length; i++){
+        if(cancelled) break;
+        const {q, num} = targets[i];
+        progress.textContent = `Preparing image ${i+1} of ${targets.length}…`;
+        try{
+          for(const base of configs){
+            const config = {...base, includeAnswer:false, filenameBase:paperFilenameBase(c, num)};
+            const canvas = await renderQuestionCanvas(q, config);
+            const blob = await new Promise(res=>canvas.toBlob(res, "image/png"));
+            if(!blob) throw new Error("empty image");
+            zip.file(questionImageFilename(q, config), blob);
+          }
+        }catch(err){ console.error(err); failed.push(num); }
+      }
+      if(cancelled){ toast("Stopped — nothing downloaded"); close(); return; }
+      progress.textContent = "Zipping…";
+      const out = await zip.generateAsync({type:"blob"});
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(out);
+      a.download = [c.name, c.day!=null?`Day${c.day}`:"", c.slot!=null?`Slot${c.slot}`:""].filter(Boolean).join(" ").replace(/[^a-z0-9]+/gi,"_").replace(/^_+|_+$/g,"").toLowerCase()+".zip";
+      a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href), 10000);
+      logActivity("paper_zip_downloaded", `Downloaded ${targets.length-failed.length} image(s) as ZIP for "${c.name}"`, c.id);
+      toast(failed.length ? `ZIP downloaded — couldn't render Q${failed.join(", Q")}; download those one by one` : `ZIP downloaded (${targets.length} question${targets.length===1?"":"s"})`);
+      close();
+    }catch(err){
+      console.error(err);
+      toast(err.message||"Couldn't build ZIP");
+      running = false; goBtn.disabled = false;
+      root.querySelectorAll('input[name="zip-mode"]').forEach(i=>i.disabled = false);
+      document.getElementById("zip-pending").disabled = pendingCount===0;
+      document.getElementById("zip-cancel").textContent = "Cancel";
+      progress.textContent = "";
+    }
+  });
 }
 
 // Reviewer solves the question blind (revealAnswer:false hides the ✓
@@ -6906,6 +7017,7 @@ function renderQuilgoBody(){
   const paperLabel = c.contestLevel ? `${c.contestLevel} — Day ${c.day}, Slot ${c.slot} — ${escapeHtml(c.name)}` : escapeHtml(c.name);
   body.innerHTML = `
     <div class="section-label" style="margin-top:0;">${paperLabel}</div>
+    ${qs.length>0 ? `<button class="btn small" id="quilgo-zip" style="margin-bottom:12px;">⬇ Download all as ZIP (${qs.length})</button>` : ""}
     ${c.quilgoComplete
       ? `<div class="progress-card" style="border-color:var(--accent);"><span class="pill status-uploaded">Complete</span> <span class="hint">This contest's upload work is marked done.</span></div>`
       : isAdminUser ? `<button class="btn small" id="quilgo-mark-complete" style="margin-bottom:14px;" ${pending.length>0?`disabled title="${pending.length} question${pending.length===1?"":"s"} still pending upload"`:""}>Mark this contest's upload complete</button>` : ""}
@@ -6930,6 +7042,7 @@ function renderQuilgoBody(){
     }
     catch(err){ toast("Couldn't update contest"); }
   });
+  document.getElementById("quilgo-zip")?.addEventListener("click", ()=>openPaperZipPopup(c, qs, uploadStatus));
   body.querySelectorAll("[data-dl]").forEach(b=>b.addEventListener("click", ()=>{
     const q = questions.find(x=>x.id===b.dataset.dl);
     if(q) openDownloadOptionsPopup(q, {showAnswerOption:false, filenameBase:paperFilenameBase(c, b.dataset.dlNum)});
