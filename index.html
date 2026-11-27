@@ -3565,85 +3565,197 @@ function loadJSZip(){
   }
   return jszipLoading;
 }
-// Upload tab "Download all as ZIP" (Nov 2026, real request: "download all
-// images in zip file of contest... at once"). Same images and the same
-// filenames (paperFilenameBase() + _question/_options suffix) the per-row
-// button produces, rendered one after another into one ZIP, so files land
-// in paper order. A question that fails to render is skipped and reported
-// rather than aborting the whole paper.
-function openPaperZipPopup(c, qs, uploadStatus){
+// Upload tab ZIP downloads (Nov 2026). Real requests: "download all images
+// in zip file of contest... at once", then "option to add one image of
+// short answer key in zip" and "download all pmc4 5 6 7 which are built
+// under same name at once or separately". One engine serves both the
+// per-paper button and the bulk "Download a whole round" button: every
+// image is rendered by renderQuestionCanvas() and named by
+// questionImageFilename() + paperFilenameBase(), so ZIP contents are
+// identical to the per-row download. A question that fails to render is
+// skipped and reported rather than aborting the run.
+function correctOptionLetter(q){
+  const idx = getQuestionOptions(q).findIndex(o=>o.id===getCorrectOptionId(q));
+  return idx>=0 ? String.fromCharCode(65+idx) : "?";
+}
+function paperQuestions(c){
+  return (c.questionIds||[]).map(id=>questions.find(q=>q.id===id)).filter(Boolean);
+}
+function paperZipBase(c){
+  return [c.name, c.day!=null?`Day${c.day}`:"", c.slot!=null?`Slot${c.slot}`:""].filter(Boolean).join(" ")
+    .replace(/[^a-z0-9]+/gi,"_").replace(/^_+|_+$/g,"").toLowerCase();
+}
+// The "round" a paper belongs to, for grouping papers across PMC
+// categories: its session's name (or, for a hand-built paper, its header
+// text) with any trailing " — PMC-N" stripped, so "PMC Fall 2026 R2 —
+// PMC-4" and "... — PMC-7" fall under one "PMC Fall 2026 R2".
+function paperRoundGroup(c){
+  const s = c.sessionId ? contestSessions.find(x=>x.id===c.sessionId) : null;
+  const raw = s?.name || c.headerText || c.name || "Other";
+  return raw.replace(/\s*[—–-]\s*PMC-\d+\s*$/i, "").trim() || "Other";
+}
+// One answer-key image per paper: Q-number → correct letter, covering the
+// WHOLE paper (an uploader needs every answer to set in Quilgo, even if
+// only some images are being downloaded). Staff-only content, kept in its
+// own clearly named file, never mixed into a question image.
+async function renderAnswerKeyCanvas(c, qs){
+  const node = document.createElement("div");
+  node.style.cssText = "position:fixed; left:-9999px; top:0; width:800px; background:#fff; color:#161b19; padding:24px; font-family:'Public Sans',sans-serif;";
+  const heading = c.contestLevel ? `${c.contestLevel} · Day ${c.day} · Slot ${c.slot}` : "";
+  node.innerHTML = `
+    <div style="font-size:20px; font-weight:700; margin-bottom:4px;">Answer key${heading?` — ${escapeHtml(heading)}`:""}</div>
+    <div style="font-size:13px; color:#555; margin-bottom:16px;">${escapeHtml(c.name)} · ${qs.length} question${qs.length===1?"":"s"}</div>
+    <div style="display:grid; grid-template-columns:repeat(5,1fr); gap:8px 12px; font-size:16px;">
+      ${qs.map((q,i)=>`<div style="border:1px solid #ddd; border-radius:6px; padding:6px 10px;"><b>Q${i+1}.</b> <span style="font-family:'IBM Plex Mono',monospace; font-weight:700;">${correctOptionLetter(q)}</span></div>`).join("")}
+    </div>`;
+  document.body.appendChild(node);
+  try{ return await window.html2canvas(node, {scale:2, backgroundColor:"#ffffff"}); }
+  finally{ node.remove(); }
+}
+const canvasToBlob = canvas=>new Promise((res, rej)=>canvas.toBlob(b=>b?res(b):rej(new Error("empty image")), "image/png"));
+function downloadBlob(blob, filename){
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 10000);
+}
+// Adds one paper's images (and optionally its answer key) to `target` (a
+// JSZip instance or folder). Returns the question numbers that failed.
+async function addPaperToZip(target, c, opts, onImage, isCancelled){
+  const qs = paperQuestions(c);
+  const status = c.uploadStatus || {};
+  const items = qs.map((q,i)=>({q, num:i+1})).filter(t=>!opts.onlyPending || !status[t.q.id]);
+  const configs = opts.separate
+    ? [{includeQuestion:true, includeOptions:false}, {includeQuestion:false, includeOptions:true}]
+    : [{includeQuestion:true, includeOptions:true}];
+  const failed = [];
+  for(let i=0; i<items.length; i++){
+    if(isCancelled()) return failed;
+    const {q, num} = items[i];
+    onImage(i+1, items.length);
+    try{
+      for(const base of configs){
+        const config = {...base, includeAnswer:false, filenameBase:paperFilenameBase(c, num)};
+        target.file(questionImageFilename(q, config), await canvasToBlob(await renderQuestionCanvas(q, config)));
+      }
+    }catch(err){ console.error(err); failed.push(num); }
+  }
+  if(opts.answerKey && qs.length && !isCancelled()){
+    try{ target.file(`${paperZipBase(c)}_answer_key.png`, await canvasToBlob(await renderAnswerKeyCanvas(c, qs))); }
+    catch(err){ console.error(err); failed.push("answer key"); }
+  }
+  return failed;
+}
+// `fixedPapers` set → per-paper popup for exactly those papers. Omitted →
+// bulk popup: pick a round group and which PMC categories, and whether to
+// get one ZIP (a folder per paper) or a separate ZIP per paper.
+function openPaperZipPopup(fixedPapers){
   const root = document.getElementById("confirm-root");
-  const pendingCount = qs.filter(q=>!uploadStatus[q.id]).length;
+  const bulk = !fixedPapers;
+  const pool = bulk ? activeContests().filter(c=>paperQuestions(c).length>0) : fixedPapers;
+  if(pool.length===0){ toast("No papers with questions to download"); return; }
+  const groups = Array.from(new Set(pool.map(paperRoundGroup))).sort();
+  const radio = (name, value, label, checked)=>`<label style="display:flex; align-items:center; gap:8px; font-weight:400; margin-bottom:6px;"><input type="radio" name="${name}" value="${value}" ${checked?"checked":""}/> ${label}</label>`;
   root.innerHTML = `
     <div class="overlay" id="zip-ov" style="z-index:210;">
-      <div class="gate-card" style="width:min(400px,92vw); text-align:left;">
-        <h2 style="margin-top:0; font-size:15px;">Download all as ZIP</h2>
-        <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin-bottom:8px;"><input type="radio" name="zip-mode" value="together" checked/> Question and options in one image</label>
-        <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin-bottom:12px;"><input type="radio" name="zip-mode" value="separate"/> Question and options as separate images</label>
-        <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin-bottom:12px;"><input type="checkbox" id="zip-pending" ${pendingCount===0?"disabled":""}/> Only questions not uploaded yet (${pendingCount})</label>
-        <p class="hint" style="margin:0 0 14px;">No answers are included — these are the student-facing images. Keep this tab open while it builds.</p>
+      <div class="gate-card" style="width:min(440px,92vw); text-align:left; max-height:88vh; overflow:auto;">
+        <h2 style="margin-top:0; font-size:15px;">${bulk ? "Download a whole round as ZIP" : "Download all as ZIP"}</h2>
+        ${bulk ? `
+        <div class="field" style="margin:0 0 10px;"><label>Round</label>
+          <select id="zip-group">${groups.map(g=>`<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join("")}</select></div>
+        <div style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom:6px;" id="zip-levels">
+          ${LEVELS.map(l=>`<label style="display:flex; align-items:center; gap:6px; font-weight:400;"><input type="checkbox" data-zip-level="${l}" checked/> ${l}</label>`).join("")}
+        </div>
+        <div id="zip-summary" class="hint" style="margin-bottom:12px;"></div>
+        <div style="font-weight:600; font-size:12.5px; margin-bottom:4px;">Packaging</div>
+        ${radio("zip-pack","one","One ZIP, with a folder per paper",true)}
+        ${radio("zip-pack","each","A separate ZIP for each paper",false)}
+        <div style="height:8px;"></div>` : ""}
+        <div style="font-weight:600; font-size:12.5px; margin-bottom:4px;">Images</div>
+        ${radio("zip-mode","together","Question and options in one image",true)}
+        ${radio("zip-mode","separate","Question and options as separate images",false)}
+        <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin:10px 0 6px;"><input type="checkbox" id="zip-key" checked/> Add an answer key image (Q1 → B, Q2 → D, …)</label>
+        <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin-bottom:12px;"><input type="checkbox" id="zip-pending"/> Only questions not uploaded yet</label>
+        <p class="hint" style="margin:0 0 12px;">Question images never show the answer; the answer key is its own file. Keep this tab open while it builds.${bulk?" With separate ZIPs your browser may ask once to allow several downloads.":""}</p>
         <div id="zip-progress" class="hint" style="margin:0 0 12px; display:none;"></div>
         <div style="display:flex; gap:8px;">
           <button class="btn ghost" id="zip-cancel" style="flex:1; justify-content:center;">Cancel</button>
-          <button class="btn primary" id="zip-go" style="flex:1; justify-content:center;">Download ZIP</button>
+          <button class="btn primary" id="zip-go" style="flex:1; justify-content:center;">Download</button>
         </div>
       </div>
     </div>`;
+  const selectedPapers = ()=>{
+    if(!bulk) return pool;
+    const g = document.getElementById("zip-group").value;
+    const levels = new Set(Array.from(root.querySelectorAll("[data-zip-level]:checked")).map(b=>b.dataset.zipLevel));
+    return pool.filter(c=>paperRoundGroup(c)===g && levels.has(c.contestLevel))
+      .sort((a,b)=>(a.contestLevel||"").localeCompare(b.contestLevel||"") || (a.day-b.day) || (a.slot-b.slot));
+  };
+  const updateSummary = ()=>{
+    if(!bulk) return;
+    const ps = selectedPapers();
+    const n = ps.reduce((t,c)=>t+paperQuestions(c).length, 0);
+    document.getElementById("zip-summary").textContent = ps.length ? `${ps.length} paper${ps.length===1?"":"s"} · ${n} question${n===1?"":"s"}` : "No papers match — pick another round or tick a category.";
+  };
+  updateSummary();
+  root.querySelectorAll("#zip-group, [data-zip-level]").forEach(el=>el.addEventListener("change", updateSummary));
   let running = false, cancelled = false;
   const close = ()=>{ root.innerHTML = ""; };
   document.getElementById("zip-cancel").addEventListener("click", ()=>{ if(running) cancelled = true; else close(); });
   document.getElementById("zip-ov").addEventListener("click", e=>{ if(e.target.id==="zip-ov" && !running) close(); });
   document.getElementById("zip-go").addEventListener("click", async ()=>{
     if(!window.html2canvas){ toast("Still loading — try again in a second"); return; }
-    const separate = root.querySelector('input[name="zip-mode"]:checked').value==="separate";
-    const onlyPending = document.getElementById("zip-pending").checked;
-    const targets = qs.map((q,i)=>({q, num:i+1})).filter(t=>!onlyPending || !uploadStatus[t.q.id]);
-    if(targets.length===0){ toast("Nothing to download"); return; }
-    const configs = separate
-      ? [{includeQuestion:true, includeOptions:false}, {includeQuestion:false, includeOptions:true}]
-      : [{includeQuestion:true, includeOptions:true}];
-    const goBtn = document.getElementById("zip-go");
+    const papers = selectedPapers();
+    if(papers.length===0){ toast("Nothing to download"); return; }
+    const opts = {
+      separate: root.querySelector('input[name="zip-mode"]:checked').value==="separate",
+      answerKey: document.getElementById("zip-key").checked,
+      onlyPending: document.getElementById("zip-pending").checked,
+    };
+    const eachZip = bulk && root.querySelector('input[name="zip-pack"]:checked').value==="each";
     const progress = document.getElementById("zip-progress");
-    running = true; goBtn.disabled = true;
-    root.querySelectorAll("input").forEach(i=>i.disabled = true);
+    running = true;
+    document.getElementById("zip-go").disabled = true;
+    root.querySelectorAll("input, select").forEach(i=>i.disabled = true);
     document.getElementById("zip-cancel").textContent = "Stop";
     progress.style.display = "block";
-    const failed = [];
+    const failures = [];
     try{
       progress.textContent = "Loading…";
       const JSZip = await loadJSZip();
-      const zip = new JSZip();
-      for(let i=0; i<targets.length; i++){
+      let zip = eachZip ? null : new JSZip();
+      let downloaded = 0;
+      for(let p=0; p<papers.length; p++){
         if(cancelled) break;
-        const {q, num} = targets[i];
-        progress.textContent = `Preparing image ${i+1} of ${targets.length}…`;
-        try{
-          for(const base of configs){
-            const config = {...base, includeAnswer:false, filenameBase:paperFilenameBase(c, num)};
-            const canvas = await renderQuestionCanvas(q, config);
-            const blob = await new Promise(res=>canvas.toBlob(res, "image/png"));
-            if(!blob) throw new Error("empty image");
-            zip.file(questionImageFilename(q, config), blob);
-          }
-        }catch(err){ console.error(err); failed.push(num); }
+        const c = papers[p];
+        if(eachZip) zip = new JSZip();
+        const target = (bulk && !eachZip) ? zip.folder(paperZipBase(c)) : zip;
+        const label = papers.length>1 ? `Paper ${p+1} of ${papers.length} (${c.contestLevel||""} D${c.day??"-"} S${c.slot??"-"}) · ` : "";
+        const failed = await addPaperToZip(target, c, opts, (i,n)=>{ progress.textContent = `${label}image ${i} of ${n}…`; }, ()=>cancelled);
+        if(failed.length) failures.push(`${papers.length>1?`${c.contestLevel||c.name} D${c.day} S${c.slot}: `:""}${failed.map(f=>typeof f==="number"?"Q"+f:f).join(", ")}`);
+        if(eachZip && !cancelled){
+          progress.textContent = `${label}zipping…`;
+          downloadBlob(await zip.generateAsync({type:"blob"}), paperZipBase(c)+".zip");
+          downloaded++;
+        }
       }
-      if(cancelled){ toast("Stopped — nothing downloaded"); close(); return; }
-      progress.textContent = "Zipping…";
-      const out = await zip.generateAsync({type:"blob"});
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(out);
-      a.download = [c.name, c.day!=null?`Day${c.day}`:"", c.slot!=null?`Slot${c.slot}`:""].filter(Boolean).join(" ").replace(/[^a-z0-9]+/gi,"_").replace(/^_+|_+$/g,"").toLowerCase()+".zip";
-      a.click();
-      setTimeout(()=>URL.revokeObjectURL(a.href), 10000);
-      logActivity("paper_zip_downloaded", `Downloaded ${targets.length-failed.length} image(s) as ZIP for "${c.name}"`, c.id);
-      toast(failed.length ? `ZIP downloaded — couldn't render Q${failed.join(", Q")}; download those one by one` : `ZIP downloaded (${targets.length} question${targets.length===1?"":"s"})`);
+      if(!eachZip && !cancelled){
+        progress.textContent = "Zipping…";
+        const name = bulk ? `${document.getElementById("zip-group").value}`.replace(/[^a-z0-9]+/gi,"_").replace(/^_+|_+$/g,"").toLowerCase()+"_all_papers.zip" : paperZipBase(papers[0])+".zip";
+        downloadBlob(await zip.generateAsync({type:"blob"}), name);
+        downloaded = papers.length;
+      }
+      logActivity("paper_zip_downloaded", `Downloaded ${downloaded} paper(s) as ZIP${cancelled?" (stopped early)":""}: ${papers.slice(0,downloaded).map(c=>c.name).join("; ")}`, papers.length===1?papers[0].id:null);
+      if(cancelled) toast(downloaded ? `Stopped — ${downloaded} ZIP(s) already downloaded` : "Stopped — nothing downloaded");
+      else toast(failures.length ? `Downloaded — couldn't render: ${failures.join(" | ")}. Download those one by one.` : `Downloaded ${papers.length} paper${papers.length===1?"":"s"}`);
       close();
     }catch(err){
       console.error(err);
       toast(err.message||"Couldn't build ZIP");
-      running = false; goBtn.disabled = false;
-      root.querySelectorAll('input[name="zip-mode"]').forEach(i=>i.disabled = false);
-      document.getElementById("zip-pending").disabled = pendingCount===0;
+      running = false;
+      document.getElementById("zip-go").disabled = false;
+      root.querySelectorAll("input, select").forEach(i=>i.disabled = false);
       document.getElementById("zip-cancel").textContent = "Cancel";
       progress.textContent = "";
     }
@@ -6883,7 +6995,9 @@ function renderQuilgo(){
 
   const prog = uploadProgressStats();
   main.innerHTML = `
-    <div class="pagehead"><h1>Upload</h1></div>
+    <div class="pagehead"><h1>Upload</h1>
+      ${dataReady.contests && withMeta.length ? `<button class="btn" id="quilgo-zip-round" title="Download every paper of a round (PMC-4/5/6/7) at once, as one ZIP or a ZIP per paper">⬇ Download a whole round</button>` : ""}
+    </div>
     <p class="desc">Pick the category, day, and slot to land on one paper, download each question, and mark it uploaded once it's live.</p>
     ${!dataReady.contests ? loadingState("Loading upload progress…") : `
     <div class="section-label" style="margin-top:0;">Upload progress</div>
@@ -6949,6 +7063,7 @@ function renderQuilgo(){
     ${matches.length>1 ? `<div class="callout warn">More than one contest matches ${quilgoLevel} Day ${quilgoDay} Slot ${quilgoSlot} — pick one: ${matches.map(c=>`<button type="button" class="btn small" data-pick-match="${c.id}">${escapeHtml(c.name)}</button>`).join(" ")}</div>` : ""}
     <div id="quilgo-body"></div>
   `;
+  document.getElementById("quilgo-zip-round")?.addEventListener("click", ()=>openPaperZipPopup());
   document.getElementById("quilgo-level").addEventListener("change", e=>{ quilgoLevel = e.target.value; quilgoDay=""; quilgoSlot=""; quilgoContestId=""; renderQuilgo(); });
   document.getElementById("quilgo-day")?.addEventListener("change", e=>{ quilgoDay = e.target.value; quilgoSlot=""; quilgoContestId=""; renderQuilgo(); });
   document.getElementById("quilgo-slot")?.addEventListener("change", e=>{ quilgoSlot = e.target.value; renderQuilgo(); });
@@ -7042,7 +7157,7 @@ function renderQuilgoBody(){
     }
     catch(err){ toast("Couldn't update contest"); }
   });
-  document.getElementById("quilgo-zip")?.addEventListener("click", ()=>openPaperZipPopup(c, qs, uploadStatus));
+  document.getElementById("quilgo-zip")?.addEventListener("click", ()=>openPaperZipPopup([c]));
   body.querySelectorAll("[data-dl]").forEach(b=>b.addEventListener("click", ()=>{
     const q = questions.find(x=>x.id===b.dataset.dl);
     if(q) openDownloadOptionsPopup(q, {showAnswerOption:false, filenameBase:paperFilenameBase(c, b.dataset.dlNum)});
