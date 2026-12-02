@@ -2118,7 +2118,7 @@ function renderBank(){
   const searchSelStart = wasSearchFocused ? document.activeElement.selectionStart : null;
   const searchSelEnd = wasSearchFocused ? document.activeElement.selectionEnd : null;
   main.innerHTML = `
-    <div class="pagehead"><h1>Question Bank</h1>${isExternalReviewerUser || isUploaderUser ? "" : `<div style="display:flex; gap:8px;"><button class="btn" id="iq-gen" title="Generate shape-and-number IQ puzzles with increasing difficulty">⚡ IQ generator</button><button class="btn primary" id="new-q">+ New Question</button></div>`}</div>
+    <div class="pagehead"><h1>Question Bank</h1>${isExternalReviewerUser || isUploaderUser ? "" : `<div style="display:flex; gap:8px;"><button class="btn" id="iq-gen" title="Generate shape-and-number IQ puzzles with increasing difficulty" ${canUseIqGenerator()?"":"hidden"}>⚡ IQ generator</button><button class="btn primary" id="new-q">+ New Question</button></div>`}</div>
     <p class="desc">${isExternalReviewerUser
       ? `Browse and filter every question — draft, in review, locked, or uploaded — exactly as a student would see it, then comment with feedback. You can open and comment on any question, including locked ones, but can't create, edit, or change status.`
       : `Draft, tag, and review PMC items together. Every post is visible to all teachers immediately for comment and rating — see the Teacher Guide for the full workflow.`}</p>
@@ -7628,21 +7628,53 @@ const IQ_PROMPTS = {
 };
 
 /* --- IQ generator screen --- */
+// Who may generate: admins always; anyone else only if an admin ticked
+// "IQ generator" for them in Manage teachers (teachers/{email}.canUseIqGenerator).
+// Read live from allTeachers so a change takes effect without signing out.
+function canUseIqGenerator(){
+  if(isAdminUser) return true;
+  if(isExternalReviewerUser || isUploaderUser || isInvigilatorUser || isContestManagerUser || isStudentReviewerOnlyUser) return false;
+  return !!allTeachers.find(t=>t.email===currentUser?.email)?.canUseIqGenerator;
+}
 let iqGenSettings = null;
+// The signed-in teacher's current assignments on IQ-type chapters (title
+// mentions IQ/logic/reasoning/puzzle, or the "N/A — pure logic" chapter),
+// with how many of each difficulty are still needed -- the same quota
+// maths the question editor's balance check uses (resolveQuotaEntry() +
+// myDifficultyCountForChapter(), scoped to the current assignment window).
+function iqMyAssignments(){
+  const isIq = code=>code==="N/A" || /\biq\b|logic|reason|puzzle/i.test(chapterLabel(code)||"");
+  return myAssignedChapters().filter(m=>isIq(m.unit)).map(m=>{
+    const raw = m.assignment?.quotas?.[currentUser.email]?.[m.unit] ?? m.target;
+    const {quotas, target} = resolveQuotaEntry(raw);
+    const left = {}, made = {};
+    ["medium","hard","very_hard"].forEach(d=>{
+      made[d] = myDifficultyCountForChapter(currentUser.email, m.contestLevel, m.unit, d, null, m.assignment);
+      left[d] = Math.max(0, (quotas[d]||0)-made[d]);
+    });
+    return {...m, key:`${m.contestLevel}|${m.unit}`, quotas, target, made, left, leftTotal: left.medium+left.hard+left.very_hard};
+  });
+}
 function iqDefaultChapter(levels){
   const chs = levels.flatMap(l=>chaptersForLevel(l));
   return (chs.find(c=>/iq|logic|reason/i.test(c.title||"")) || chs.find(c=>c.code==="N/A") || chs[0] || {code:"N/A"}).code;
 }
 function openIqGenerator(){
+  if(!canUseIqGenerator()){ toast("Ask an admin to turn on the IQ generator for your account (Admin → Manage teachers)"); return; }
   const check = canMakeNewQuestions(currentUser.email);
   if(!check.ok){ toast(check.reason); return; }
   if(!iqGenSettings) iqGenSettings = {family:"eq", count:5, from:1, to:5, ops:["+","−","×","÷"], autoRange:true, min:2, max:30, shapes:IQ_SHAPES.map(s=>s.v), format:"mcq", levels:[...LEVELS], chapter:null};
   const st = iqGenSettings;
+  const myIq = iqMyAssignments();
+  if(myIq.length && !myIq.some(a=>a.key===st.assign)){
+    const a = myIq.find(x=>x.leftTotal>0) || myIq[0];
+    st.assign = a.key; st.chapter = a.unit; st.levels = [a.contestLevel];
+  }
   if(!st.chapter) st.chapter = iqDefaultChapter(st.levels);
   let batch = [];
   const root = document.getElementById("modal-root");
   const icon = v=>`<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">${iqShapeSvg(v, 13, 13, 20, 2)}</svg>`;
-  const levelsFor = n=>Array.from({length:n}, (_,i)=>n===1 ? st.from : Math.round(st.from + (st.to-st.from)*i/(n-1)));
+  const levelsFor = n=>st.plan && st.plan.length ? st.plan.slice() : Array.from({length:n}, (_,i)=>n===1 ? st.from : Math.round(st.from + (st.to-st.from)*i/(n-1)));
   const genOne = level=>iqGenerate({family:st.family, level, ops:new Set(st.ops), shapes:st.shapes, range: st.autoRange ? null : [Math.min(st.min,st.max), Math.max(st.min,st.max)]});
   const remainingToday = ()=>isAdminUser ? Infinity : Math.max(0, dailyLimits.dailyCreationLimit - countTodayCreated(currentUser.email));
   const render = ()=>{
@@ -7652,6 +7684,17 @@ function openIqGenerator(){
       <div class="overlay" id="iq-ov"><div class="drawer wide">
         <div class="drawer-head"><h2>⚡ IQ question generator</h2><button class="btn ghost small" id="iq-close">Close</button></div>
         <p class="desc">Makes shape-and-number puzzles for gifted 10–14 year-olds. Every question gets fresh random values (all different), a black-and-white figure with large outline shapes, a checked answer, wrong options based on common mistakes, and a step-by-step solution. They're saved as <b>drafts</b> and go through peer review like any other question; once locked, an "IQ and logic puzzles" section on a paper picks them up automatically.</p>
+        ${myIq.length ? (()=>{ const a = myIq.find(x=>x.key===st.assign) || myIq[0]; return `
+        <div class="callout" style="margin-bottom:10px;">
+          <div class="filters" style="align-items:flex-end; margin:0;">
+            <div class="field" style="margin:0; min-width:280px;"><label>Your IQ assignment</label><select id="iq-assign">
+              ${myIq.map(x=>`<option value="${escapeHtml(x.key)}" ${x.key===a.key?"selected":""}>${escapeHtml(x.contestLevel)} · ${escapeHtml(chapterLabel(x.unit))} — ${x.leftTotal} of ${x.target} left${x.assignmentName?` (${escapeHtml(x.assignmentName)})`:""}</option>`).join("")}
+            </select></div>
+            <button class="btn small primary" id="iq-fill" ${a.leftTotal?"":"disabled"}>Fill my assignment</button>
+          </div>
+          <div class="hint" style="margin-top:6px;">Still needed: <b>${a.left.medium}</b> Medium · <b>${a.left.hard}</b> Hard · <b>${a.left.very_hard}</b> Very Hard (made so far ${a.made.medium}/${a.quotas.medium} · ${a.made.hard}/${a.quotas.hard} · ${a.made.very_hard}/${a.quotas.very_hard}). "Fill my assignment" sets the batch to exactly that mix (up to 10 at a time). Saving never goes past a difficulty's share.</div>
+          ${st.plan && st.plan.length ? `<div class="hint" style="margin-top:4px;"><b>Batch set to your assignment:</b> ${st.plan.length} question(s), levels ${st.plan.join(", ")}. Change "How many" or the levels below to go back to a free batch.</div>` : ""}
+        </div>`; })() : (isAdminUser ? "" : `<div class="callout" style="margin-bottom:10px;">You have no IQ chapter assigned right now. Questions you generate still count as your work; ask an admin to assign an IQ chapter in the Assignment tab if this is part of your target.</div>`)}
         <div class="progress-card">
           <div class="filters" style="align-items:flex-end;">
             <div class="field" style="margin:0;"><label>Puzzle type</label><select id="iq-family">
@@ -7678,7 +7721,7 @@ function openIqGenerator(){
             <div class="field" style="margin:0;"><label>PMC levels</label><div style="display:flex; gap:10px;">${LEVELS.map(l=>`<label style="display:flex; gap:4px; align-items:center; font-weight:400;"><input type="checkbox" data-iq-level="${l}" ${st.levels.includes(l)?"checked":""}/> ${l}</label>`).join("")}</div></div>
             <div class="field" style="margin:0; min-width:240px;"><label>Chapter</label><select id="iq-chapter">${chapters.map(c=>`<option value="${escapeHtml(c.code)}" ${c.code===st.chapter?"selected":""}>${escapeHtml(chapterLabel(c.code))}</option>`).join("")}</select></div>
           </div>
-          <button class="btn primary" id="iq-go" style="margin-top:12px;">⚡ Generate ${st.count} questions</button>
+          <button class="btn primary" id="iq-go" style="margin-top:12px;">⚡ Generate ${st.plan && st.plan.length ? st.plan.length : st.count} questions</button>
         </div>
         <div id="iq-batch" style="margin-top:12px;">
           ${batch.length===0 ? `<p class="hint">Pick your settings and press Generate.</p>` : batch.map((p,k)=>{
@@ -7696,7 +7739,11 @@ function openIqGenerator(){
         </div>
         ${batch.length ? `
         ${rem<batch.length ? `<div class="callout warn">Your daily limit allows ${rem} more question(s) today, so only the first ${rem} will be saved.</div>` : ""}
-        <button class="btn primary" id="iq-save" style="width:100%; justify-content:center;" ${rem===0?"disabled":""}>Save ${Math.min(batch.length, rem)} as drafts</button>` : ""}
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn" id="iq-save" style="flex:1; justify-content:center;" ${rem===0?"disabled":""}>Save ${Math.min(batch.length, rem)} as drafts</button>
+          <button class="btn primary" id="iq-save-review" style="flex:1; justify-content:center;" ${rem===0?"disabled":""}>Save ${Math.min(batch.length, rem)} and send to peer review</button>
+        </div>
+        <p class="hint" style="margin-top:6px;">Drafts let you open and polish each one first, then set it to "In Review" as usual. Sending to peer review assigns a reviewer to each straight away; after review, a QB Lead locks them as normal.</p>` : ""}
       </div></div>`;
     const sync = ()=>{
       st.family = document.getElementById("iq-family").value;
@@ -7711,7 +7758,23 @@ function openIqGenerator(){
       st.chapter = document.getElementById("iq-chapter")?.value || st.chapter;
     };
     document.getElementById("iq-close").addEventListener("click", closeModal);
-    ["iq-family","iq-count","iq-from","iq-to","iq-format","iq-min","iq-max","iq-chapter"].forEach(id=>document.getElementById(id)?.addEventListener("change", ()=>{ sync(); if(id==="iq-format"||id==="iq-count"||id==="iq-from"||id==="iq-to") render(); }));
+    ["iq-family","iq-count","iq-from","iq-to","iq-format","iq-min","iq-max","iq-chapter"].forEach(id=>document.getElementById(id)?.addEventListener("change", ()=>{ sync(); if(id==="iq-count"||id==="iq-from"||id==="iq-to") st.plan = null; if(id==="iq-format"||id==="iq-count"||id==="iq-from"||id==="iq-to") render(); }));
+    document.getElementById("iq-assign")?.addEventListener("change", e=>{
+      sync(); const a = myIq.find(x=>x.key===e.target.value); if(!a) return;
+      st.assign = a.key; st.chapter = a.unit; st.levels = [a.contestLevel]; st.plan = null; render();
+    });
+    document.getElementById("iq-fill")?.addEventListener("click", ()=>{
+      sync(); const a = myIq.find(x=>x.key===st.assign); if(!a) return;
+      // Medium → levels 1–2, Hard → 3–4, Very Hard → 5, easiest first.
+      const plan = [];
+      for(let i=0;i<a.left.medium;i++) plan.push(i%2 ? 2 : 1);
+      for(let i=0;i<a.left.hard;i++) plan.push(i%2 ? 4 : 3);
+      for(let i=0;i<a.left.very_hard;i++) plan.push(5);
+      st.plan = plan.slice(0, 10).sort((x,y)=>x-y);
+      st.chapter = a.unit; if(!st.levels.includes(a.contestLevel)) st.levels = [...st.levels, a.contestLevel];
+      if(plan.length>10) toast(`Your assignment needs ${plan.length} — this batch makes the first 10; run it again for the rest`);
+      render();
+    });
     document.getElementById("iq-auto").addEventListener("change", ()=>{ sync(); render(); });
     root.querySelectorAll("[data-iq-op]").forEach(cb=>cb.addEventListener("change", ()=>{ sync(); st.ops = [...root.querySelectorAll("[data-iq-op]:checked")].map(x=>x.dataset.iqOp); if(!st.ops.length){ st.ops = ["+"]; toast("At least one operation is needed"); } render(); }));
     root.querySelectorAll("[data-iq-level]").forEach(cb=>cb.addEventListener("change", ()=>{ sync(); st.levels = [...root.querySelectorAll("[data-iq-level]:checked")].map(x=>x.dataset.iqLevel); if(!st.levels.length){ st.levels = [LEVELS[0]]; toast("Pick at least one PMC level"); } if(!st.levels.flatMap(l=>chaptersForLevel(l)).some(c=>c.code===st.chapter)) st.chapter = iqDefaultChapter(st.levels); render(); }));
@@ -7734,21 +7797,56 @@ function openIqGenerator(){
       render();
     }));
     root.querySelectorAll("[data-iq-del]").forEach(b=>b.addEventListener("click", ()=>{ batch.splice(+b.dataset.iqDel, 1); render(); }));
-    document.getElementById("iq-save")?.addEventListener("click", async e=>{
-      const btn = e.target; btn.disabled = true;
-      const toSave = batch.slice(0, remainingToday());
+    const saveBatch = async (btn, sendToReview)=>{
+      root.querySelectorAll("#iq-save, #iq-save-review").forEach(x=>x.disabled = true);
+      // Same difficulty-share rule as the question editor: for a chapter
+      // assigned to this teacher, never save past a difficulty's quota.
+      const matching = iqMyAssignments().filter(m=>m.unit===st.chapter && st.levels.includes(m.contestLevel));
+      const extra = {};
+      const fits = p=>{
+        const d = IQ_LEVELS[p.level].diff;
+        return matching.every(m=>m.made[d] + (extra[m.key+"|"+d]||0) < (m.quotas[d]||0));
+      };
+      const toSave = [], skipped = [];
+      for(const p of batch){
+        if(toSave.length>=remainingToday()) break;
+        if(matching.length && !fits(p)){ skipped.push(p); continue; }
+        matching.forEach(m=>{ const k = m.key+"|"+IQ_LEVELS[p.level].diff; extra[k] = (extra[k]||0)+1; });
+        toSave.push(p);
+      }
       let saved = 0;
       try{
         for(const p of toSave){
           btn.textContent = `Saving ${saved+1} of ${toSave.length}…`;
-          await addDoc(collection(db,"questions"), await iqQuestionDoc(p, st));
+          const body = await iqQuestionDoc(p, st);
+          if(sendToReview){
+            body.status = "in_review";
+            const reviewer = pickReviewer(currentUser.email);
+            if(reviewer) body.peerReview = freshPeerReview(reviewer);
+          }
+          const ref = await addDoc(collection(db,"questions"), body);
+          if(sendToReview && body.peerReview) logActivity("review_assigned", `Assigned "${body.titleEn}" to ${body.peerReview.reviewerName||body.peerReview.reviewerEmail} for review`, ref.id);
           saved++;
         }
-        logActivity("iq_generated", `Generated ${saved} IQ question(s) (${st.family==="bal"?"balance scales":st.family==="mix"?"mixed":"shape equations"}, levels ${st.from}–${st.to})`, null);
-        toast(`Saved ${saved} draft question(s) — find them in the Question Bank`);
+        logActivity("iq_generated", `Generated ${saved} IQ question(s) (${st.family==="bal"?"balance scales":st.family==="mix"?"mixed":"shape equations"})${sendToReview?" and sent them to peer review":" as drafts"}`, null);
+        const skipMsg = skipped.length ? ` ${skipped.length} not saved — that difficulty's share of your assignment is already full.` : "";
+        if(saved===0){
+          toast(`Nothing saved.${skipMsg} Remove those questions or pick another chapter.`);
+          root.querySelectorAll("#iq-save, #iq-save-review").forEach(x=>x.disabled = false);
+          btn.textContent = sendToReview ? "Save and send to peer review" : "Save as drafts";
+          return;
+        }
+        toast(`${sendToReview ? `Saved ${saved} and sent to peer review` : `Saved ${saved} draft question(s)`}.${skipMsg}`);
         closeModal();
-      }catch(err){ console.error(err); toast(`Saved ${saved}, then failed (${err.code||err.message})`); btn.disabled = false; btn.textContent = "Try saving the rest"; batch = batch.slice(saved); }
-    });
+      }catch(err){
+        console.error(err);
+        toast(`Saved ${saved}, then failed (${err.code||err.message})`);
+        batch = batch.filter(p=>!toSave.slice(0, saved).includes(p));
+        render();
+      }
+    };
+    document.getElementById("iq-save")?.addEventListener("click", e=>saveBatch(e.target, false));
+    document.getElementById("iq-save-review")?.addEventListener("click", e=>saveBatch(e.target, true));
   };
   render();
 }
@@ -11238,7 +11336,7 @@ function renderAdmin(){
     <details class="records-details" open style="margin-top:12px;">
       <summary class="section-label" style="cursor:pointer; display:inline-block; margin-top:0;">Teacher accounts</summary>
       <div class="table-wrap"><table class="data">
-        <thead><tr><th>Name</th><th>Email</th><th>Role</th><th title="Independent of role -- can be ticked on any account">Student reviewer</th><th title="Blocks them from starting a NEW question (editing existing drafts still works) regardless of their review backlog">Paused</th><th>Added</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>Email</th><th>Role</th><th title="Independent of role -- can be ticked on any account">Student reviewer</th><th title="Blocks them from starting a NEW question (editing existing drafts still works) regardless of their review backlog">Paused</th><th title="Can use the ⚡ IQ generator on the Question Bank tab (admins always can)">IQ generator</th><th>Added</th><th></th></tr></thead>
         <tbody id="teachers-tbody"><tr><td colspan="7" class="hint" style="padding:14px;">Loading…</td></tr></tbody>
       </table></div>
     </details>
@@ -11450,6 +11548,8 @@ function subscribeTeachers(){
   if(unsubTeachers) return;
   unsubTeachers = onSnapshot(collection(db,"teachers"), snap=>{
     renderTeachersTable(snap.docs.map(d=>({email:d.id, ...d.data()})));
+    const iqBtn = document.getElementById("iq-gen");
+    if(iqBtn) iqBtn.hidden = !canUseIqGenerator();
     renderGamifyBar();
     renderInsightsRail();
   }, err=>{ console.error(err); });
@@ -11490,7 +11590,7 @@ function renderTeachersTable(list){
   allTeachers = list;
   const tbody = document.getElementById("teachers-tbody");
   if(!tbody) return;
-  if(list.length===0){ tbody.innerHTML = `<tr><td colspan="7" class="hint" style="padding:14px;">No teachers added yet.</td></tr>`; return; }
+  if(list.length===0){ tbody.innerHTML = `<tr><td colspan="8" class="hint" style="padding:14px;">No teachers added yet.</td></tr>`; return; }
   list.sort((a,b)=> a.email.localeCompare(b.email));
   tbody.innerHTML = list.map(t=>`
     <tr>
@@ -11499,6 +11599,7 @@ function renderTeachersTable(list){
       <td><span class="pill role-${t.role}">${ROLE_LABEL[t.role]||t.role}</span></td>
       <td><input type="checkbox" data-toggle-reviewer="${escapeHtml(t.email)}" ${t.isStudentReviewer?"checked":""} title="Can also review student submissions for integrity, regardless of their role above" /></td>
       <td><input type="checkbox" data-toggle-paused="${escapeHtml(t.email)}" ${t.questionMakingPaused?"checked":""} title="Pause new question creation for this account" /></td>
+      <td><input type="checkbox" data-toggle-iqgen="${escapeHtml(t.email)}" ${t.canUseIqGenerator||t.role==="admin"?"checked":""} ${t.role==="admin"?"disabled":""} title="${t.role==="admin"?"Admins can always use the IQ generator":"Allow this person to generate IQ questions"}" /></td>
       <td class="mono">${t.addedAt? fmtDate(t.addedAt): "—"}</td>
       <td style="white-space:nowrap; display:flex; gap:6px; align-items:center;">
         <select data-role-select="${escapeHtml(t.email)}" style="padding:4px 6px; font-size:12px;">
@@ -11532,6 +11633,17 @@ function renderTeachersTable(list){
   // moment a teacher tries to start a new question (canMakeNewQuestions()),
   // not just at sign-in, so a pause takes effect immediately without the
   // teacher needing to sign out and back in.
+  // IQ generator access (Dec 2026): an admin decides who may generate IQ
+  // questions; the work itself is then assigned the normal way (an IQ
+  // chapter quota in the Assignment tab).
+  tbody.querySelectorAll("[data-toggle-iqgen]").forEach(cb=>cb.addEventListener("change", async ()=>{
+    const email = cb.dataset.toggleIqgen;
+    try{
+      await updateDoc(doc(db,"teachers",email), {canUseIqGenerator:cb.checked});
+      logActivity("teacher_role_changed", `${cb.checked?"Allowed":"Removed"} IQ generator access for ${email}`, email);
+      toast(cb.checked ? "Can now use the IQ generator" : "IQ generator access removed");
+    }catch(err){ console.error(err); toast("Couldn't update"); cb.checked = !cb.checked; }
+  }));
   tbody.querySelectorAll("[data-toggle-paused]").forEach(cb=>cb.addEventListener("change", async ()=>{
     const email = cb.dataset.togglePaused;
     try{
