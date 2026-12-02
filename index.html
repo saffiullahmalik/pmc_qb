@@ -449,10 +449,13 @@
   .answer-blank{ flex:0 1 320px; border-bottom:2px solid currentColor; height:24px; }
   .working-space{ border:1.5px dashed currentColor; border-radius:6px; margin-top:12px; padding:4px 8px; opacity:.75; }
   .working-space span{ font-size:11px; }
+  .paper-section-head{ margin:18px 0 8px; padding:6px 10px; border-left:4px solid currentColor; background:rgba(0,0,0,.04); font-weight:700; font-size:14px; break-after:avoid; page-break-after:avoid; }
+  .paper-section-head .hint{ font-weight:400; font-size:12px; }
   .re-row{ display:flex; align-items:center; gap:8px; padding:4px 6px; border-radius:6px; flex-wrap:wrap; }
   .re-row.current{ background:var(--accent-soft); }
   .re-row.flagged{ outline:2px solid var(--gold); background:var(--gold-soft); }
   .re-qn{ width:36px; font-weight:700; }
+  .re-section-head{ margin:12px 0 4px; padding:4px 6px; font-weight:700; font-size:13px; border-bottom:2px solid var(--border); }
   .re-opts{ display:flex; gap:4px; flex-wrap:wrap; align-items:center; }
   .re-opt{ min-width:36px; justify-content:center; }
   .re-opt.sel{ background:var(--accent); color:var(--accent-ink); border-color:var(--accent); }
@@ -3859,9 +3862,82 @@ function loadJSZip(){
 // identical to the per-row download. A question that fails to render is
 // skipped and reported rather than aborting the run.
 function correctOptionLetter(q){ return answerKeyText(q); }
-function paperQuestions(c){
-  return (c.questionIds||[]).map(id=>questions.find(q=>q.id===id)).filter(Boolean);
+// Contest sections (Dec 2026, real request: "create sections of contest so
+// we can separate out mcqs, numeric and iq questions, and in bubble sheet
+// that will reflect as well"). Sections are RULE-based, not hand-picked: a
+// section says what it holds, each question goes into the FIRST section
+// whose rule it matches (anything matching none goes into an automatic
+// "Other questions" section at the end), and the paper's order -- and so
+// its numbering, continuous across sections -- is section order, then the
+// paper's own order inside each section. Rule-based means it survives a
+// session rebuild ("Add more now" rewrites questionIds) and needs no
+// upkeep. `contests.sections` / `contestSessions.sections` =
+// [{title, rule, note}]; a paper uses its own sections, else its session's.
+// EVERY place that lists a paper's questions in order goes through
+// orderedQuestionIds()/paperQuestions() -- print view, response sheet,
+// Response Entry, Upload tab, ZIP downloads, results-import column mapping
+// -- so question N is the same question everywhere.
+const SECTION_RULES = [
+  {v:"mcq_not_iq", l:"Multiple choice (not IQ puzzles)", test:q=>isMcq(q) && q.qType!=="iq_puzzle"},
+  {v:"typed_not_iq", l:"Number / expression answers (not IQ puzzles)", test:q=>!isMcq(q) && q.qType!=="iq_puzzle"},
+  {v:"iq", l:"IQ / logic puzzles", test:q=>q.qType==="iq_puzzle"},
+  {v:"mcq", l:"All multiple choice", test:q=>isMcq(q)},
+  {v:"typed", l:"All number / expression answers", test:q=>!isMcq(q)},
+  {v:"numeric", l:"Number answers only", test:q=>answerTypeOf(q)==="numeric" || answerTypeOf(q)==="numeric_multi"},
+  {v:"expression", l:"Expression answers only", test:q=>answerTypeOf(q)==="expression"},
+  {v:"aptitude", l:"Math aptitude", test:q=>q.qType==="aptitude"},
+  {v:"math_puzzle", l:"Math puzzles (graphic)", test:q=>q.qType==="math_puzzle"},
+  {v:"rest", l:"Everything not in an earlier section", test:()=>true},
+];
+const SECTION_PRESET = [
+  {title:"Multiple choice", rule:"mcq_not_iq", note:"Choose one answer."},
+  {title:"Number and expression answers", rule:"typed_not_iq", note:"Write your answer in the box."},
+  {title:"IQ and logic puzzles", rule:"iq", note:""},
+];
+function contestSectionsOf(c){
+  if(Array.isArray(c.sections) && c.sections.length) return c.sections;
+  const s = c.sessionId ? contestSessions.find(x=>x.id===c.sessionId) : null;
+  return (s && Array.isArray(s.sections) && s.sections.length) ? s.sections : null;
 }
+function paperSectionGroups(c, secsOverride){
+  const secs = secsOverride || contestSectionsOf(c);
+  if(!secs) return null;
+  const groups = secs.map(s=>({title:s.title||"", note:s.note||"", rule:s.rule, ids:[]}));
+  const other = {title:"Other questions", note:"", rule:"rest", ids:[], auto:true};
+  (c.questionIds||[]).forEach(id=>{
+    const q = questions.find(x=>x.id===id);
+    const rule = g=>SECTION_RULES.find(r=>r.v===g.rule);
+    const g = q ? groups.find(g=>rule(g)?.test(q)) : null;
+    (g||other).ids.push(id);
+  });
+  if(other.ids.length) groups.push(other);
+  return groups;
+}
+function orderedQuestionIds(c){
+  const g = paperSectionGroups(c);
+  return g ? g.flatMap(x=>x.ids) : (c.questionIds||[]);
+}
+function paperQuestions(c){
+  return orderedQuestionIds(c).map(id=>questions.find(q=>q.id===id)).filter(Boolean);
+}
+// Section headings in paperQuestions() numbering (0-based start/end over
+// resolved questions); empty sections are skipped and don't use a letter.
+function paperSectionHeads(c){
+  const g = paperSectionGroups(c);
+  if(!g) return [];
+  const out = []; let n = 0;
+  g.forEach(s=>{
+    const count = s.ids.filter(id=>questions.some(q=>q.id===id)).length;
+    if(!count) return;
+    out.push({letter:String.fromCharCode(65+out.length), title:s.title, note:s.note, start:n, end:n+count-1});
+    n += count;
+  });
+  return out;
+}
+function sectionHeadingText(h){
+  return `Section ${h.letter}${h.title?` — ${h.title}`:""} (Q${h.start+1}${h.end>h.start?`–${h.end+1}`:""})`;
+}
+function sectionForIndex(c, i, heads){ return (heads||paperSectionHeads(c)).find(h=>i>=h.start && i<=h.end) || null; }
 function paperZipBase(c){
   return [c.name, c.day!=null?`Day${c.day}`:"", c.slot!=null?`Slot${c.slot}`:""].filter(Boolean).join(" ")
     .replace(/[^a-z0-9]+/gi,"_").replace(/^_+|_+$/g,"").toLowerCase();
@@ -5559,7 +5635,7 @@ function renderContests(){
           const orphaned = dataReady.contests && paperIds.length>0 && !paperIds.some(id=>contests.some(c=>c.id===id));
           return `
         <tr>
-          <td>${escapeHtml(s.name)}${s.physical?` <span class="pill" title="Held physically: printed unshuffled, answers entered in Response Entry">🏫 Physical</span>`:""}</td>
+          <td>${escapeHtml(s.name)}${s.physical?` <span class="pill" title="Held physically: printed unshuffled, answers entered in Response Entry">🏫 Physical</span>`:""}${(s.sections||[]).length?` <span class="pill" title="${escapeHtml(s.sections.map(x=>x.title||"Untitled").join(" · "))}">§ ${s.sections.length} sections</span>`:""}</td>
           <td class="mono">${escapeHtml(s.pmcType)}</td>
           <td class="mono">${s.days} × ${s.slotsPerDay}</td>
           <td class="mono">${s.questionsPerPaper}</td>
@@ -5568,6 +5644,7 @@ function renderContests(){
           <td>${orphaned ? `<span class="pill" style="background:var(--red-soft); color:var(--red);" title="Every paper this session built has been deleted from the Papers table">Papers deleted</span>` : `${isComplete ? `<span class="pill status-uploaded">Complete — ${totalPapers}/${totalPapers} papers</span>` : `<span class="pill" style="background:var(--gold-soft); color:var(--gold);">${completePapers}/${totalPapers} papers complete</span>`}${readyCount>0?` <span class="pill" style="background:var(--accent-soft); color:var(--accent); font-weight:700;" title="These chapters now have at least one locked question that wasn't there before">⚡ ${readyCount} ready to add</span>`:""}`}</td>
           <td style="white-space:nowrap;">
             ${orphaned ? "" : `<button class="btn small" data-view-session="${s.id}">View</button>`}
+            ${orphaned ? "" : `<button class="btn small" data-sections-session="${s.id}" title="Split this session's papers into sections (e.g. multiple choice, numbers, IQ)">§ Sections</button>`}
             ${!orphaned && !isComplete ? `<button class="btn small ${readyCount>0?"primary":""}" data-fill-session="${s.id}">Add more now</button>` : ""}
             ${!orphaned && crossRoundHelps ? `<button class="btn small ghost" data-fill-session-cross="${s.id}" title="Standby option -- only pulls in other rounds' questions for cells that have nothing left in ${escapeHtml(s.round)}">+ other rounds</button>` : ""}
             ${canManageContests && !orphaned ? `<button class="btn small" data-physical-session="${s.id}" title="Held on paper: prints options unshuffled and opens it in Response Entry for invigilators">${s.physical?"Unmark physical":"🏫 Mark physical"}</button>` : ""}
@@ -5590,7 +5667,7 @@ function renderContests(){
           <td class="mono">${escapeHtml(c.contestLevel||"—")}</td>
           <td class="mono">${c.day??"—"}</td>
           <td class="mono">${c.slot??"—"}</td>
-          <td>${escapeHtml(c.name)}${isContestPhysical(c)?` <span class="pill">🏫 Physical</span>`:""}</td>
+          <td>${escapeHtml(c.name)}${isContestPhysical(c)?` <span class="pill">🏫 Physical</span>`:""}${contestSectionsOf(c)?` <span class="pill" title="${escapeHtml(contestSectionsOf(c).map(x=>x.title||"Untitled").join(" · "))}">§ ${contestSectionsOf(c).length} sections${(c.sections||[]).length?"":" (from session)"}</span>`:""}</td>
           <td class="mono">${fmtDate(c.createdAt)}</td>
           <td class="mono">${(c.questionIds||[]).length}</td>
           <td class="mono">${c.durationMinutes?c.durationMinutes+" min":"—"}</td>
@@ -5598,6 +5675,7 @@ function renderContests(){
           <td>${c.quilgoComplete ? `<span class="pill status-uploaded">Complete</span>` : (isAdminUser?`<button class="btn small" data-mark-complete="${c.id}" ${pending>0?`disabled title="${pending} question${pending===1?"":"s"} still pending upload"`:""}>Mark complete</button>`:`<span class="hint">Pending</span>`)}</td>
           <td style="white-space:nowrap;">
             <button class="btn small" data-edit-contest="${c.id}">Edit</button>
+            <button class="btn small" data-sections-contest="${c.id}" title="Split this paper into sections">§ Sections</button>
             <button class="btn small" data-print="${c.id}">Print / Export PDF</button>
             ${canManageContests && !c.sessionId ? `<button class="btn small" data-physical-contest="${c.id}" title="Held on paper: prints options unshuffled and opens it in Response Entry">${c.physical?"Unmark physical":"🏫 Mark physical"}</button>` : ""}
             ${canManageContests && !c.sessionId ? `<button class="btn small" data-archive-contest="${c.id}" title="Hide this paper from Contests and Upload. Papers built by a session are archived with their session instead.">Archive</button>` : ""}
@@ -5629,6 +5707,12 @@ function renderContests(){
       toast(on ? "Marked as physical" : "No longer physical");
     }catch(err){ console.error(err); toast("Couldn't update ("+err.code+")"); }
   };
+  main.querySelectorAll("[data-sections-session]").forEach(b=>b.addEventListener("click", ()=>{
+    const s = contestSessions.find(x=>x.id===b.dataset.sectionsSession); if(s) openSectionsEditor("session", s);
+  }));
+  main.querySelectorAll("[data-sections-contest]").forEach(b=>b.addEventListener("click", ()=>{
+    const c = contests.find(x=>x.id===b.dataset.sectionsContest); if(c) openSectionsEditor("paper", c);
+  }));
   main.querySelectorAll("[data-physical-session]").forEach(b=>b.addEventListener("click", ()=>{
     const s = contestSessions.find(x=>x.id===b.dataset.physicalSession); if(s) togglePhysical("contestSessions", s);
   }));
@@ -5701,6 +5785,73 @@ function renderContests(){
   }));
 }
 
+// Sections editor for a whole session (all its papers) or one paper. Live
+// preview of how many questions fall in each section; warns that changing
+// sections renumbers the paper, and loudly if any affected paper already has
+// questions marked uploaded to Quilgo (Quilgo would keep the old order).
+function openSectionsEditor(kind, item){
+  const papers = kind==="session" ? contests.filter(c=>c.sessionId===item.id) : [item];
+  const inherited = kind==="paper" && !(item.sections||[]).length && contestSectionsOf(item);
+  let draft = ((item.sections||[]).length ? item.sections : (inherited || [])).map(x=>({title:x.title||"", rule:x.rule||"rest", note:x.note||""}));
+  const uploadedAlready = papers.some(c=>Object.keys(c.uploadStatus||{}).length>0);
+  const root = document.getElementById("modal-root");
+  const render = ()=>{
+    const counts = draft.map(()=>0); let other = 0, total = 0;
+    papers.forEach(c=>{
+      const g = draft.length ? paperSectionGroups(c, draft) : null;
+      total += (c.questionIds||[]).length;
+      if(!g) return;
+      g.forEach((sec,k)=>{ if(sec.auto) other += sec.ids.length; else counts[k] += sec.ids.length; });
+    });
+    root.innerHTML = `
+      <div class="overlay" id="sec-ov"><div class="drawer wide">
+        <div class="drawer-head"><h2>Sections — ${escapeHtml(item.name)}</h2><button class="btn ghost small" id="sec-close">Close</button></div>
+        <p class="desc">Each section says what it holds. A question goes into the <b>first</b> section it matches, so order matters (e.g. put "IQ / logic puzzles" first if IQ questions should never land in the multiple-choice section — or use the "not IQ" rules). Questions matching no section go into an automatic "Other questions" section at the end. Numbering runs on across sections (Q1, Q2, …), and the same order is used for printing, the response sheet, Response Entry, the Upload tab, downloads and results import.${kind==="session"?` These sections apply to all ${papers.length} paper(s) of this session.`:""}</p>
+        ${inherited ? `<div class="callout">This paper is using its session's sections. Saving here gives this paper its own sections instead.</div>` : ""}
+        ${uploadedAlready ? `<div class="callout warn">⚠ Some questions on ${kind==="session"?"these papers":"this paper"} are already marked uploaded. Changing sections changes the question order and numbering, so the order in Quilgo (and on anything already printed) would no longer match. Only change sections now if you'll re-upload or re-print.</div>` : `<div class="callout">Set sections <b>before</b> printing or uploading — changing them later renumbers the paper.</div>`}
+        <div id="sec-rows">${draft.length===0 ? `<p class="hint">No sections — the paper is one continuous list.</p>` : draft.map((d,k)=>`
+          <div class="progress-card" style="margin-bottom:8px;">
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end;">
+              <span class="mono" style="font-weight:700; padding-bottom:8px;">Section ${String.fromCharCode(65+k)}</span>
+              <div class="field" style="margin:0; flex:1; min-width:160px;"><label>Title</label><input type="text" data-sec-title="${k}" value="${escapeHtml(d.title)}" placeholder="e.g. Multiple choice" /></div>
+              <div class="field" style="margin:0; flex:1; min-width:200px;"><label>Contains</label><select data-sec-rule="${k}">${SECTION_RULES.map(r=>`<option value="${r.v}" ${d.rule===r.v?"selected":""}>${r.l}</option>`).join("")}</select></div>
+              <span class="pill" title="Questions in this section${kind==="session"?" across all papers":""}">${counts[k]} question(s)</span>
+              <button type="button" class="btn small" data-sec-up="${k}" ${k===0?"disabled":""}>↑</button>
+              <button type="button" class="btn small" data-sec-down="${k}" ${k===draft.length-1?"disabled":""}>↓</button>
+              <button type="button" class="btn small" style="color:var(--red);" data-sec-del="${k}">✕</button>
+            </div>
+            <div class="field" style="margin:6px 0 0;"><label>Note for students <span class="hint">(optional, printed under the heading)</span></label><input type="text" data-sec-note="${k}" value="${escapeHtml(d.note)}" placeholder="e.g. Write your answer in the box." /></div>
+          </div>`).join("")}</div>
+        ${draft.length && other ? `<div class="callout warn">${other} question(s) match no section and will go into "Other questions" at the end.</div>` : ""}
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+          <button class="btn small" id="sec-add">+ Add section</button>
+          <button class="btn small" id="sec-preset">Use preset: Multiple choice → Number &amp; expression → IQ</button>
+          ${draft.length ? `<button class="btn small" id="sec-clear" style="color:var(--red);">Remove all sections</button>` : ""}
+        </div>
+        <button class="btn primary" id="sec-save" style="width:100%; justify-content:center; margin-top:14px;">Save sections</button>
+      </div></div>`;
+    document.getElementById("sec-close").addEventListener("click", closeModal);
+    root.querySelectorAll("[data-sec-title]").forEach(el=>el.addEventListener("input", ()=>{ draft[+el.dataset.secTitle].title = el.value; }));
+    root.querySelectorAll("[data-sec-note]").forEach(el=>el.addEventListener("input", ()=>{ draft[+el.dataset.secNote].note = el.value; }));
+    root.querySelectorAll("[data-sec-rule]").forEach(el=>el.addEventListener("change", ()=>{ draft[+el.dataset.secRule].rule = el.value; render(); }));
+    root.querySelectorAll("[data-sec-up]").forEach(el=>el.addEventListener("click", ()=>{ const k=+el.dataset.secUp; [draft[k-1],draft[k]]=[draft[k],draft[k-1]]; render(); }));
+    root.querySelectorAll("[data-sec-down]").forEach(el=>el.addEventListener("click", ()=>{ const k=+el.dataset.secDown; [draft[k+1],draft[k]]=[draft[k],draft[k+1]]; render(); }));
+    root.querySelectorAll("[data-sec-del]").forEach(el=>el.addEventListener("click", ()=>{ draft.splice(+el.dataset.secDel,1); render(); }));
+    document.getElementById("sec-add").addEventListener("click", ()=>{ draft.push({title:"", rule:"rest", note:""}); render(); });
+    document.getElementById("sec-preset").addEventListener("click", ()=>{ draft = SECTION_PRESET.map(x=>({...x})); render(); });
+    document.getElementById("sec-clear")?.addEventListener("click", ()=>{ draft = []; render(); });
+    document.getElementById("sec-save").addEventListener("click", async ()=>{
+      const clean = draft.map(d=>({title:d.title.trim(), rule:d.rule, note:d.note.trim()}));
+      try{
+        await updateDoc(doc(db, kind==="session"?"contestSessions":"contests", item.id), {sections: clean});
+        logActivity("contest_sections", `${clean.length?`Set ${clean.length} section(s)`:"Removed sections"} on ${kind} "${item.name}"`, item.id);
+        toast(clean.length ? "Sections saved" : "Sections removed");
+        closeModal();
+      }catch(err){ console.error(err); toast("Couldn't save ("+err.code+")"); }
+    });
+  };
+  render();
+}
 async function setArchivedFlag(coll, id, archived, label){
   try{
     await updateDoc(doc(db, coll, id), archived ? {archived:true, archivedAt:new Date().toISOString(), archivedBy:currentUser.email} : {archived:false});
@@ -6037,7 +6188,7 @@ function renderReEntry(c){
       </div>
       <div id="re-scan-status"></div>
       <div id="re-grid" tabindex="0">
-        ${qs.map((q,i)=>reRowHtml(q,i)).join("")}
+        ${(()=>{ const heads = paperSectionHeads(c); return qs.map((q,i)=>{ const h = heads.find(x=>x.start===i); return (h?`<div class="re-section-head">${escapeHtml(sectionHeadingText(h))}</div>`:"")+reRowHtml(q,i); }).join(""); })()}
       </div>
       <div id="re-tally" class="hint" style="margin-top:8px;"></div>
       <div style="display:flex; gap:8px; margin-top:10px;">
@@ -6291,7 +6442,7 @@ function computeCategoryResults(group, level, subsAll, settings){
   const listed = studentsForLevel(level);
   const absent = listed.filter(s=>!byF.has(s.formB));
   const seenQ = new Set(), items = [];
-  papers.forEach(c=>paperQuestions(c).forEach(q=>{ if(seenQ.has(q.id)) return; seenQ.add(q.id); items.push({q, ...(stats.get(q.id)||{attempts:0,correct:0,p:null,d:null})}); }));
+  papers.forEach(c=>{ const heads = paperSectionHeads(c); paperQuestions(c).forEach((q,qi)=>{ if(seenQ.has(q.id)) return; seenQ.add(q.id); const h = sectionForIndex(c, qi, heads); items.push({q, section: h ? `${h.letter}${h.title?` — ${h.title}`:""}` : "", ...(stats.get(q.id)||{attempts:0,correct:0,p:null,d:null})}); }); });
   return {settings:st, papers, r3Max, rows:[...ranked, ...excluded], absent, items, listedCount: listed.length, enteredCount: byF.size};
 }
 function renderContestDashboard(){
@@ -6415,8 +6566,8 @@ function renderDashboardBody(){
     </details>
     <details class="records-details">
       <summary class="section-label" style="cursor:pointer; display:inline-block;">Item analysis (${R.items.length} questions)</summary>
-      <div class="table-wrap"><table class="data"><thead><tr><th>#</th><th>Question</th><th>Chapter</th><th>Difficulty</th><th>Attempts</th><th>p-value</th><th>Discrimination</th><th>Quality</th></tr></thead><tbody>
-        ${R.items.map((it,i)=>{ const ql = it.p!=null ? qualityLabel(it.p, it.d) : null; return `<tr><td class="mono">${i+1}</td><td>${escapeHtml(it.q.titleEn||"Untitled")}</td><td class="mono">${escapeHtml(it.q.unit||"")}</td><td>${escapeHtml(DIFFS.find(d=>d.v===it.q.difficulty)?.l||it.q.difficulty||"")}</td><td class="mono">${it.attempts}</td><td class="mono">${it.p==null?"—":it.p.toFixed(2)}</td><td class="mono">${it.d==null?"—":it.d.toFixed(2)}</td><td>${ql?escapeHtml(ql.l):"—"}</td></tr>`; }).join("")}
+      <div class="table-wrap"><table class="data"><thead><tr><th>#</th><th>Section</th><th>Question</th><th>Chapter</th><th>Difficulty</th><th>Attempts</th><th>p-value</th><th>Discrimination</th><th>Quality</th></tr></thead><tbody>
+        ${R.items.map((it,i)=>{ const ql = it.p!=null ? qualityLabel(it.p, it.d) : null; return `<tr><td class="mono">${i+1}</td><td>${escapeHtml(it.section||"—")}</td><td>${escapeHtml(it.q.titleEn||"Untitled")}</td><td class="mono">${escapeHtml(it.q.unit||"")}</td><td>${escapeHtml(DIFFS.find(d=>d.v===it.q.difficulty)?.l||it.q.difficulty||"")}</td><td class="mono">${it.attempts}</td><td class="mono">${it.p==null?"—":it.p.toFixed(2)}</td><td class="mono">${it.d==null?"—":it.d.toFixed(2)}</td><td>${ql?escapeHtml(ql.l):"—"}</td></tr>`; }).join("")}
       </tbody></table></div>
     </details>`;
   const live = ()=>{
@@ -6561,8 +6712,8 @@ async function exportResultsExcel(levels){
       const merit = [["Rank","Tied","Name","Form B","School","City","District","Phone","Round 1","Round 2",`Round 3 (of ${R.r3Max})`,"Final score","Tie-break points","Status","Entered by"],
         ...R.rows.map(r=>[r.rank??"", r.tied?"tie":"", r.name, r.formB, r.school, r.city, r.district, r.phone, r.r1??"", r.r2??"", r.r3, r.final, Math.round(r.hard*100)/100, r.excluded?"Excluded":"", r.enteredBy])];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(merit), `${level} Merit`);
-      const items = [["#","Question","Chapter","Difficulty","Attempts","Correct","p-value","Discrimination","Quality"],
-        ...R.items.map((it,i)=>[i+1, it.q.titleEn||"", it.q.unit||"", it.q.difficulty||"", it.attempts, it.correct, it.p==null?"":Math.round(it.p*100)/100, it.d==null?"":Math.round(it.d*100)/100, it.p!=null?qualityLabel(it.p,it.d).l:""])];
+      const items = [["#","Section","Question","Chapter","Difficulty","Attempts","Correct","p-value","Discrimination","Quality"],
+        ...R.items.map((it,i)=>[i+1, it.section||"", it.q.titleEn||"", it.q.unit||"", it.q.difficulty||"", it.attempts, it.correct, it.p==null?"":Math.round(it.p*100)/100, it.d==null?"":Math.round(it.d*100)/100, it.p!=null?qualityLabel(it.p,it.d).l:""])];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(items), `${level} Item analysis`);
       const absent = [["Name","Form B","School","City","District","Phone"], ...R.absent.map(s=>[s.name||"", s.formB, s.school||"", s.city||"", s.district||"", s.phone||""])];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(absent), `${level} No result`);
@@ -6595,26 +6746,51 @@ const RS_MARKER_CENTERS = [
 ];
 function responseSheetLayout(c){
   const qs = paperQuestions(c);
+  const heads = paperSectionHeads(c);
   const n = qs.length || 1;
-  const cols = n<=40 ? 2 : 3;
+  const HEAD_H = 6, avail = RS.bottom-RS.top;
+  // Questions and section headings in reading order; a heading is never left
+  // alone at the bottom of a column (it needs room for one row after it).
+  const seq = [];
+  qs.forEach((q,i)=>{ const h = heads.find(x=>x.start===i); if(h) seq.push({kind:"head", h}); seq.push({kind:"q", q, i}); });
+  const place = (rowH, cols)=>{
+    let col = 0, y = 0; const out = [];
+    for(const e of seq){
+      const need = e.kind==="head" ? HEAD_H+rowH : rowH;
+      if(y+need > avail+1e-6){ col++; y = 0; }
+      if(col>=cols) return null;
+      out.push({...e, col, top:RS.top+y});
+      y += e.kind==="head" ? HEAD_H : rowH;
+    }
+    return out;
+  };
+  // Largest row height (max 10mm) that fits; more columns only if needed.
+  let cols = n<=40 ? 2 : 3, rowH = 10, placed = null;
+  for(; cols<=4 && !placed; cols++){
+    for(rowH=10; rowH>=4.5 && !placed; rowH-=0.25) placed = place(rowH, cols);
+  }
+  cols--; rowH += 0.25;
+  if(!placed){ cols = 4; rowH = 4.5; placed = place(4.5, 99) || []; }
   const gap = 6, left = 6, usable = RS.W-12;
   const colW = (usable-(cols-1)*gap)/cols;
-  const perCol = Math.ceil(n/cols);
-  const rowH = Math.min(10, (RS.bottom-RS.top)/perCol);
-  const items = qs.map((q,i)=>{
-    const col = Math.floor(i/perCol), row = i%perCol;
-    const x = left+col*(colW+gap), y = RS.top+row*rowH, cy = y+rowH/2;
+  const items = [], headBoxes = [];
+  placed.forEach(e=>{
+    const x = left+e.col*(colW+gap), y = e.top;
+    if(e.kind==="head"){ headBoxes.push({x, y, w:colW, h:HEAD_H, h0:e.h}); return; }
+    const {q, i} = e, cy = y+rowH/2;
     if(isMcq(q)){
       const nOpt = getQuestionOptions(q).length;
       const d = Math.min(5.2, rowH-1.6);
       const spacing = Math.min(8, (colW-12)/nOpt);
-      return {q, i, x, y, rowH, type:"mcq", bubbles: Array.from({length:nOpt}, (_,k)=>({label:String.fromCharCode(65+k), cx:x+12+spacing*k+spacing/2, cy, r:d/2}))};
+      items.push({q, i, x, y, rowH, type:"mcq", bubbles: Array.from({length:nOpt}, (_,k)=>({label:String.fromCharCode(65+k), cx:x+12+spacing*k+spacing/2, cy, r:d/2}))});
+      return;
     }
     const parts = answerPartsOf(q);
     const bx = x+10, bw = colW-11, pw = bw/parts.length;
-    return {q, i, x, y, rowH, type:"typed", boxes: parts.map((p,k)=>({x:bx+k*pw+0.6, y:y+0.8, w:pw-1.2, h:rowH-1.6, label: answerTypeOf(q)==="numeric_multi" ? (p.label||String(k+1)) : ""}))};
+    items.push({q, i, x, y, rowH, type:"typed", boxes: parts.map((p,k)=>({x:bx+k*pw+0.6, y:y+0.8, w:pw-1.2, h:rowH-1.6, label: answerTypeOf(q)==="numeric_multi" ? (p.label||String(k+1)) : ""}))});
   });
-  return {cols, colW, rowH, items};
+  items.sort((p,q)=>p.i-q.i);
+  return {cols, colW, rowH, items, headBoxes};
 }
 function responseSheetHtml(c){
   const L = responseSheetLayout(c);
@@ -6634,6 +6810,7 @@ function responseSheetHtml(c){
         <b>How to answer:</b> fill ONE bubble completely with a dark pen or pencil ( ● not ✓ or ✗ ). For number or expression answers, write clearly inside the box. Don't write near the black corner squares, and don't fold the sheet.
         <div dir="rtl" style="font-family:'Noto Nastaliq Urdu',serif; font-size:7pt; line-height:2.1; margin-top:0.5mm;">ہر سوال کا صرف ایک دائرہ گہرے قلم یا پنسل سے مکمل بھریں۔ عدد یا اظہار والا جواب خانے کے اندر صاف لکھیں۔</div>
       </div>
+      ${L.headBoxes.map(hb=>`<div style="${box(hb.x, hb.y+0.6, hb.w, hb.h-1.2, "font-size:8.5pt; font-weight:700; border-bottom:0.35mm solid #000; display:flex; align-items:flex-end; white-space:nowrap; overflow:hidden;")}">${escapeHtml(sectionHeadingText(hb.h0))}</div>`).join("")}
       ${L.items.map(it=>`
         <div style="${box(it.x, it.y, 9, it.rowH, `font-size:${Math.min(10, it.rowH*1.6)}pt; font-weight:700; display:flex; align-items:center;`)}">${it.i+1}</div>
         ${it.type==="mcq"
@@ -7202,7 +7379,8 @@ function renderPrintView(contestId, opts){
   const physical = isContestPhysical(c);
   const shuffled = !physical && opts?.shuffled !== false;
   const showWorking = opts?.working !== false;
-  const qs = (c.questionIds||[]).map(id=>questions.find(q=>q.id===id)).filter(Boolean);
+  const qs = paperQuestions(c);
+  const sectionHeads = paperSectionHeads(c);
   // Each question's option order for THIS print run — shuffled per printout
   // (SOP-independent anti-copying measure) or the stored order, toggleable.
   const printOptions = qs.map(q=>{
@@ -7238,6 +7416,7 @@ function renderPrintView(contestId, opts){
           <div>Date: <span>&nbsp;</span></div>
         </div>
         ${qs.map((q,i)=>`
+        ${(()=>{ const h = sectionHeads.find(x=>x.start===i); return h ? `<div class="paper-section-head"><div>${escapeHtml(sectionHeadingText(h))}</div>${h.note?`<div class="hint">${escapeHtml(h.note)}</div>`:""}</div>` : ""; })()}
         <div class="question-container">
           <div class="q-text-row">
             <div class="q-lang-box english" style="font-size:${q.fontSizeEn||15}px; line-height:${q.lineHeightEn||1.5}; font-family:${q.fontFamilyEn||FONT_LIBRARY.en[0].v}; text-align:${q.textAlignEn||"left"};">
@@ -8663,7 +8842,8 @@ function renderQuilgoBody(){
   if(!body) return;
   const c = contests.find(x=>x.id===quilgoContestId);
   if(!c){ body.innerHTML = emptyState("Pick a category, day, and slot above to see that paper's questions."); return; }
-  const qs = (c.questionIds||[]).map(id=>questions.find(q=>q.id===id)).filter(Boolean);
+  const qs = paperQuestions(c);
+  const sectionHeads = paperSectionHeads(c);
   const uploadStatus = c.uploadStatus || {};
   // Correct-option letter per question, shown plainly on this screen (NOT
   // baked into any downloaded image -- that stays exam-safe by default,
@@ -8683,7 +8863,7 @@ function renderQuilgoBody(){
     <div class="progress-card" style="display:flex; align-items:center; gap:12px;">
       <span class="mono" style="width:26px; flex:0 0 auto;">${num}.</span>
       <div style="flex:1; min-width:0;">
-        <div style="font-weight:600; font-size:13.5px;">${escapeHtml(q.titleEn||"Untitled")}</div>
+        <div style="font-weight:600; font-size:13.5px;">${(()=>{ const h = sectionForIndex(c, num-1, sectionHeads); return h ? `<span class="pill" style="font-size:10.5px;" title="${escapeHtml(sectionHeadingText(h))}">Section ${h.letter}</span> ` : ""; })()}${escapeHtml(q.titleEn||"Untitled")}</div>
         <div class="hint">${escapeHtml((q.promptEn||"").slice(0,90))}${(q.promptEn||"").length>90?"…":""}</div>
         <div class="hint">${isMcq(q) ? "" : `<span class="pill" style="font-size:10.5px;">${escapeHtml(answerTypeLabel(q))} — set up as short answer in Quilgo</span> `}Correct answer: <b class="mono" style="color:var(--accent);">${correctLetter(q)}</b></div>
         ${info ? `<div class="hint">Uploaded by <b>${escapeHtml(info.uploadedByName||"—")}</b> · ${fmtDate(info.uploadedAt)}${info.answerMarked?` · answer set in Quilgo by <b>${escapeHtml(info.answerMarkedByName||"—")}</b>`:""}</div>` : ""}
@@ -9108,7 +9288,10 @@ function renderResultsImport(body){
 
 function renderResultsImportBody(box, contest){
   if(!contest){ box.innerHTML = emptyState("Pick a category, day, and slot above to choose a paper to import results for."); return; }
-  const targetN = (contest.questionIds||[]).length;
+  // Section order, not raw questionIds order -- uploaders upload in the
+  // Upload tab's (sectioned) order, so Quilgo's columns follow it too.
+  const paperOrder = orderedQuestionIds(contest);
+  const targetN = paperOrder.length;
   let parsed = null, headerInfo = null, mapping = null;
   box.innerHTML = `
     <div class="section-label" style="margin-top:0;">${escapeHtml(contest.contestLevel||"")} — Day ${contest.day}, Slot ${contest.slot} — ${escapeHtml(contest.name)}</div>
@@ -9139,7 +9322,7 @@ function renderResultsImportBody(box, contest){
       }
       const detected = headerInfo.blocks.length;
       const used = Math.min(detected, targetN);
-      mapping = (contest.questionIds||[]).slice(0, used);
+      mapping = paperOrder.slice(0, used);
       preview.innerHTML = `
         <div class="callout" style="margin-top:8px;">
           ${parsed.rows.length} student row(s) parsed. ${detected} question-column block(s) detected in this file${detected!==targetN?`, but this paper has ${targetN} question(s) — using the first ${used}.`:"."}
@@ -9152,7 +9335,7 @@ function renderResultsImportBody(box, contest){
             ${mapping.map((qid,i)=>{
               return `<tr><td style="padding:3px 6px;">Column ${i+1}</td><td style="padding:3px 6px;">
                 <select data-map-idx="${i}">
-                  ${(contest.questionIds||[]).map((oid,oi)=>{
+                  ${paperOrder.map((oid,oi)=>{
                     const oq = questions.find(x=>x.id===oid);
                     return `<option value="${oid}" ${oid===qid?"selected":""}>${oi+1}. ${escapeHtml((oq&&oq.titleEn)||oid)}</option>`;
                   }).join("")}
