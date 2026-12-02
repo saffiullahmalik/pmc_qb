@@ -45,7 +45,17 @@ There's no public sign-up — an admin creates every login from **Admin → Mana
    - **Shape equations**: each shape stands for a number ("3 triangles = 27", "square ÷ triangle = 4", "circle + square = 71 and circle − square = 19"), and the student works out a final expression.
    - **Balance scales**: shapes and kg weights on balanced scales, ending with a weight, "how many triangles balance one circle?", or "how many fit in a bag that holds at most 119 kg?".
    - **Pattern completion**: a black-and-white tiled pattern with a piece cut out, and the student picks the piece that fits. It ranges from simple chessboards and stripes (level 1) to turning shapes, curved-tile and quilt blocks, and mirror-symmetric "kaleidoscope" designs with a 3×3 gap (level 5). The wrong pieces are real mistakes: the right pattern taken one square off, the piece turned, one square wrong, or two squares swapped.
-   - **Mix**: equations and scales together, or all three types.
+   - **Number series**: what comes next (2, 6, 12, 20, ?), from simple steps up to cubes and two series taking turns.
+   - **Number grids**: every row follows the same rule; find the missing number (from level 3 it can be a starting number, so students work backwards).
+   - **Mental rotation & mirror images**: which option is the same shape turned (not flipped), or which is its mirror image.
+   - **Paper folding & hole punch**: a sheet is folded one to three times and punched; which picture shows it unfolded?
+   - **Cube nets**: which face ends up opposite, or which cube the net folds into.
+   - **Counting cubes**: how many cubes are in a stack, including the hidden ones underneath (or how many more make a solid box).
+   - **Coding & decoding**: CAT = 3-1-20, so DOG = ? — up to mirror alphabets and position shifts.
+   - **Ordering puzzles**: clues like "Ali has more marbles than Sara but fewer than Bilal"; who has the most, the fewest, or what is the order?
+   - **Mixes**: equations + scales, all number puzzles, all spatial puzzles, coding + ordering, or everything.
+
+   Every type checks its own answer and makes sure no wrong option could also be right. A few types can't have as many options as you choose (a cube has only 5 other faces; an ordering puzzle has one option per person), so they get as many as they honestly can.
 
    You choose **how many options** (3 to 8, default 6). There are 17 shapes to pick from, including heart, cross, moon, arrow, octagon, oval, trapezium, parallelogram and semicircle.
 

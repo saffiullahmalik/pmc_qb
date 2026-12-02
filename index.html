@@ -7414,8 +7414,9 @@ function iqScore(p){
 // working left to right, stopping a step early, adding instead of
 // multiplying -- topped up with near misses.
 function iqDistractors(p, n){
-  n = n || 3;
+  n = Math.min(n || 3, iqMaxOptions(p)-1);
   if(p.family==="tess") return iqTessDistractors(p, n);
+  if(IQ_FAMILIES[p.family]) return IQ_FAMILIES[p.family].distract(p, n);
   const A = p.ask.answer, v = p.vals, set = new Set();
   const add = x=>{ if(Number.isInteger(x) && x>0 && x!==A) set.add(x); };
   if(p.ask.tokens){
@@ -7434,6 +7435,7 @@ function iqDistractors(p, n){
 // Step-by-step solution text, in the order the clues are solved, referring
 // to clues by the number printed next to them.
 function iqSolution(p){
+  if(IQ_FAMILIES[p.family]) return p.solution;
   if(p.family==="tess") return `${p.rule.desc}\nThe missing ${p.k}×${p.k} piece must continue this rule in every square and match the squares all around the gap.`;
   const v = p.vals, nm = s=>iqShapeName(s);
   const clueNo = i=>p.display.indexOf(i)+1;
@@ -7479,6 +7481,7 @@ function iqSolution(p){
   return lines.join("\n");
 }
 function iqAskText(p){
+  if(IQ_FAMILIES[p.family]) return p.family==="code" ? `${p.T} (${p.ruleId})` : p.ruleId;
   if(p.family==="tess") return `missing ${p.k}×${p.k} piece (${p.rule.id})`;
   const a = p.ask, nm = iqShapeName;
   if(a.tokens) return a.tokens.map(t=>t.op?` ${t.op} `:t.s?nm(t.s):t.n).join("");
@@ -7784,8 +7787,687 @@ function iqTessSvg(p){
   g += `<rect x="${pad}" y="${pad}" width="${C*cs}" height="${R*cs}" fill="none" stroke="#000" stroke-width="3"/>`;
   return {svg:`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="100%" height="100%" fill="#fff"/>${g}</svg>`, w:W, h:H};
 }
-function iqFigure(p){ return p.family==="tess" ? iqTessSvg(p) : p.family==="bal" ? iqBalanceSvg(p) : iqEquationSvg(p); }
+/* ===== More IQ generators (Dec 2026): number series, number grids, mental
+   rotation / mirror images, paper folding + hole punch, cube nets, counting
+   cubes, coding/decoding, ordering puzzles -- one entry each in
+   IQ_FAMILIES. A generator returns a puzzle {family, level, ask:{answer},
+   score, solution, prompt?, ruleId}; image families also carry
+   correctItem and are drawn by optSvg(p, item). Every generator checks its
+   own answer, and every distractor is checked never to equal it (by value,
+   by signature, or by a validity test), so a question can't ship with two
+   right options. ===== */
+const IQ_BASE_SCORE = {1:9, 2:14, 3:20, 4:27, 5:34};
+// n wrong whole numbers near A from a list of "real mistake" candidates,
+// topped up with near misses.
+function iqNumWrong(A, cands, n, allowZero){
+  const out = [], seen = new Set([A]), ok = x=>Number.isInteger(x) && (allowZero ? x>=0 : x>0) && !seen.has(x);
+  for(const x of iqShuffle(cands)){ if(ok(x) && Math.abs(x-A)<=Math.max(15, Math.abs(A))){ seen.add(x); out.push(x); } if(out.length>=n) break; }
+  let d = 1; while(out.length<n){ for(const x of [A+d, A-d]) if(out.length<n && ok(x)){ seen.add(x); out.push(x); } d++; }
+  return out;
+}
+// n wrong items from typed generators [{make:()=>item, why}], deduped by sig().
+function iqItemWrong(correctSig, gens, n, sig, isValid){
+  const seen = new Set([correctSig]), out = [];
+  for(let tries=0; tries<400 && out.length<n; tries++){
+    const g = gens[tries % gens.length];
+    const item = g.make(); if(item==null) continue;
+    const s = sig(item);
+    if(seen.has(s) || (isValid && isValid(item))) continue;
+    seen.add(s); out.push({item, why:g.why});
+  }
+  return out;
+}
+const iqSvgWrap = (w, h, body)=>({svg:`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="100%" height="100%" fill="#fff"/>${body}</svg>`, w, h});
+
+/* --- Number series --- */
+function iqSeriesRule(level){
+  const R = iqRand;
+  const iter = (v0, step)=>i=>{ let v = v0; for(let k=0;k<i;k++) v = step(v,k); return v; };
+  const rules = {
+    1: [
+      ()=>{ const a=R(1,30), d=R(2,9); return {id:"arith", f:i=>a+d*i, desc:`Add ${d} each time.`}; },
+      ()=>{ const a=R(70,120), d=R(3,9); return {id:"arith-down", f:i=>a-d*i, desc:`Subtract ${d} each time.`}; },
+    ],
+    2: [
+      ()=>{ const a=R(1,5), r=R(2,3); return {id:"geom", f:i=>a*r**i, desc:`Multiply by ${r} each time.`}; },
+      ()=>{ const a=R(1,20), d0=R(1,5), s=R(1,3); return {id:"grow-step", f:i=>a+d0*i+s*i*(i-1)/2, desc:`The amount added goes up by ${s} each time: +${d0}, +${d0+s}, +${d0+2*s}, …`}; },
+    ],
+    3: [
+      ()=>{ const c=R(0,9), s=R(1,4); return {id:"squares", f:i=>(i+s)**2+c, desc: c ? `Square numbers plus ${c}: ${s}² + ${c}, ${s+1}² + ${c}, ${s+2}² + ${c}, …` : `Square numbers: ${s}², ${s+1}², ${s+2}², …`}; },
+      ()=>{ const a=R(1,15), d=R(2,6), b0=R(30,60), e=R(2,6), up=Math.random()<0.5; return {id:"two-series", f:i=>i%2===0 ? a+d*(i/2) : (up ? b0+e*((i-1)/2) : b0-e*((i-1)/2)), desc:`Two series take turns. 1st, 3rd, 5th, … numbers: start at ${a} and add ${d}. 2nd, 4th, 6th, … numbers: start at ${b0} and ${up?"add":"subtract"} ${e}.`}; },
+      ()=>{ const a=R(1,6), p=R(1,5); return {id:"add-then-double", f:iter(a, (v,k)=>k%2===0 ? v+p : v*2), desc:`The steps take turns: add ${p}, then multiply by 2.`}; },
+    ],
+    4: [
+      ()=>{ const a=R(1,5), b=R(a+1,9); return {id:"fibonacci", f:i=>{ let x=a, y=b; if(i===0) return a; for(let k=1;k<i;k++) [x,y]=[y,x+y]; return y; }, desc:`Each number is the two numbers before it added together.`}; },
+      ()=>{ const v0=R(1,5), c=R(1,3); return {id:"double-add", f:iter(v0, v=>2*v+c), desc:`Multiply by 2, then add ${c}.`}; },
+      ()=>{ const a=R(1,10), d0=R(1,3); return {id:"doubling-steps", f:i=>a+d0*(2**i-1), desc:`The amount added doubles each time: +${d0}, +${2*d0}, +${4*d0}, …`}; },
+      ()=>{ const s=R(1,3); return {id:"n(n+1)", f:i=>(i+s)*(i+s+1), desc:`Multiply two numbers next to each other: ${s} × ${s+1}, ${s+1} × ${s+2}, ${s+2} × ${s+3}, …`}; },
+    ],
+    5: [
+      ()=>{ const s=R(1,2), c=R(0,5); return {id:"cubes", f:i=>(i+s)**3+c, desc: c ? `Cube numbers plus ${c}: ${s}³ + ${c}, ${s+1}³ + ${c}, …` : `Cube numbers: ${s}³, ${s+1}³, ${s+2}³, …`}; },
+      ()=>{ const a=R(1,10), s=R(1,2); return {id:"square-steps", f:i=>{ let v=a; for(let k=0;k<i;k++) v += (k+s)**2; return v; }, desc:`The amounts added are square numbers: +${s}², +${s+1}², +${s+2}², …`}; },
+      ()=>{ const v0=R(3,6), r=R(2,3), c=R(1,v0-1); return {id:"times-minus", f:iter(v0, v=>r*v-c), desc:`Multiply by ${r}, then subtract ${c}.`}; },
+      ()=>{ const a=R(1,4), b0=R(5,20), d=R(3,9); return {id:"double-and-add", f:i=>i%2===0 ? a*2**(i/2) : b0+d*((i-1)/2), desc:`Two series take turns. 1st, 3rd, 5th, … numbers double each time (${a}, ${2*a}, ${4*a}, …). 2nd, 4th, 6th, … numbers add ${d} each time.`}; },
+    ],
+  };
+  return iqPick(rules[level])();
+}
+// Every simple explanation that fits the visible numbers, with what it
+// predicts next. A puzzle is accepted only if all of them agree.
+function iqSeriesPredictions(K){
+  const preds = [], l = K.length-1;
+  const diffs = a=>a.slice(1).map((x,i)=>x-a[i]);
+  const allEq = a=>a.length>=2 && a.every(x=>x===a[0]);
+  let lv = K; const stack = [K];
+  for(let d=1; d<=3; d++){ lv = diffs(lv); stack.push(lv); if(allEq(lv)){ let nxt = lv[0]; for(let j=d-1;j>=0;j--) nxt = stack[j][stack[j].length-1] + nxt; preds.push(nxt); break; } }
+  if(K.every(x=>x>0) && K.slice(2).every((x,i)=>x*K[0]===K[i+1]*K[1] && K[i+1]*K[i+1]===K[i]*x)){ const nx = K[l]*K[1]/K[0]; if(Number.isInteger(nx)) preds.push(nx); }
+  if(K.length>=4 && K.slice(2).every((x,i)=>x===K[i]+K[i+1])) preds.push(K[l]+K[l-1]);
+  if(K.length>=4 && K[1]!==K[0]){ const r = (K[2]-K[1])/(K[1]-K[0]), c = K[1]-r*K[0]; if(K.slice(1).every((x,i)=>Math.abs(x-(r*K[i]+c))<1e-9)){ const nx = r*K[l]+c; if(Math.abs(nx-Math.round(nx))<1e-9) preds.push(Math.round(nx)); } }
+  const evens = K.filter((_,i)=>i%2===0), odds = K.filter((_,i)=>i%2===1);
+  if(evens.length>=3 && odds.length>=3){
+    const sub = s=>{ const p = []; const d = diffs(s); if(allEq(d)) p.push(s[s.length-1]+d[0]); if(s.every(x=>x>0) && s.slice(1).every((x,i)=>x*s[0]===s[i]*s[1])){ const nx = s[s.length-1]*s[1]/s[0]; if(Number.isInteger(nx)) p.push(nx); } return p; };
+    preds.push(...sub(K.length%2===0 ? evens : odds));
+  }
+  return preds;
+}
+function iqSeriesGen(level){
+  const shown = level<=2 ? 5 : 6;
+  for(let attempt=0; attempt<300; attempt++){
+    const rule = iqSeriesRule(level);
+    const T = Array.from({length:shown+1}, (_,i)=>rule.f(i));
+    if(T.some(x=>!Number.isInteger(x) || x<1) || T[shown]>5000 || new Set(T).size<shown) continue;
+    const K = T.slice(0, shown), A = T[shown];
+    const preds = iqSeriesPredictions(K);
+    if(preds.some(x=>x!==A)) continue;
+    return {family:"series", level, K, ask:{answer:A}, ruleId:rule.id,
+      solution:`${rule.desc}\nSo the next number is ${A}.`,
+      score:{score:IQ_BASE_SCORE[level], reasons:[rule.id.replace(/-/g," "), `${shown} numbers shown`]}};
+  }
+  return null;
+}
+function iqSeriesWrong(p, n){
+  const K = p.K, l = K.length-1, A = p.ask.answer, d = K[l]-K[l-1];
+  return iqNumWrong(A, [K[l]+d, A+(A-K[l]), 2*K[l], A+1, A-1, A+2, A-2, A+d, A-d, K[l]+K[l-1], A+(K[l]-K[l-1])-(K[l-1]-K[l-2])], n);
+}
+function iqSeriesSvg(p){
+  const items = [...p.K.map(String), "?"], bw = Math.max(78, ...items.map(t=>t.length*20+30)), gap = 14, W = items.length*(bw+gap)+gap+10, H = 120;
+  let g = "";
+  items.forEach((t,i)=>{ const x = gap+5+i*(bw+gap);
+    g += `<rect x="${x}" y="24" width="${bw}" height="72" rx="10" fill="#fff" stroke="#000" stroke-width="${t==="?"?3.5:2.5}" ${t==="?"?'stroke-dasharray="9 6"':""}/>` + iqText(x+bw/2, 60, t, 32);
+    if(i<items.length-1) g += iqText(x+bw+gap/2, 60, ",", 26);
+  });
+  return iqSvgWrap(W, H, g);
+}
+
+/* --- Number grids --- */
+const IQ_GRID_RULES = [
+  {id:"a+b", n:2, lv:1, f:(a,b)=>a+b, ex:(a,b)=>`${a} + ${b}`, txt:"the last number is the first two added together"},
+  {id:"a-b", n:2, lv:1, f:(a,b)=>a-b, ex:(a,b)=>`${a} − ${b}`, txt:"the last number is the first number minus the second"},
+  {id:"a×b", n:2, lv:2, f:(a,b)=>a*b, ex:(a,b)=>`${a} × ${b}`, txt:"the last number is the first two multiplied"},
+  {id:"2a+b", n:2, lv:2, f:(a,b)=>2*a+b, ex:(a,b)=>`2 × ${a} + ${b}`, txt:"the last number is double the first, plus the second"},
+  {id:"a+2b", n:2, lv:2, f:(a,b)=>a+2*b, ex:(a,b)=>`${a} + 2 × ${b}`, txt:"the last number is the first plus double the second"},
+  {id:"2(a+b)", n:2, lv:3, f:(a,b)=>2*(a+b), ex:(a,b)=>`2 × (${a} + ${b})`, txt:"add the first two numbers, then double"},
+  {id:"a×b−b", n:2, lv:3, f:(a,b)=>a*b-b, ex:(a,b)=>`${a} × ${b} − ${b}`, txt:"multiply the first two numbers, then subtract the second"},
+  {id:"a×b+1", n:2, lv:3, f:(a,b)=>a*b+1, ex:(a,b)=>`${a} × ${b} + 1`, txt:"multiply the first two numbers, then add 1"},
+  {id:"a×b−a", n:2, lv:3, f:(a,b)=>a*b-a, ex:(a,b)=>`${a} × ${b} − ${a}`, txt:"multiply the first two numbers, then subtract the first"},
+  {id:"a²+b", n:2, lv:4, f:(a,b)=>a*a+b, ex:(a,b)=>`${a} × ${a} + ${b}`, txt:"square the first number, then add the second"},
+  {id:"a²−b", n:2, lv:4, f:(a,b)=>a*a-b, ex:(a,b)=>`${a} × ${a} − ${b}`, txt:"square the first number, then subtract the second"},
+  {id:"a(b+1)", n:2, lv:4, f:(a,b)=>a*(b+1), ex:(a,b)=>`${a} × (${b} + 1)`, txt:"add 1 to the second number, then multiply by the first"},
+  {id:"(a−b)²", n:2, lv:4, f:(a,b)=>(a-b)*(a-b), ex:(a,b)=>`(${a} − ${b}) × (${a} − ${b})`, txt:"subtract the second number from the first, then square the answer"},
+  {id:"(a+b)c", n:3, lv:5, f:(a,b,c)=>(a+b)*c, ex:(a,b,c)=>`(${a} + ${b}) × ${c}`, txt:"add the first two numbers, then multiply by the third"},
+  {id:"ab−c", n:3, lv:5, f:(a,b,c)=>a*b-c, ex:(a,b,c)=>`${a} × ${b} − ${c}`, txt:"multiply the first two numbers, then subtract the third"},
+  {id:"ab+c", n:3, lv:5, f:(a,b,c)=>a*b+c, ex:(a,b,c)=>`${a} × ${b} + ${c}`, txt:"multiply the first two numbers, then add the third"},
+  {id:"(a−b)c", n:3, lv:5, f:(a,b,c)=>(a-b)*c, ex:(a,b,c)=>`(${a} − ${b}) × ${c}`, txt:"subtract the second number from the first, then multiply by the third"},
+  {id:"a+bc", n:3, lv:5, f:(a,b,c)=>a+b*c, ex:(a,b,c)=>`${a} + ${b} × ${c}`, txt:"multiply the second and third numbers, then add the first"},
+  {id:"a+b+c", n:3, lv:5, f:(a,b,c)=>a+b+c, ex:(a,b,c)=>`${a} + ${b} + ${c}`, txt:"add the first three numbers"},
+  {id:"abc", n:3, lv:5, f:(a,b,c)=>a*b*c, ex:(a,b,c)=>`${a} × ${b} × ${c}`, txt:"multiply the first three numbers"},
+];
+function iqGridGen(level){
+  const pool = IQ_GRID_RULES.filter(r=>r.lv===level);
+  const range = {1:[2,25], 2:[2,12], 3:[2,12], 4:[2,9], 5:[2,9]}[level];
+  for(let attempt=0; attempt<400; attempt++){
+    const rule = iqPick(pool), n = rule.n;
+    const rows = [];
+    for(let r=0;r<3;r++){ const ins = Array.from({length:n}, ()=>iqRand(range[0], range[1])); rows.push([...ins, rule.f(...ins)]); }
+    if(rows.some(row=>row[n]<1 || row[n]>999) || new Set(rows.map(r=>r.join())).size<3) continue;
+    const mr = iqRand(0,2), mc = level<=2 ? n : (Math.random()<0.5 ? n : iqRand(0,n-1));
+    const A = rows[mr][mc];
+    // Every rule (any level, same shape) that fits the two full rows must
+    // give exactly this answer for the gap, and only this one.
+    const full = rows.filter((_,i)=>i!==mr), answers = new Set();
+    for(const R of IQ_GRID_RULES.filter(x=>x.n===n)){
+      if(!full.every(row=>R.f(...row.slice(0,n))===row[n])) continue;
+      if(mc===n) answers.add(R.f(...rows[mr].slice(0,n)));
+      else for(let v=1; v<=200; v++){ const ins = rows[mr].slice(0,n); ins[mc] = v; if(R.f(...ins)===rows[mr][n]) answers.add(v); }
+    }
+    if(answers.size!==1 || !answers.has(A)) continue;
+    const shown = rows.map((row,i)=>row.map((x,j)=>i===mr&&j===mc ? null : x));
+    const rowText = (row,i)=>`Row ${i+1}: ${rule.ex(...row.slice(0,n))} = ${row[n]}`;
+    return {family:"grid", level, rows, shown, mr, mc, n, ask:{answer:A}, ruleId:rule.id, rule,
+      solution:`In every row, ${rule.txt}.\n${rows.map(rowText).join("\n")}\nSo the missing number is ${A}.`,
+      score:{score:IQ_BASE_SCORE[level] + (mc<n?2:0), reasons:[`rule: ${rule.id}`, mc<n ? "work backwards to a starting number" : "find the result", `${n+1} numbers per row`]}};
+  }
+  return null;
+}
+function iqGridWrong(p, n){
+  const A = p.ask.answer, row = p.rows[p.mr], k = p.n, cands = [A+1, A-1, A+2, A-2];
+  for(const R of IQ_GRID_RULES.filter(x=>x.n===k)){
+    if(p.mc===k) cands.push(R.f(...row.slice(0,k)));
+    else for(let v=1; v<=200; v++){ const ins = row.slice(0,k); ins[p.mc] = v; if(R.f(...ins)===row[k]){ cands.push(v); break; } }
+  }
+  return iqNumWrong(A, cands, n);
+}
+function iqGridSvg(p){
+  const cols = p.n+1, cw = 104, ch = 74, pad = 20, W = cols*cw+pad*2, H = 3*ch+pad*2;
+  let g = "";
+  p.shown.forEach((row,i)=>row.forEach((x,j)=>{
+    const X = pad+j*cw, Y = pad+i*ch;
+    g += `<rect x="${X}" y="${Y}" width="${cw}" height="${ch}" fill="#fff" stroke="#000" stroke-width="2.5"/>`;
+    g += x==null ? iqText(X+cw/2, Y+ch/2, "?", 36) : iqText(X+cw/2, Y+ch/2, x, 30);
+  }));
+  g += `<rect x="${pad}" y="${pad}" width="${cols*cw}" height="${3*ch}" fill="none" stroke="#000" stroke-width="4"/>`;
+  return iqSvgWrap(W, H, g);
+}
+
+/* --- Mental rotation and mirror images (polyomino shapes) --- */
+const iqPolyNorm = cells=>{ const mr = Math.min(...cells.map(c=>c[0])), mc = Math.min(...cells.map(c=>c[1])); return cells.map(([r,c,d])=>[r-mr,c-mc,d]).sort((x,y)=>x[0]-y[0]||x[1]-y[1]); };
+const iqPolySig = cells=>iqPolyNorm(cells).map(([r,c,d])=>`${r},${c}${d?"*":""}`).join(";");
+const iqPolyRot = cells=>cells.map(([r,c,d])=>[c,-r,d]);          // quarter turn clockwise
+const iqPolyRotN = (cells,t)=>{ let x = cells; for(let i=0;i<iqMod(t,4);i++) x = iqPolyRot(x); return x; };
+const iqPolyMir = cells=>cells.map(([r,c,d])=>[r,-c,d]);          // mirror in a vertical line
+const iqPolyFlipV = cells=>cells.map(([r,c,d])=>[-r,c,d]);        // mirror in a horizontal line
+const iqPolyConnected = cells=>{ const key = c=>c[0]+","+c[1], set = new Set(cells.map(key)), seen = new Set([key(cells[0])]), st = [cells[0]];
+  while(st.length){ const [r,c] = st.pop(); for(const [dr,dc] of [[1,0],[-1,0],[0,1],[0,-1]]){ const k = (r+dr)+","+(c+dc); if(set.has(k) && !seen.has(k)){ seen.add(k); st.push([r+dr,c+dc]); } } }
+  return seen.size===cells.length; };
+function iqPolyGrow(k){
+  const cells = [[0,0,0]], has = (r,c)=>cells.some(x=>x[0]===r&&x[1]===c);
+  while(cells.length<k){ const [r,c] = iqPick(cells), [dr,dc] = iqPick([[1,0],[-1,0],[0,1],[0,-1]]); if(!has(r+dr,c+dc)) cells.push([r+dr,c+dc,0]); }
+  return cells;
+}
+// One square moved somewhere else (still one connected piece, same size).
+function iqPolyChange(cells){
+  for(let t=0;t<50;t++){
+    const i = iqRand(0, cells.length-1), rest = cells.filter((_,j)=>j!==i);
+    const [r,c] = iqPick(rest), [dr,dc] = iqPick([[1,0],[-1,0],[0,1],[0,-1]]);
+    if(rest.some(x=>x[0]===r+dr&&x[1]===c+dc) || (cells[i][0]===r+dr && cells[i][1]===c+dc)) continue;
+    const out = [...rest.map(x=>[...x]), [r+dr, c+dc, 0]];
+    if(cells[i][2]) out[iqRand(0,out.length-1)][2] = 1;
+    if(iqPolyConnected(out)) return out;
+  }
+  return null;
+}
+function iqPolyMoveDot(cells){ const i = cells.findIndex(c=>c[2]); if(i<0) return null; const j = iqPick(cells.map((_,k)=>k).filter(k=>k!==i)); return cells.map((c,k)=>[c[0],c[1],k===j?1:0]); }
+function iqRotGen(level){
+  const k = {1:4, 2:5, 3:6, 4:7, 5:8}[level], dot = level>=4;
+  for(let attempt=0; attempt<300; attempt++){
+    const S = iqPolyGrow(k); if(dot) S[iqRand(0,k-1)][2] = 1;
+    const rotSigs = new Set([0,1,2,3].map(t=>iqPolySig(iqPolyRotN(S,t))));
+    if(rotSigs.has(iqPolySig(iqPolyMir(S))) || rotSigs.size<4) continue;   // must look different when flipped, and when turned
+    const mode = Math.random() < (level<=3 ? 0.4 : 0.25) ? "mirror" : "rotate";
+    if(mode==="rotate"){
+      const t = level===1 ? 2 : iqPick([1,2,3]);
+      return {family:"rot", level, mode, S, t, correctItem:iqPolyRotN(S,t), rotSigs:[...rotSigs], ask:{answer:"shape"}, ruleId:`rotate-${90*t}`,
+        solution:`The correct option is the shape turned ${t===2?"half a turn (180°)":t===1?"a quarter turn clockwise (90°)":"a quarter turn anticlockwise (90°)"}. The other options are mirror images (flipped over, which turning can never do) or have a square${dot?" or the dot":""} in a different place.`,
+        score:{score:IQ_BASE_SCORE[level], reasons:[`${k} squares`, t===2 ? "half turn" : "quarter turn", ...(dot?["dot must match too"]:[])]}};
+    }
+    return {family:"rot", level, mode, S, correctItem:iqPolyMir(S), ask:{answer:"shape"}, ruleId:"mirror",
+      solution:`In a mirror, left and right swap but top and bottom stay where they are: every square stays at the same height and moves to the same distance on the other side of the mirror line. The other options are the shape just moved, turned, flipped upside down, or with a square${dot?" or the dot":""} changed.`,
+      score:{score:IQ_BASE_SCORE[level], reasons:[`${k} squares`, "mirror image", ...(dot?["dot must match too"]:[])]}};
+  }
+  return null;
+}
+function iqRotWrong(p, n){
+  const S = p.S, dot = S.some(c=>c[2]);
+  if(p.mode==="rotate"){
+    const rotSet = new Set(p.rotSigs);
+    const gens = [
+      {make:()=>iqPolyRotN(iqPolyMir(S), iqRand(0,3)), why:"a mirror image (flipped over), not just turned"},
+      {make:()=>{ const c = iqPolyChange(S); return c && iqPolyRotN(c, iqRand(0,3)); }, why:"one square is in a different place"},
+      ...(dot ? [{make:()=>{ const c = iqPolyMoveDot(S); return c && iqPolyRotN(c, iqRand(0,3)); }, why:"the dot is in the wrong square"}] : []),
+    ];
+    return iqItemWrong(iqPolySig(p.correctItem), gens, n, iqPolySig, item=>rotSet.has(iqPolySig(item)));
+  }
+  const M = p.correctItem;
+  const gens = [
+    {make:()=>S, why:"the shape just moved across, not mirrored"},
+    {make:()=>iqPolyFlipV(S), why:"flipped top to bottom instead of left to right"},
+    {make:()=>iqPolyRotN(M, iqPick([1,3])), why:"mirrored, but also turned"},
+    {make:()=>iqPolyRotN(S, iqPick([1,2,3])), why:"turned, not mirrored"},
+    {make:()=>{ const c = iqPolyChange(S); return c && iqPolyMir(c); }, why:"one square is in a different place"},
+    ...(dot ? [{make:()=>{ const c = iqPolyMoveDot(S); return c && iqPolyMir(c); }, why:"the dot is in the wrong square"}] : []),
+  ];
+  return iqItemWrong(iqPolySig(M), gens, n, iqPolySig);
+}
+function iqPolyDraw(cells, ox, oy, boxW, boxH, maxCs){
+  const N = iqPolyNorm(cells), rows = Math.max(...N.map(c=>c[0]))+1, cols = Math.max(...N.map(c=>c[1]))+1;
+  const cs = Math.min(maxCs, (boxW-10)/cols, (boxH-10)/rows), x0 = ox+(boxW-cols*cs)/2, y0 = oy+(boxH-rows*cs)/2;
+  let g = "";
+  N.forEach(([r,c,d])=>{ g += `<rect x="${(x0+c*cs).toFixed(1)}" y="${(y0+r*cs).toFixed(1)}" width="${cs.toFixed(1)}" height="${cs.toFixed(1)}" fill="#d4d4d4" stroke="#000" stroke-width="2.2"/>`;
+    if(d) g += `<circle cx="${(x0+c*cs+cs/2).toFixed(1)}" cy="${(y0+r*cs+cs/2).toFixed(1)}" r="${(cs*0.24).toFixed(1)}" fill="#000"/>`; });
+  return g;
+}
+function iqRotSvg(p){
+  if(p.mode==="rotate") return iqSvgWrap(300, 260, iqPolyDraw(p.S, 20, 20, 260, 220, 40));
+  const W = 560, H = 260;
+  let g = iqPolyDraw(p.S, 10, 20, 250, 220, 38);
+  g += `<line x1="280" y1="10" x2="280" y2="${H-10}" stroke="#000" stroke-width="3" stroke-dasharray="10 7"/>` + iqText(280, H-4, "mirror", 14);
+  g += `<rect x="330" y="50" width="190" height="160" rx="10" fill="#fff" stroke="#000" stroke-width="2.5" stroke-dasharray="9 6"/>` + iqText(425, 130, "?", 48);
+  return iqSvgWrap(W, H, g);
+}
+const iqRotOptSvg = (p, item)=>iqSvgWrap(160, 160, iqPolyDraw(item, 5, 5, 150, 150, 26));
+
+/* --- Paper folding + hole punch --- */
+function iqFoldRegion(reg, f){
+  const r = {...reg}, cm = (reg.c0+reg.c1)/2, rm = (reg.r0+reg.r1)/2;
+  if(f==="L") r.c0 = cm; else if(f==="R") r.c1 = cm; else if(f==="T") r.r0 = rm; else if(f==="B") r.r1 = rm; else if(f==="D") r.tri = true;
+  return r;
+}
+function iqFoldReflect(f, P, [r,c]){
+  if(f==="L"||f==="R") return [r, P.c0+P.c1-1-c];
+  if(f==="T"||f==="B") return [P.r0+P.r1-1-r, c];
+  if(f==="D") return [P.r0+(c-P.c0), P.c0+(r-P.r0)];
+  if(f==="A") return [P.r0+(P.c1-1-c), P.c0+(P.r1-1-r)];   // other diagonal (only used for wrong options)
+}
+const IQ_FOLD_OTHER = {L:"T", R:"B", T:"L", B:"R", D:"A"};
+function iqUnfold(folds, holes, skip, wrongAt){
+  const key = ([r,c])=>r+","+c; let S = new Map(holes.map(h=>[key(h), h]));
+  for(let i=folds.length-1;i>=0;i--){
+    if(i===skip) continue;
+    const f = i===wrongAt ? IQ_FOLD_OTHER[folds[i].f] : folds[i].f;
+    [...S.values()].forEach(h=>{ const m = iqFoldReflect(f, folds[i].parent, h); S.set(key(m), m); });
+  }
+  return [...S.values()];
+}
+const iqHoleSig = holes=>holes.map(([r,c])=>r+","+c).sort().join(";");
+function iqFoldGen(level){
+  const N = level===5 ? 6 : 4, nF = level<=2 ? 1 : level<=4 ? 2 : 3, nH = {1:1, 2:2, 3:1, 4:2, 5:iqPick([1,2])}[level];
+  for(let attempt=0; attempt<100; attempt++){
+    const first = iqPick(["L","R","T","B"]), seq = [first];
+    if(nF>=2) seq.push(["L","R"].includes(first) ? iqPick(["T","B"]) : iqPick(["L","R"]));
+    if(nF>=3) seq.push("D");
+    let reg = {r0:0, r1:N, c0:0, c1:N, tri:false}; const folds = [];
+    for(const f of seq){ folds.push({f, parent:{...reg}}); reg = iqFoldRegion(reg, f); }
+    const vis = []; for(let r=reg.r0;r<reg.r1;r++) for(let c=reg.c0;c<reg.c1;c++) if(!reg.tri || (c-reg.c0)>(r-reg.r0)) vis.push([r,c]);
+    if(vis.length<nH) continue;
+    const holes = iqShuffle(vis).slice(0, nH), correct = iqUnfold(folds, holes, -1, -1);
+    const p = {family:"fold", level, N, folds, final:reg, vis, holes, correctItem:correct, ask:{answer:"paper"}, ruleId:seq.join(""),
+      solution:`Unfold one step at a time, starting with the last fold. Each time you unfold, every hole gets a partner: its mirror image in that fold line. ${nH} hole${nH>1?"s":""} punched through ${2**nF} layers gives ${correct.length} holes.`,
+      score:{score:IQ_BASE_SCORE[level], reasons:[`${nF} fold${nF>1?"s":""}`, `${nH} hole${nH>1?"s":""} punched`, ...(seq.includes("D")?["diagonal fold"]:[])]}};
+    if(iqFoldWrong(p, 7).length>=5) return p;
+  }
+  return null;
+}
+function iqFoldWrong(p, n){
+  const F = p.folds, gens = [];
+  F.forEach((_,i)=>gens.push({make:()=>iqUnfold(F, p.holes, i, -1), why: F.length===1 ? "not unfolded (only the punched layer)" : "one fold was not unfolded"}));
+  F.forEach((_,i)=>gens.push({make:()=>iqUnfold(F, p.holes, -1, i), why:"unfolded along the wrong line"}));
+  gens.push({make:()=>{ const h = p.holes.map(x=>[...x]); const i = iqRand(0,h.length-1); const others = p.vis.filter(v=>!h.some(x=>x[0]===v[0]&&x[1]===v[1])); if(!others.length) return null; h[i] = iqPick(others); return iqUnfold(F, h, -1, -1); }, why:"a hole in the wrong place"});
+  gens.push({make:()=>{ if(p.correctItem.length<2) return null; const c = p.correctItem.slice(); c.splice(iqRand(0,c.length-1),1); return c; }, why:"one hole missing"});
+  gens.push({make:()=>{ const all = []; for(let r=0;r<p.N;r++) for(let c=0;c<p.N;c++) if(!p.correctItem.some(x=>x[0]===r&&x[1]===c)) all.push([r,c]); return [...p.correctItem, iqPick(all)]; }, why:"one hole too many"});
+  return iqItemWrong(iqHoleSig(p.correctItem), gens, n, iqHoleSig);
+}
+function iqPaperDraw(N, cell, ox, oy, reg, holes, foldMark){
+  let g = `<rect x="${ox}" y="${oy}" width="${N*cell}" height="${N*cell}" fill="none" stroke="#bbb" stroke-width="1.2" stroke-dasharray="4 4"/>`;
+  const X = c=>ox+c*cell, Y = r=>oy+r*cell;
+  const pts = reg.tri ? `${X(reg.c0)},${Y(reg.r0)} ${X(reg.c1)},${Y(reg.r0)} ${X(reg.c1)},${Y(reg.r1)}` : `${X(reg.c0)},${Y(reg.r0)} ${X(reg.c1)},${Y(reg.r0)} ${X(reg.c1)},${Y(reg.r1)} ${X(reg.c0)},${Y(reg.r1)}`;
+  g += `<polygon points="${pts}" fill="#fff" stroke="#000" stroke-width="2.5" stroke-linejoin="round"/>`;
+  for(let i=reg.c0+1;i<reg.c1;i++) g += `<line x1="${X(i)}" y1="${Y(reg.r0)}" x2="${X(i)}" y2="${Y(reg.r1)}" stroke="#e2e2e2" stroke-width="1"/>`;
+  for(let i=reg.r0+1;i<reg.r1;i++) g += `<line x1="${X(reg.c0)}" y1="${Y(i)}" x2="${X(reg.c1)}" y2="${Y(i)}" stroke="#e2e2e2" stroke-width="1"/>`;
+  if(reg.tri) g += `<polygon points="${pts}" fill="none" stroke="#000" stroke-width="2.5" stroke-linejoin="round"/>`;
+  (holes||[]).forEach(([r,c])=>{ g += `<circle cx="${X(c)+cell/2}" cy="${Y(r)+cell/2}" r="${(cell*0.27).toFixed(1)}" fill="#000"/>`; });
+  if(foldMark){
+    const {f} = foldMark, P = reg, cm = (P.c0+P.c1)/2, rm = (P.r0+P.r1)/2;
+    const arrow = (x1,y1,x2,y2,bx,by)=>`<path d="M${x1},${y1} Q${bx},${by} ${x2},${y2}" fill="none" stroke="#000" stroke-width="2.4" marker-end="url(#iqah)"/>`;
+    if(f==="L"||f==="R"){ g += `<line x1="${X(cm)}" y1="${Y(P.r0)-6}" x2="${X(cm)}" y2="${Y(P.r1)+6}" stroke="#000" stroke-width="2.4" stroke-dasharray="7 5"/>`;
+      const a = X((P.c0+cm)/2), b = X((cm+P.c1)/2), y = Y(P.r0)+cell*0.6; g += f==="L" ? arrow(a, y, b, y, X(cm), Y(P.r0)-cell*1.2) : arrow(b, y, a, y, X(cm), Y(P.r0)-cell*1.2); }
+    else if(f==="T"||f==="B"){ g += `<line x1="${X(P.c0)-6}" y1="${Y(rm)}" x2="${X(P.c1)+6}" y2="${Y(rm)}" stroke="#000" stroke-width="2.4" stroke-dasharray="7 5"/>`;
+      const a = Y((P.r0+rm)/2), b = Y((rm+P.r1)/2), x = X(P.c1)-cell*0.6; g += f==="T" ? arrow(x, a, x, b, X(P.c1)+cell*1.2, Y(rm)) : arrow(x, b, x, a, X(P.c1)+cell*1.2, Y(rm)); }
+    else if(f==="D"){ g += `<line x1="${X(P.c0)-5}" y1="${Y(P.r0)-5}" x2="${X(P.c1)+5}" y2="${Y(P.r1)+5}" stroke="#000" stroke-width="2.4" stroke-dasharray="7 5"/>`;
+      const s = P.c1-P.c0; g += arrow(X(P.c0)+s*cell*0.3, Y(P.r0)+s*cell*0.72, X(P.c0)+s*cell*0.72, Y(P.r0)+s*cell*0.3, X(P.c0)-cell*0.4, Y(P.r0)-cell*0.4); }
+  }
+  return g;
+}
+function iqFoldSvg(p){
+  const cell = p.N===4 ? 28 : 19, P = p.N*cell, pw = P+50, steps = p.folds.length+1, W = steps*pw+(steps-1)*30+20, H = P+80;
+  let g = `<defs><marker id="iqah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#000"/></marker></defs>`;
+  p.folds.forEach((fd,i)=>{ const ox = 10+i*(pw+30)+25; g += iqPaperDraw(p.N, cell, ox, 34, fd.parent, null, {f:fd.f}) + iqText(ox+P/2, H-14, `${i+1}. Fold`, 16);
+    g += iqText(ox+P+40, 34+P/2, "→", 26); });
+  const ox = 10+p.folds.length*(pw+30)+25;
+  g += iqPaperDraw(p.N, cell, ox, 34, p.final, p.holes, null) + iqText(ox+P/2, H-14, `${p.folds.length+1}. Punch`, 16);
+  return iqSvgWrap(W, H, g);
+}
+function iqFoldOptSvg(p, item){
+  const cell = p.N===4 ? 30 : 21, P = p.N*cell;
+  return iqSvgWrap(P+16, P+16, iqPaperDraw(p.N, cell, 8, 8, {r0:0, r1:p.N, c0:0, c1:p.N}, item, null).replace(/stroke="#bbb"[^/]*\/>/, "/>"));
+}
+
+/* --- Cube nets --- */
+const IQ_NET_SYMS = {
+  ring:{en:"circle", ur:"دائرہ", d:`<circle cx="50" cy="50" r="30" fill="none" stroke="#000"/>`},
+  disc:{en:"black dot", ur:"سیاہ نقطہ", d:`<circle cx="50" cy="50" r="26" fill="#000" stroke="#000"/>`},
+  box:{en:"square", ur:"مربع", d:`<rect x="23" y="23" width="54" height="54" fill="none" stroke="#000"/>`},
+  solid:{en:"black square", ur:"سیاہ مربع", d:`<rect x="27" y="27" width="46" height="46" fill="#000" stroke="#000"/>`},
+  plus:{en:"plus sign", ur:"جمع کا نشان", d:`<path d="M50,18 V82 M18,50 H82" fill="none" stroke="#000"/>`},
+  times:{en:"× sign", ur:"ضرب کا نشان", d:`<path d="M24,24 L76,76 M76,24 L24,76" fill="none" stroke="#000"/>`},
+  target:{en:"circle with a dot", ur:"نقطے والا دائرہ", d:`<circle cx="50" cy="50" r="31" fill="none" stroke="#000"/><circle cx="50" cy="50" r="9" fill="#000" stroke="#000"/>`},
+  diam:{en:"diamond", ur:"معین (ہیرا)", d:`<polygon points="50,16 84,50 50,84 16,50" fill="none" stroke="#000"/>`},
+};
+const IQ_VEC = {U:[0,0,1], D:[0,0,-1], N:[0,1,0], S:[0,-1,0], E:[1,0,0], W:[-1,0,0]};
+const IQ_OPP = {U:"D", D:"U", N:"S", S:"N", E:"W", W:"E"};
+// Fold a net by rolling a cube across it. Rolling stamps the mirror image
+// of a printed-side-out fold, so east/west rolls are swapped to give the
+// real cube.
+function iqNetFold(cells){
+  const roll = {
+    E:s=>({...s, D:s.E, W:s.D, U:s.W, E:s.U}), W:s=>({...s, D:s.W, E:s.D, U:s.E, W:s.U}),
+    N:s=>({...s, D:s.N, S:s.D, U:s.S, N:s.U}), S:s=>({...s, D:s.S, N:s.D, U:s.N, S:s.U}),
+  };
+  const key = c=>c[0]+","+c[1], at = new Map(cells.map((c,i)=>[key(c), i])), lab = Array(cells.length).fill(null), st = [[0, {U:"U",D:"D",N:"N",S:"S",E:"E",W:"W"}]];
+  lab[0] = "D";
+  while(st.length){
+    const [i, s] = st.pop(), [r,c] = cells[i];
+    for(const [dr,dc,dir] of [[0,1,"W"],[0,-1,"E"],[-1,0,"N"],[1,0,"S"]]){
+      const j = at.get((r+dr)+","+(c+dc)); if(j==null || lab[j]) continue;
+      const ns = roll[dir](s); lab[j] = ns.D; st.push([j, ns]);
+    }
+  }
+  return lab;
+}
+const iqCross = (a,b)=>[a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const iqViewValid = ([t,f,r])=>{ const T = IQ_VEC[t], F = IQ_VEC[f], R = IQ_VEC[r]; const dot = (a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+  if(dot(T,F)||dot(T,R)||dot(F,R)) return false; const x = iqCross(R,T); return x[0]===F[0]&&x[1]===F[1]&&x[2]===F[2]; };
+function iqNetGen(level){
+  for(let attempt=0; attempt<500; attempt++){
+    const cells = iqPolyNorm(iqPolyGrow(6)).map(([r,c])=>[r,c]);
+    const rows = Math.max(...cells.map(c=>c[0]))+1, cols = Math.max(...cells.map(c=>c[1]))+1;
+    if(rows>4 || cols>5) continue;
+    const lab = iqNetFold(cells);
+    if(lab.some(x=>!x) || new Set(lab).size!==6) continue;
+    if(level===1 && !(rows===3 && cols===4 || rows===4 && cols===3)) continue;
+    // On a slanted cube face a + can look like a × and a square like a
+    // diamond, so a puzzle never uses both of either pair.
+    const syms = iqShuffle(["ring","disc","solid","target", iqPick(["plus","times"]), iqPick(["box","diam"])]), symOf = {}; lab.forEach((L,i)=>{ symOf[L] = syms[i]; });
+    const opp = Object.fromEntries(["U","N","E"].map(L=>[L, IQ_OPP[L]]));
+    const oppText = Object.entries(opp).map(([a,b])=>`${IQ_NET_SYMS[symOf[a]].en} – ${IQ_NET_SYMS[symOf[b]].en}`).join(", ");
+    const base = {family:"net", level, cells, rows, cols, lab, syms, symOf, ruleId:"", ask:{answer:"cube"}};
+    if(level<=2){
+      const X = iqPick(Object.keys(symOf)), ans = symOf[IQ_OPP[X]];
+      return {...base, mode:"opposite", X, correctItem:{sym:ans}, ruleId:"opposite",
+        prompt:{en:`This net is folded to make a cube. Which symbol ends up on the face opposite the ${IQ_NET_SYMS[symOf[X]].en}?`,
+                ur:`اس جال (نیٹ) کو تہہ کر کے مکعب بنایا جاتا ہے۔ ${IQ_NET_SYMS[symOf[X]].ur} کے بالکل سامنے والے رخ پر کون سا نشان آئے گا؟`},
+        solution:`Faces that are opposite each other on the cube: ${oppText}. (In a straight row of three squares in the net, the first and third are opposite.) So the ${IQ_NET_SYMS[ans].en} is opposite the ${IQ_NET_SYMS[symOf[X]].en}.`,
+        score:{score:IQ_BASE_SCORE[level], reasons:["find opposite faces", level===2?"any net shape":"simple net"]}};
+    }
+    const views = []; const L6 = ["U","D","N","S","E","W"];
+    for(const t of L6) for(const f of L6) for(const r of L6) if(iqViewValid([t,f,r])) views.push([t,f,r]);
+    const v = iqPick(views);
+    return {...base, mode:"view", correctItem:{view:v}, ruleId:"which-cube",
+      solution:`Faces that are opposite each other on the cube: ${oppText}. Opposite faces can never be seen at the same time, and three faces meeting at a corner must go round in the same order as in the net.`,
+      score:{score:IQ_BASE_SCORE[level], reasons:["picture the folded cube", level>=5?"mirror-image traps":"opposite-face traps"]}};
+  }
+  return null;
+}
+function iqNetWrong(p, n){
+  if(p.mode==="opposite"){
+    const others = iqShuffle(Object.entries(p.symOf).filter(([L,s])=>L!==p.X && s!==p.correctItem.sym).map(([,s])=>s));
+    return others.slice(0, n).map(s=>({item:{sym:s}, why:"this face is next to it, not opposite"}));
+  }
+  const L6 = ["U","D","N","S","E","W"], sig = it=>it.view.join(""), allT = [];
+  for(const t of L6) for(const f of L6) for(const r of L6) if(t!==f && f!==r && t!==r) allT.push([t,f,r]);
+  const oppT = allT.filter(v=>IQ_OPP[v[0]]===v[1]||IQ_OPP[v[0]]===v[2]||IQ_OPP[v[1]]===v[2]), mirT = allT.filter(v=>!oppT.includes(v) && !iqViewValid(v));
+  const gens = p.level===3 ? [{make:()=>({view:iqPick(oppT)}), why:"shows two faces that are opposite each other"}]
+    : p.level===4 ? [{make:()=>({view:iqPick(mirT)}), why:"the faces go round the corner in the wrong order (mirror image)"}, {make:()=>({view:iqPick(oppT)}), why:"shows two faces that are opposite each other"}]
+    : [{make:()=>({view:iqPick(mirT)}), why:"the faces go round the corner in the wrong order (mirror image)"}];
+  return iqItemWrong(sig(p.correctItem), gens, n, sig, it=>iqViewValid(it.view));
+}
+const iqSymAt = (sym, a, b, c, d, e, f)=>`<g transform="matrix(${[a,b,c,d,e,f].map(x=>(+x).toFixed(3)).join(",")})" stroke-width="3.2" vector-effect="non-scaling-stroke">${IQ_NET_SYMS[sym].d.replace(/\/>/g, ` vector-effect="non-scaling-stroke"/>`)}</g>`;
+function iqNetSvg(p){
+  const cs = 66, pad = 14, W = p.cols*cs+pad*2, H = p.rows*cs+pad*2;
+  let g = "";
+  p.cells.forEach(([r,c],i)=>{ const x = pad+c*cs, y = pad+r*cs; g += `<rect x="${x}" y="${y}" width="${cs}" height="${cs}" fill="#fff" stroke="#000" stroke-width="2.5"/>` + iqSymAt(p.symOf[p.lab[i]], cs/100, 0, 0, cs/100, x, y); });
+  return iqSvgWrap(W, H, g);
+}
+function iqCubeSvg(view, symOf, size){
+  const s = size, cx = s*1.0+8, cy = s*1.05+8, k = 0.866*s;
+  const T0 = [cx, cy-s], T1 = [cx+k, cy-s/2], T2 = [cx, cy], T3 = [cx-k, cy-s/2], B1 = [cx+k, cy+s/2], B2 = [cx, cy+s], B3 = [cx-k, cy+s/2];
+  const poly = pts=>`<polygon points="${pts.map(p=>p.map(v=>v.toFixed(1)).join(",")).join(" ")}" fill="#fff" stroke="#000" stroke-width="2.5" stroke-linejoin="round"/>`;
+  const face = (sym, O, U, V)=>iqSymAt(sym, (U[0]-O[0])/100, (U[1]-O[1])/100, (V[0]-O[0])/100, (V[1]-O[1])/100, O[0], O[1]);
+  const [t,f,r] = view;
+  return poly([T0,T1,T2,T3]) + face(symOf[t], T3, T0, T2) + poly([T3,T2,B2,B3]) + face(symOf[f], T3, T2, B3) + poly([T2,T1,B1,B2]) + face(symOf[r], T2, T1, B2);
+}
+function iqNetOptSvg(p, item){
+  if(item.sym) return iqSvgWrap(110, 110, `<rect x="5" y="5" width="100" height="100" fill="#fff" stroke="#000" stroke-width="2.5"/>` + iqSymAt(item.sym, 1, 0, 0, 1, 5, 5));
+  return iqSvgWrap(140, 150, iqCubeSvg(item.view, p.symOf, 62));
+}
+
+/* --- Counting cubes --- */
+function iqCubesGen(level){
+  const [X, Y, Hm] = {1:[2,2,2], 2:[3,2,3], 3:[3,3,3], 4:[4,3,4], 5:[4,4,4]}[level];
+  for(let attempt=0; attempt<200; attempt++){
+    // Built in a corner: heights never go up towards the front, so every
+    // column's top can be seen and nothing is hidden behind.
+    const h = Array.from({length:X}, ()=>Array.from({length:Y}, ()=>iqRand(level>=4?0:1, Hm)));
+    for(let x=0;x<X;x++) for(let y=0;y<Y;y++) h[x][y] = Math.min(h[x][y], x?h[x-1][y]:Hm, y?h[x][y-1]:Hm);
+    const total = h.flat().reduce((a,b)=>a+b,0), maxH = Math.max(...h.flat());
+    if(total<3 || maxH<2 || h.flat().filter(v=>v>0).length<Math.min(3,X*Y)) continue;
+    const fill = level===5 && Math.random()<0.6;
+    const A = fill ? X*Y*maxH - total : total;
+    if(A<1) continue;
+    const zeroUsed = h.flat().some(v=>v===0);
+    return {family:"cubes", level, h, X, Y, maxH, total, fill, ask:{answer:A}, ruleId: fill ? "fill-box" : "count",
+      prompt: fill ? {en:`This stack is built in a corner, and every cube rests on the table or on another cube. How many more cubes are needed to make a solid box ${X} cubes long, ${Y} cubes wide and ${maxH} cubes high?`,
+                      ur:`یہ ڈھیر ایک کونے میں بنایا گیا ہے اور ہر مکعب میز پر یا کسی دوسرے مکعب پر رکھا ہے۔ ${X} مکعب لمبا، ${Y} مکعب چوڑا اور ${maxH} مکعب اونچا ٹھوس ڈبہ بنانے کے لیے مزید کتنے مکعب چاہییں؟`}
+                   : {en:"This stack is built in a corner, and every cube rests on the table or on another cube (there are no gaps underneath). How many cubes are there altogether?",
+                      ur:"یہ ڈھیر ایک کونے میں بنایا گیا ہے اور ہر مکعب میز پر یا کسی دوسرے مکعب پر رکھا ہے (نیچے کوئی خالی جگہ نہیں)۔ کل کتنے مکعب ہیں؟"},
+      solution:`Count each column from its top down to the table, including the cubes you can't see underneath: ${h.flat().filter(v=>v>0).join(" + ")} = ${total} cubes.${fill ? ` A solid ${X} × ${Y} × ${maxH} box needs ${X*Y*maxH} cubes, so ${X*Y*maxH} − ${total} = ${A} more are needed.` : ""}`,
+      score:{score:IQ_BASE_SCORE[level], reasons:[`${X}×${Y} base`, `up to ${maxH} high`, ...(zeroUsed?["some empty spaces"]:[]), ...(fill?["cubes needed to complete a box"]:["hidden cubes underneath"])]}};
+  }
+  return null;
+}
+function iqCubesWrong(p, n){
+  const {h, X, Y, total, A = p.ask.answer} = {...p, A:p.ask.answer};
+  let visible = 0;
+  for(let x=0;x<X;x++) for(let y=0;y<Y;y++) for(let z=0;z<h[x][y];z++){ const top = z===h[x][y]-1, right = (x+1>=X || h[x+1][y]<=z), left = (y+1>=Y || h[x][y+1]<=z); if(top||right||left) visible++; }
+  const tops = h.flat().filter(v=>v>0).length;
+  const cands = p.fill ? [total, X*Y*p.maxH, A+1, A-1, A+2, A-2, X*Y*p.maxH-visible] : [visible, tops*p.maxH, total+1, total-1, total+2, total-2, tops];
+  return iqNumWrong(A, cands, n);
+}
+function iqCubesSvg(p){
+  const s = p.X+p.Y>=7 ? 34 : 40, k = 0.866*s, W = (p.X+p.Y)*k+40, H = (p.X+p.Y)*s*0.5+p.maxH*s+40;
+  const ox = 20+p.Y*k, oy = 20+p.maxH*s;
+  const P = (x,y,z)=>[ox+(x-y)*k, oy+(x+y)*s*0.5-z*s];
+  const poly = (pts, fill)=>`<polygon points="${pts.map(q=>q.map(v=>v.toFixed(1)).join(",")).join(" ")}" fill="${fill}" stroke="#000" stroke-width="1.8" stroke-linejoin="round"/>`;
+  const cubes = []; for(let x=0;x<p.X;x++) for(let y=0;y<p.Y;y++) for(let z=0;z<p.h[x][y];z++) cubes.push([x,y,z]);
+  cubes.sort((a,b)=>(a[0]+a[1]+a[2])-(b[0]+b[1]+b[2]) || a[2]-b[2]);
+  let g = "";
+  cubes.forEach(([x,y,z])=>{
+    g += poly([P(x,y+1,z), P(x+1,y+1,z), P(x+1,y+1,z+1), P(x,y+1,z+1)], "#e6e6e6");
+    g += poly([P(x+1,y,z), P(x+1,y+1,z), P(x+1,y+1,z+1), P(x+1,y,z+1)], "#b8b8b8");
+    g += poly([P(x,y,z+1), P(x+1,y,z+1), P(x+1,y+1,z+1), P(x,y+1,z+1)], "#fff");
+  });
+  return iqSvgWrap(Math.ceil(W), Math.ceil(H), g);
+}
+
+/* --- Coding and decoding --- */
+const IQ_WORDS = ["CAT","DOG","SUN","PEN","CUP","HAT","BOX","BUS","MAP","JAM","FISH","BIRD","LAMP","KITE","MILK","RAIN","CAKE","GOLD","ROSE","TREE","STAR","MOON","BOOK","SHIP","WIND","PLAN","MATH","CODE","FROG","DESK","LION","BELL"];
+const iqLetN = ch=>ch.charCodeAt(0)-64, iqNLet = n=>String.fromCharCode(65+iqMod(n-1,26));
+const iqShiftW = (w,k)=>w.split("").map(ch=>iqNLet(iqLetN(ch)+k)).join("");
+const IQ_CODES = {
+  num:{lv:1, enc:w=>w.split("").map(iqLetN).join("-"), desc:()=>"Each letter is replaced by its place in the alphabet (A = 1, B = 2, … Z = 26)."},
+  shift:{lv:2, enc:(w,k)=>iqShiftW(w,k), desc:k=>`Each letter moves ${Math.abs(k)} place${Math.abs(k)>1?"s":""} ${k>0?"forward":"back"} in the alphabet (${k>0?"after Z comes A":"before A comes Z"}).`},
+  shiftRev:{lv:3, enc:(w,k)=>iqShiftW(w,k).split("").reverse().join(""), desc:k=>`Each letter moves ${Math.abs(k)} place${Math.abs(k)>1?"s":""} ${k>0?"forward":"back"} in the alphabet, and then the word is written backwards.`},
+  posShift:{lv:4, enc:(w,k)=>w.split("").map((ch,i)=>iqNLet(iqLetN(ch)+(i+1)*k)).join(""), desc:k=>`The 1st letter moves ${k} place${k>1?"s":""} forward, the 2nd ${2*k}, the 3rd ${3*k}, and so on (after Z comes A).`},
+  atbash:{lv:5, enc:w=>w.split("").map(ch=>iqNLet(27-iqLetN(ch))).join(""), desc:()=>"Each letter is swapped with the letter the same distance from the other end of the alphabet: A ↔ Z, B ↔ Y, C ↔ X, …"},
+  revNum:{lv:5, enc:w=>w.split("").map(ch=>27-iqLetN(ch)).join("-"), desc:()=>"Each letter is replaced by its place counting backwards from Z (Z = 1, Y = 2, … A = 26)."},
+  sum:{lv:5, enc:w=>String(w.split("").reduce((s,ch)=>s+iqLetN(ch),0)), desc:()=>"The code is the total of the letters' places in the alphabet (A = 1, B = 2, … Z = 26)."},
+};
+function iqCodeGen(level){
+  const pool = Object.entries(IQ_CODES).filter(([,c])=>c.lv===level).map(([id])=>id);
+  for(let attempt=0; attempt<100; attempt++){
+    const id = iqPick(pool), C = IQ_CODES[id];
+    const k = id==="shift" ? iqPick([1,2,3,-1,-2]) : id==="shiftRev" ? iqPick([1,2,-1]) : id==="posShift" ? iqPick([1,1,2]) : 0;
+    const nEx = level>=3 ? 2 : 1;
+    const words = iqShuffle(IQ_WORDS).slice(0, nEx+1), T = words[nEx], ex = words.slice(0, nEx);
+    const A = C.enc(T, k);
+    if(ex.some(w=>C.enc(w,k)===w) || A===T) continue;
+        // Codes like 4-15-7 are wrapped in a left-to-right isolate inside the
+    // Urdu sentence, or the right-to-left text shows them as 7-15-4.
+    const ltr = x=>`\u2066${x}\u2069`;
+    const exEn = ex.map(w=>`${w} is written as ${C.enc(w,k)}`).join(" and "), exUr = ex.map(w=>`${ltr(w)} کو ${ltr(C.enc(w,k))}`).join(" اور ");
+    return {family:"code", level, id, k, T, ex, ask:{answer:A}, ruleId:id,
+      prompt:{en:`In a secret code, ${exEn}. How is ${T} written in the same code?`, ur:`ایک خفیہ کوڈ میں ${exUr} لکھا جاتا ہے۔ اسی کوڈ میں ${ltr(T)} کیسے لکھا جائے گا؟`},
+      solution:`${C.desc(k)}\nCheck: ${ex.map(w=>`${w} → ${C.enc(w,k)}`).join(", ")}.\nSo ${T} → ${A}.`,
+      score:{score:IQ_BASE_SCORE[level], reasons:[id.replace(/([A-Z])/g," $1").toLowerCase(), `${nEx} example${nEx>1?"s":""}`]}};
+  }
+  return null;
+}
+function iqCodeWrong(p, n){
+  const {id, k, T} = p, A = p.ask.answer, out = [], seen = new Set([A]);
+  const add = s=>{ if(s && !seen.has(s)){ seen.add(s); out.push(s); } };
+  const isNum = /^[0-9-]+$/.test(A);
+  const nudge = ()=>{ if(isNum){ const parts = A.split("-").map(Number); const i = iqRand(0, parts.length-1); parts[i] += iqPick([1,-1]); return parts[i]>0 ? parts.join("-") : null; } const ch = A.split(""); const i = iqRand(0, ch.length-1); ch[i] = iqNLet(iqLetN(ch[i])+iqPick([1,-1])); return ch.join(""); };
+  const alts = {
+    num:[T.split("").map(ch=>iqLetN(ch)-1).join("-"), T.split("").map(iqLetN).reverse().join("-"), T.split("").map(ch=>27-iqLetN(ch)).join("-")],
+    shift:[iqShiftW(T,k+1), iqShiftW(T,k-1), iqShiftW(T,-k), iqShiftW(T,k).split("").reverse().join("")],
+    shiftRev:[iqShiftW(T,k), iqShiftW(T,-k).split("").reverse().join(""), T.split("").reverse().join(""), iqShiftW(T,k+1).split("").reverse().join("")],
+    posShift:[iqShiftW(T,k), T.split("").map((ch,i)=>iqNLet(iqLetN(ch)+(T.length-i)*k)).join(""), T.split("").map((ch,i)=>iqNLet(iqLetN(ch)+i*k)).join("")],
+    atbash:[iqShiftW(T,1), T.split("").reverse().join(""), T.split("").map(ch=>iqNLet(26-iqLetN(ch))).join("")],
+    revNum:[T.split("").map(iqLetN).join("-"), T.split("").map(ch=>26-iqLetN(ch)).join("-"), T.split("").map(ch=>27-iqLetN(ch)).reverse().join("-")],
+    sum:[String(+A+1), String(+A-1), String(+A-T.length), String(+A+T.length), String(T.split("").reduce((s,ch)=>s+27-iqLetN(ch),0))],
+  }[id] || [];
+  iqShuffle(alts).forEach(add);
+  for(let t=0; t<100 && out.length<n; t++) add(id==="sum" ? String(+A+iqPick([2,-2,3,-3,4,-4,5])) : nudge());
+  return out.slice(0, n);
+}
+
+/* --- Ordering puzzles --- */
+const IQ_PEOPLE = [["Ali","علی"],["Sara","سارہ"],["Ahmed","احمد"],["Zainab","زینب"],["Bilal","بلال"],["Hina","حنا"],["Usman","عثمان"],["Ayesha","عائشہ"],["Hamza","حمزہ"],["Fatima","فاطمہ"]];
+const IQ_ORDER_THEMES = [
+  {en:"marbles", ur:"کنچے",
+    more:(a,b,L)=>L==="en"?`${a} has more marbles than ${b}`:`${a} کے پاس ${b} سے زیادہ کنچے ہیں`,
+    fewer:(a,b,L)=>L==="en"?`${a} has fewer marbles than ${b}`:`${a} کے پاس ${b} سے کم کنچے ہیں`,
+    between:(x,y,z,L)=>L==="en"?`${x} has more marbles than ${y} but fewer than ${z}`:`${x} کے پاس ${y} سے زیادہ لیکن ${z} سے کم کنچے ہیں`,
+    count:(c,x,L)=>L==="en"?`Exactly ${["","one person has","two people have","three people have","four people have"][c]} more marbles than ${x}`:`صرف ${["","ایک شخص","دو لوگوں","تین لوگوں","چار لوگوں"][c]} کے پاس ${x} سے زیادہ کنچے ہیں`,
+    intro:(nm,list,L)=>L==="en"?`${nm} friends, ${list}, each have a different number of marbles.`:`${nm} دوستوں (${list}) کے پاس مختلف تعداد میں کنچے ہیں۔`},
+  {en:"points", ur:"پوائنٹس",
+    more:(a,b,L)=>L==="en"?`${a} scored more points than ${b}`:`${a} نے ${b} سے زیادہ پوائنٹس بنائے`,
+    fewer:(a,b,L)=>L==="en"?`${a} scored fewer points than ${b}`:`${a} نے ${b} سے کم پوائنٹس بنائے`,
+    between:(x,y,z,L)=>L==="en"?`${x} scored more points than ${y} but fewer than ${z}`:`${x} نے ${y} سے زیادہ لیکن ${z} سے کم پوائنٹس بنائے`,
+    count:(c,x,L)=>L==="en"?`Exactly ${["","one person","two people","three people","four people"][c]} scored more points than ${x}`:`صرف ${["","ایک شخص","دو لوگوں","تین لوگوں","چار لوگوں"][c]} نے ${x} سے زیادہ پوائنٹس بنائے`,
+    intro:(nm,list,L)=>L==="en"?`${nm} friends, ${list}, played a game and each scored a different number of points.`:`${nm} دوستوں (${list}) نے ایک کھیل کھیلا اور ہر ایک نے مختلف پوائنٹس بنائے۔`},
+];
+const IQ_NUM_WORD = {3:["Three","تین"], 4:["Four","چار"], 5:["Five","پانچ"], 6:["Six","چھ"]};
+const IQ_ORDINAL = {2:["second","دوسرے"], 3:["third","تیسرے"], 4:["fourth","چوتھے"]};
+const iqPerms = a=>a.length<=1 ? [a] : a.flatMap((x,i)=>iqPerms([...a.slice(0,i), ...a.slice(i+1)]).map(p=>[x,...p]));
+function iqOrderGen(level, st){
+  const n = {1:3, 2:4, 3:4, 4:5, 5:6}[level];
+  for(let attempt=0; attempt<200; attempt++){
+    const ppl = iqShuffle(IQ_PEOPLE).slice(0, n), theme = iqPick(IQ_ORDER_THEMES);
+    const order = iqShuffle(ppl.map((_,i)=>i));          // order[rank] = person index, rank 0 = most
+    const rank = {}; order.forEach((pi,r)=>{ rank[pi] = r; });
+    const holds = (c, rk)=>c.t==="cmp" ? rk[c.a]<rk[c.b] : c.t==="btw" ? rk[c.z]<rk[c.x] && rk[c.x]<rk[c.y] : rk[c.x]===c.c;
+    const pool = [];
+    for(let a=0;a<n;a++) for(let b=0;b<n;b++) if(a!==b && rank[a]<rank[b]) pool.push({t:"cmp", a, b, word:Math.random()<0.5?"more":"fewer"});
+    if(level>=3) for(let x=0;x<n;x++) for(let y=0;y<n;y++) for(let z=0;z<n;z++) if(rank[z]<rank[x] && rank[x]<rank[y]) pool.push({t:"btw", x, y, z}, {t:"btw", x, y, z});
+    if(level>=5) for(let x=0;x<n;x++) if(rank[x]>=1 && rank[x]<=4) pool.push({t:"cnt", x, c:rank[x]});
+    const perms = iqPerms(ppl.map((_,i)=>i)).map(o=>{ const rk = {}; o.forEach((pi,r)=>{ rk[pi] = r; }); return rk; });
+    const consistent = clues=>perms.filter(rk=>clues.every(c=>holds(c, rk))).length;
+    let clues = [];
+    for(const c of iqShuffle(pool)){ if(consistent(clues)===1) break; if(consistent([...clues, c]) < consistent(clues)) clues.push(c); }
+    if(consistent(clues)!==1) continue;
+    for(const c of iqShuffle(clues.slice())){ const rest = clues.filter(x=>x!==c); if(consistent(rest)===1) clues = rest; }   // every clue needed
+    if(level>=3 && !clues.some(c=>c.t==="btw")) continue;
+    if(level>=5 && !clues.some(c=>c.t==="cnt")) continue;
+    if(clues.length<n-1) continue;
+    const want = (st?.optCount||4)-1;
+    const askOpts = ["most","fewest", ...(n>=4?["kth"]:[]), "order"];
+    let ask = iqPick(askOpts);
+    if(ask!=="order" && n-1<want && level<=2) ask = "order";
+    const kth = ask==="kth" ? iqRand(2, Math.min(4, n-1)) : null;
+    const nm = (i,L)=>ppl[i][L==="en"?0:1];
+    const clueTxt = (c,L)=>c.t==="cmp" ? (c.word==="more" ? theme.more(nm(c.a,L), nm(c.b,L), L) : theme.fewer(nm(c.b,L), nm(c.a,L), L)) : c.t==="btw" ? theme.between(nm(c.x,L), nm(c.y,L), nm(c.z,L), L) : theme.count(c.c, nm(c.x,L), L);
+    const list = L=>ppl.map((_,i)=>nm(i,L)).join(L==="en"?", ":"، ");
+    const isPts = theme.en==="points";
+    const qEn = ask==="most" ? (isPts?"Who scored the most points?":"Who has the most marbles?") : ask==="fewest" ? (isPts?"Who scored the fewest points?":"Who has the fewest marbles?")
+      : ask==="kth" ? (isPts?`Who scored the ${IQ_ORDINAL[kth][0]} most points?`:`Who has the ${IQ_ORDINAL[kth][0]} most marbles?`) : `What is the order from most ${theme.en} to fewest?`;
+    const qUr = ask==="most" ? (isPts?"سب سے زیادہ پوائنٹس کس نے بنائے؟":"سب سے زیادہ کنچے کس کے پاس ہیں؟") : ask==="fewest" ? (isPts?"سب سے کم پوائنٹس کس نے بنائے؟":"سب سے کم کنچے کس کے پاس ہیں؟")
+      : ask==="kth" ? (isPts?`پوائنٹس کے لحاظ سے ${IQ_ORDINAL[kth][1]} نمبر پر کون ہے؟`:`کنچوں کے لحاظ سے ${IQ_ORDINAL[kth][1]} نمبر پر کون ہے؟`) : `زیادہ سے کم ${theme.ur} کے لحاظ سے ان کی ترتیب کیا ہے؟`;
+    const shuffled = iqShuffle(clues);
+    const nameOpt = i=>`${ppl[i][0]} (${ppl[i][1]})`, orderOpt = o=>`${o.map(i=>ppl[i][0]).join(", ")} (${o.map(i=>ppl[i][1]).join("، ")})`;
+    const A = ask==="order" ? orderOpt(order) : nameOpt(ask==="most" ? order[0] : ask==="fewest" ? order[n-1] : order[kth-1]);
+    return {family:"order", level, n, ppl, order, ask:{answer:A, kind:ask, kth}, nameOpt, orderOpt, ruleId:ask,
+      prompt:{en:`${theme.intro(IQ_NUM_WORD[n][0], list("en"), "en")} ${shuffled.map((c,i)=>`(${i+1}) ${clueTxt(c,"en")}.`).join(" ")} ${qEn}`,
+              ur:`${theme.intro(IQ_NUM_WORD[n][1], list("ur"), "ur")} ${shuffled.map((c,i)=>`(${i+1}) ${clueTxt(c,"ur")}۔`).join(" ")} ${qUr}`},
+      solution:`Put the clues together one at a time, writing the names in a line from most to fewest. Only one order fits every clue: ${orderOpt(order)} (most → fewest).\nSo the answer is ${A}.`,
+      score:{score:IQ_BASE_SCORE[level], reasons:[`${n} people`, `${clues.length} clues`, ...(clues.some(c=>c.t==="btw")?["“between” clues"]:[]), ...(clues.some(c=>c.t==="cnt")?["counting clue"]:[])]}};
+  }
+  return null;
+}
+function iqOrderWrong(p, n){
+  if(p.ask.kind==="order"){
+    const o = p.order, out = [], seen = new Set([p.ask.answer]);
+    const add = x=>{ const s = p.orderOpt(x); if(!seen.has(s)){ seen.add(s); out.push(s); } };
+    for(let i=0;i<o.length-1;i++){ const x = o.slice(); [x[i],x[i+1]] = [x[i+1],x[i]]; add(x); }
+    add(o.slice().reverse());
+    for(const x of iqShuffle(iqPerms(o))) { if(out.length>=n*2) break; add(x); }
+    return iqShuffle(out.slice(0, Math.max(n, o.length-1))).slice(0, n);
+  }
+  const others = p.ppl.map((_,i)=>i).map(p.nameOpt).filter(s=>s!==p.ask.answer);
+  return iqShuffle(others).slice(0, n);
+}
+
+/* --- Registry --- */
+const IQ_FAMILIES = {
+  series:{label:"Number series", domain:"Quantitative", kind:"number", gen:iqSeriesGen, distract:iqSeriesWrong, figure:iqSeriesSvg, skills:["Pattern Recognition","Number Sense"], workingSpace:"small",
+    prompt:{en:"The numbers below follow a rule. Which number should replace the question mark?", ur:"نیچے دیے گئے اعداد ایک اصول کے مطابق ہیں۔ سوالیہ نشان کی جگہ کون سا عدد آئے گا؟"},
+    levels:"1 = add or subtract the same amount · 2 = multiply, or the step grows · 3 = squares, two series taking turns, alternating steps · 4 = Fibonacci-type, ×2 then add, doubling steps, n × (n+1) · 5 = cubes, square steps, multiply then subtract, two different series taking turns. Every puzzle is checked so that no other simple rule gives a different answer."},
+  grid:{label:"Number grids", domain:"Quantitative", kind:"number", gen:iqGridGen, distract:iqGridWrong, figure:iqGridSvg, skills:["Pattern Recognition","Algebraic Manipulation","Working Backwards"], workingSpace:"small", figWidth:420,
+    prompt:{en:"Every row of this grid follows the same rule. Which number should replace the question mark?", ur:"اس جدول کی ہر قطار ایک ہی اصول کے مطابق ہے۔ سوالیہ نشان کی جگہ کون سا عدد آئے گا؟"},
+    levels:"1 = add or subtract · 2 = multiply, or double one number · 3 = two-step rules (multiply then add/subtract), and the gap can be a starting number · 4 = squares inside the rule · 5 = rows of four numbers with a three-number rule. Checked so that no other rule from the list fits the full rows with a different answer."},
+  rot:{label:"Mental rotation & mirror images", domain:"Spatial", kind:"image", gen:iqRotGen, distract:iqRotWrong, figure:iqRotSvg, optSvg:iqRotOptSvg, optWidth:110, skills:["Spatial Reasoning","Visualization / Diagram Drawing"], workingSpace:"none", figWidth:360,
+    prompt:p=>p.mode==="rotate" ? {en:"Which option is the same shape, only turned around on the page? It has not been flipped over.", ur:"کون سا آپشن یہی شکل ہے، صرف صفحے پر گھمائی گئی ہے؟ اسے پلٹا نہیں گیا۔"}
+      : {en:"Which option shows the mirror image of the shape in the dashed mirror line?", ur:"کون سا آپشن ڈیش والی آئینہ لکیر میں اس شکل کا عکس دکھاتا ہے؟"},
+    levels:"1 = 4 squares, half turn · 2 = 5 squares · 3 = 6 squares · 4 = 7 squares plus a dot that must match · 5 = 8 squares plus a dot. Some questions ask for the mirror image instead. Wrong options are mirror images, one square moved, or the dot moved."},
+  fold:{label:"Paper folding & hole punch", domain:"Spatial", kind:"image", gen:iqFoldGen, distract:iqFoldWrong, figure:iqFoldSvg, optSvg:iqFoldOptSvg, optWidth:110, skills:["Spatial Reasoning","Visualization / Diagram Drawing"], workingSpace:"none", figWidth:600,
+    prompt:p=>p.holes.length>1 ? {en:"A square sheet of paper is folded as shown, and then two holes are punched through all the layers. What does the paper look like when it is unfolded?", ur:"کاغذ کی ایک مربع شیٹ کو تصویر کے مطابق تہہ کیا جاتا ہے، پھر تمام تہوں میں سے دو سوراخ کیے جاتے ہیں۔ کھولنے پر کاغذ کیسا نظر آئے گا؟"}
+      : {en:"A square sheet of paper is folded as shown, and then a hole is punched through all the layers. What does the paper look like when it is unfolded?", ur:"کاغذ کی ایک مربع شیٹ کو تصویر کے مطابق تہہ کیا جاتا ہے، پھر تمام تہوں میں سے ایک سوراخ کیا جاتا ہے۔ کھولنے پر کاغذ کیسا نظر آئے گا؟"},
+    levels:"1 = one fold, one hole · 2 = one fold, two holes · 3 = two folds, one hole · 4 = two folds, two holes · 5 = three folds including a diagonal one. Wrong options are real mistakes: a fold not unfolded, unfolded along the wrong line, a hole moved, missing or extra."},
+  net:{label:"Cube nets", domain:"Spatial", kind:"image", gen:iqNetGen, distract:iqNetWrong, figure:iqNetSvg, optSvg:iqNetOptSvg, optWidth:100, skills:["Spatial Reasoning","Visualization / Diagram Drawing"], workingSpace:"none", figWidth:340, maxOpts:p=>p.mode==="opposite"?5:8,
+    prompt:{en:"This net is folded to make a cube. Which of these cubes could it make?", ur:"اس جال (نیٹ) کو تہہ کر کے مکعب بنایا جاتا ہے۔ ان میں سے کون سا مکعب بن سکتا ہے؟"},
+    levels:"1 = which face is opposite (simple net) · 2 = which face is opposite (any net) · 3 = which cube can it make (wrong cubes show two opposite faces together) · 4 = also mirror-image corners · 5 = only mirror-image traps. Uses all 11 possible cube nets."},
+  cubes:{label:"Counting cubes", domain:"Spatial", kind:"number", gen:iqCubesGen, distract:iqCubesWrong, figure:iqCubesSvg, skills:["Spatial Reasoning","Casework / Systematic Listing"], workingSpace:"small", figWidth:380,
+    levels:"1 = 2×2 base, up to 2 high · 2 = 3×2, up to 3 · 3 = 3×3, up to 3 · 4 = 4×3, up to 4, with gaps · 5 = 4×4, up to 4, or how many more cubes make a solid box. Every stack is built in a corner so nothing is hidden behind; cubes underneath must be counted."},
+  code:{label:"Coding & decoding", domain:"Logic", kind:"text", gen:iqCodeGen, distract:iqCodeWrong, figure:null, skills:["Pattern Recognition","Logical Deduction"], workingSpace:"small",
+    levels:"1 = letters to alphabet numbers · 2 = shift every letter · 3 = shift and write backwards (two examples) · 4 = each letter shifts by its position · 5 = mirror alphabet (A ↔ Z), backwards numbering, or letter totals. Wrong options apply a nearly-right rule."},
+  order:{label:"Ordering puzzles", domain:"Logic", kind:"text", gen:iqOrderGen, distract:iqOrderWrong, figure:null, skills:["Logical Deduction","Casework / Systematic Listing"], workingSpace:"small", maxOpts:p=>p.ask.kind==="order" ? Math.min(8, [1,1,2,6,24][p.n]||8) : p.n,
+    levels:"1 = 3 people · 2 = 4 people · 3 = 4 people with “more than … but fewer than …” clues · 4 = 5 people · 5 = 6 people plus a counting clue. Every puzzle has exactly one order that fits, and every clue is needed. Bilingual names and clues."},
+};
+const IQ_MIXES = {
+  mix:{label:"Mix: equations + scales", fams:["eq","bal"]},
+  quant:{label:"Mix: all number puzzles", fams:["eq","bal","series","grid"]},
+  spatial:{label:"Mix: all spatial puzzles", fams:["rot","fold","net","cubes"]},
+  logic:{label:"Mix: coding + ordering", fams:["code","order"]},
+  all:{label:"Mix of everything", fams:["eq","bal","tess","series","grid","rot","fold","net","cubes","code","order"]},
+};
+function iqFigure(p){
+  const F = IQ_FAMILIES[p.family];
+  if(F) return F.figure ? F.figure(p) : null;
+  return p.family==="tess" ? iqTessSvg(p) : p.family==="bal" ? iqBalanceSvg(p) : iqEquationSvg(p);
+}
 const IQ_FAMILY_LABEL = {eq:"Shape equations", bal:"Balance scales", tess:"Pattern completion"};
+Object.entries(IQ_FAMILIES).forEach(([k,F])=>{ IQ_FAMILY_LABEL[k] = F.label; });
+// What kind of answer a puzzle has: "number" (can be a typed single-number
+// answer), "text" or "image" (always multiple choice).
+const iqAnswerKind = p=>p.family==="tess" ? "image" : (IQ_FAMILIES[p.family]?.kind || "number");
+// Most options a puzzle can honestly have (e.g. only 5 other faces on a cube).
+const iqMaxOptions = p=>{ const F = IQ_FAMILIES[p.family]; return F?.maxOpts ? F.maxOpts(p) : 8; };
+// Picture options for image puzzles: [{svg, ok, why}], right one first.
+function iqImageOptionList(p, big){
+  if(p.family==="tess"){ const cs = big ? (p.k===3 ? 40 : 48) : 30; return [{svg:iqTessPatchSvg(p.correct, cs).svg, ok:true}, ...p._wrong.map(o=>({svg:iqTessPatchSvg(o.patch, cs).svg, why:o.why}))]; }
+  const F = IQ_FAMILIES[p.family];
+  return [{svg:F.optSvg(p, p.correctItem).svg, ok:true}, ...p._wrong.map(o=>({svg:F.optSvg(p, o.item).svg, why:o.why}))];
+}
+const iqPromptOf = p=>{ const F = IQ_FAMILIES[p.family]; const pr = p.prompt || (F && (typeof F.prompt==="function" ? F.prompt(p) : F.prompt)) || IQ_PROMPTS[p.family]; return pr; };
 // Columns for n options: 3/4 in one row, 5–6 in rows of 3, 7–8 in rows of 4.
 const iqOptionsLayout = n=>n<=4 ? n : n<=6 ? 3 : 4;
 const iqSvgUrl = svg=>"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg);
@@ -7860,13 +8542,18 @@ function openIqGenerator(){
   const icon = v=>`<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">${iqShapeSvg(v, 13, 13, 20, 2)}</svg>`;
   const levelsFor = n=>st.plan && st.plan.length ? st.plan.slice() : Array.from({length:n}, (_,i)=>n===1 ? st.from : Math.round(st.from + (st.to-st.from)*i/(n-1)));
   const genOne = level=>{
-    const fam = st.family==="all" ? iqPick(["eq","bal","tess"]) : st.family;
-    const p = fam==="tess" ? iqTessGenerate(level) : iqGenerate({family:fam, level, ops:new Set(st.ops), shapes:st.shapes, range: st.autoRange ? null : [Math.min(st.min,st.max), Math.max(st.min,st.max)]});
+    const fam = IQ_MIXES[st.family] ? iqPick(IQ_MIXES[st.family].fams) : st.family;
+    const p = fam==="tess" ? iqTessGenerate(level) : IQ_FAMILIES[fam] ? IQ_FAMILIES[fam].gen(level, st) : iqGenerate({family:fam, level, ops:new Set(st.ops), shapes:st.shapes, range: st.autoRange ? null : [Math.min(st.min,st.max), Math.max(st.min,st.max)]});
     if(p) p._wrong = iqDistractors(p, st.optCount-1);
     return p;
   };
   // Pattern completion is always multiple choice; the number puzzles follow the chosen format.
-  const isMcqFor = p=>p.family==="tess" || st.format==="mcq";
+  const isMcqFor = p=>iqAnswerKind(p)!=="number" || st.format==="mcq";
+  // Which settings apply to the chosen puzzle type (or mix).
+  const famList = ()=>IQ_MIXES[st.family] ? IQ_MIXES[st.family].fams : [st.family];
+  const usesShapes = ()=>famList().some(f=>f==="eq"||f==="bal");
+  const hasNumberAnswers = ()=>famList().some(f=>f==="eq"||f==="bal"||IQ_FAMILIES[f]?.kind==="number");
+  const allNumberAnswers = ()=>famList().every(f=>f==="eq"||f==="bal"||IQ_FAMILIES[f]?.kind==="number");
   const remainingToday = ()=>isAdminUser ? Infinity : Math.max(0, dailyLimits.dailyCreationLimit - countTodayCreated(currentUser.email));
   const render = ()=>{
     const chapters = Array.from(new Map(st.levels.flatMap(l=>chaptersForLevel(l)).map(c=>[c.code,c])).values());
@@ -7874,7 +8561,7 @@ function openIqGenerator(){
     root.innerHTML = `
       <div class="overlay" id="iq-ov"><div class="drawer wide">
         <div class="drawer-head"><h2>⚡ IQ question generator</h2><button class="btn ghost small" id="iq-close">Close</button></div>
-        <p class="desc">Makes shape-and-number puzzles and pattern-completion puzzles for gifted 10–14 year-olds. Every question gets fresh random values (all different), a black-and-white figure with large outline shapes, a checked answer, wrong options based on common mistakes, and a step-by-step solution. They're saved as <b>drafts</b> and go through peer review like any other question; once locked, an "IQ and logic puzzles" section on a paper picks them up automatically.</p>
+        <p class="desc">Makes IQ puzzles for gifted 10–14 year-olds across four areas: number reasoning, pattern reasoning, spatial reasoning and logic. Every question gets fresh random values (all different), a black-and-white figure with large outline shapes, a checked answer, wrong options based on common mistakes, and a step-by-step solution. They're saved as <b>drafts</b> and go through peer review like any other question; once locked, an "IQ and logic puzzles" section on a paper picks them up automatically.</p>
         ${myIq.length ? (()=>{ const a = myIq.find(x=>x.key===st.assign) || myIq[0]; return `
         <div class="callout" style="margin-bottom:10px;">
           <div class="filters" style="align-items:flex-end; margin:0;">
@@ -7889,27 +8576,27 @@ function openIqGenerator(){
         <div class="progress-card">
           <div class="filters" style="align-items:flex-end;">
             <div class="field" style="margin:0;"><label>Puzzle type</label><select id="iq-family">
-              <option value="eq" ${st.family==="eq"?"selected":""}>Shape equations</option>
-              <option value="bal" ${st.family==="bal"?"selected":""}>Balance scales</option>
-              <option value="tess" ${st.family==="tess"?"selected":""}>Pattern completion (missing piece)</option>
-              <option value="mix" ${st.family==="mix"?"selected":""}>Mix: equations + scales</option>
-              <option value="all" ${st.family==="all"?"selected":""}>Mix of all three</option></select></div>
+              ${[["Number reasoning", [["eq","Shape equations"],["bal","Balance scales"],["series","Number series"],["grid","Number grids"]]],
+                 ["Pattern reasoning", [["tess","Pattern completion (missing piece)"]]],
+                 ["Spatial reasoning", [["rot","Mental rotation & mirror images"],["fold","Paper folding & hole punch"],["net","Cube nets"],["cubes","Counting cubes"]]],
+                 ["Logic", [["code","Coding & decoding"],["order","Ordering puzzles"]]],
+                 ["Mixes", Object.entries(IQ_MIXES).map(([k,m])=>[k, m.label])]].map(([grp, list])=>`<optgroup label="${grp}">${list.map(([v,l])=>`<option value="${v}" ${st.family===v?"selected":""}>${escapeHtml(l)}</option>`).join("")}</optgroup>`).join("")}</select></div>
             <div class="field" style="margin:0;"><label>How many</label><select id="iq-count">${[5,10].map(n=>`<option ${st.count===n?"selected":""}>${n}</option>`).join("")}</select></div>
             <div class="field" style="margin:0;"><label>Difficulty from</label><select id="iq-from">${[1,2,3,4,5].map(n=>`<option value="${n}" ${st.from===n?"selected":""}>Level ${n}</option>`).join("")}</select></div>
             <div class="field" style="margin:0;"><label>to</label><select id="iq-to">${[1,2,3,4,5].map(n=>`<option value="${n}" ${st.to===n?"selected":""}>Level ${n}</option>`).join("")}</select></div>
-            <div class="field" style="margin:0;" ${st.family==="tess"?"hidden":""}><label>Answer format</label><select id="iq-format">
+            <div class="field" style="margin:0;" ${hasNumberAnswers()?"":"hidden"}><label>Answer format${allNumberAnswers()?"":` <span class="hint">(number answers only)</span>`}</label><select id="iq-format">
               <option value="mcq" ${st.format==="mcq"?"selected":""}>Multiple choice</option>
               <option value="numeric" ${st.format==="numeric"?"selected":""}>Single number</option></select></div>
-            <div class="field" style="margin:0;" ${st.family!=="tess" && st.format!=="mcq" && st.family!=="all"?"hidden":""}><label>Options</label><select id="iq-opts">${[3,4,5,6,7,8].map(n=>`<option value="${n}" ${st.optCount===n?"selected":""}>${n} options</option>`).join("")}</select></div>
+            <div class="field" style="margin:0;" ${allNumberAnswers() && st.format!=="mcq"?"hidden":""}><label>Options</label><select id="iq-opts">${[3,4,5,6,7,8].map(n=>`<option value="${n}" ${st.optCount===n?"selected":""}>${n} options</option>`).join("")}</select></div>
           </div>
-          ${st.family==="tess" ? `<p class="hint" style="margin:6px 0 0;">Levels: 1 = two or three kinds of square in a simple repeat (chessboard, stripes, diagonals) · 2 = one shape turning step by step, or a pinwheel block · 3 = a repeating 2×2 block of curved tiles or quilt triangles, or two things changing · 4 = mirror-symmetric 4×4 kaleidoscope blocks, or shape and turn changing together · 5 = the same with a 3×3 missing piece and mixed tiles. Wrong pieces are real mistakes: taken one square off, turned, one square wrong, two squares swapped.</p>` : `<p class="hint" style="margin:6px 0 0;">Levels: 1 = two shapes, + and −, clues in order · 2 = three shapes, adds × · 3 = all four operations, clues out of order, two-shape question · 4 = four shapes, two clues to solve together · 5 = four shapes, simultaneous clues, products and quotients, final step needs order of operations. Balance scales go up to capacity ("how many fit?") questions.</p>`}
-          <div class="filters" style="align-items:flex-end; margin-top:8px;" ${st.family==="tess"?"hidden":""}>
+          ${IQ_FAMILIES[st.family] ? `<p class="hint" style="margin:6px 0 0;">Levels: ${escapeHtml(IQ_FAMILIES[st.family].levels)}</p>` : IQ_MIXES[st.family] && st.family!=="mix" ? `<p class="hint" style="margin:6px 0 0;">Each question is picked at random from: ${IQ_MIXES[st.family].fams.map(f=>IQ_FAMILY_LABEL[f]).join(", ")}. Levels mean the same rising difficulty in every type (1 = easiest, 5 = hardest). Some types can't have as many options as you ask for (e.g. a cube has only 5 other faces); those get as many as they honestly can.</p>` : st.family==="tess" ? `<p class="hint" style="margin:6px 0 0;">Levels: 1 = two or three kinds of square in a simple repeat (chessboard, stripes, diagonals) · 2 = one shape turning step by step, or a pinwheel block · 3 = a repeating 2×2 block of curved tiles or quilt triangles, or two things changing · 4 = mirror-symmetric 4×4 kaleidoscope blocks, or shape and turn changing together · 5 = the same with a 3×3 missing piece and mixed tiles. Wrong pieces are real mistakes: taken one square off, turned, one square wrong, two squares swapped.</p>` : `<p class="hint" style="margin:6px 0 0;">Levels: 1 = two shapes, + and −, clues in order · 2 = three shapes, adds × · 3 = all four operations, clues out of order, two-shape question · 4 = four shapes, two clues to solve together · 5 = four shapes, simultaneous clues, products and quotients, final step needs order of operations. Balance scales go up to capacity ("how many fit?") questions.</p>`}
+          <div class="filters" style="align-items:flex-end; margin-top:8px;" ${usesShapes()?"":"hidden"}>
             <div class="field" style="margin:0;"><label>Operations</label><div style="display:flex; gap:10px;">${["+","−","×","÷"].map(o=>`<label style="display:flex; gap:4px; align-items:center; font-weight:400;"><input type="checkbox" data-iq-op="${o}" ${st.ops.includes(o)?"checked":""}/> <b style="font-size:16px;">${o}</b></label>`).join("")}</div></div>
             <div class="field" style="margin:0;"><label>Shape values</label>
               <div style="display:flex; gap:6px; align-items:center;"><label style="display:flex; gap:4px; align-items:center; font-weight:400;"><input type="checkbox" id="iq-auto" ${st.autoRange?"checked":""}/> automatic by level</label>
               <input type="number" id="iq-min" value="${st.min}" min="1" style="width:64px;" ${st.autoRange?"disabled":""}/> to <input type="number" id="iq-max" value="${st.max}" min="2" style="width:64px;" ${st.autoRange?"disabled":""}/></div></div>
           </div>
-          <div class="field" style="margin:8px 0 0;" ${st.family==="tess"?"hidden":""}><label>Shapes to use <span class="hint">(at least 4; click to switch on/off)</span></label><div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <div class="field" style="margin:8px 0 0;" ${usesShapes()?"":"hidden"}><label>Shapes to use <span class="hint">(at least 4; click to switch on/off)</span></label><div style="display:flex; gap:6px; flex-wrap:wrap;">
             ${IQ_SHAPES.map(s=>`<button type="button" class="btn small ${st.shapes.includes(s.v)?"primary":""}" data-iq-shape="${s.v}" title="${s.en}" style="display:inline-flex; align-items:center; gap:4px; ${st.shapes.includes(s.v)?"":"opacity:.55;"}">${icon(s.v)} ${s.en}</button>`).join("")}</div></div>
           <div class="filters" style="align-items:flex-end; margin-top:8px;">
             <div class="field" style="margin:0;"><label>PMC levels</label><div style="display:flex; gap:10px;">${LEVELS.map(l=>`<label style="display:flex; gap:4px; align-items:center; font-weight:400;"><input type="checkbox" data-iq-level="${l}" ${st.levels.includes(l)?"checked":""}/> ${l}</label>`).join("")}</div></div>
@@ -7925,10 +8612,11 @@ function openIqGenerator(){
                 <div><b>${k+1}.</b> <span class="pill">${IQ_FAMILY_LABEL[p.family]}</span> <span class="pill">Level ${p.level}</span> <span class="pill diff-${IQ_LEVELS[p.level].diff}">${escapeHtml(DIFFS.find(d=>d.v===IQ_LEVELS[p.level].diff)?.l||"")}</span> <span class="hint">score ${p.score.score} · ${escapeHtml(p.score.reasons.join(" · "))}</span></div>
                 <div style="white-space:nowrap;"><button class="btn small" data-iq-re="${k}">↻ New values</button> <button class="btn small" style="color:var(--red);" data-iq-del="${k}">✕ Remove</button></div>
               </div>
-              <img src="${iqSvgUrl(fig.svg)}" alt="Generated puzzle figure" style="width:100%; max-width:600px; display:block; margin:8px auto; background:#fff; border:1px solid var(--border); border-radius:6px;" />
-              ${p.family==="tess" ? `<div style="font-size:13px;"><b>Options</b> <span class="hint">(the right piece is outlined in green; they're shuffled when saved)</span></div>
-              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">${[{patch:p.correct, ok:true}, ...p._wrong].map(o=>`<div style="text-align:center;"><img src="${iqSvgUrl(iqTessPatchSvg(o.patch, 30).svg)}" alt="${o.ok?"Correct piece":"Wrong piece"}" style="width:${p.k*30+8}px; display:block; background:#fff; border:3px solid ${o.ok?"var(--accent)":"transparent"}; border-radius:4px;"/><div class="hint" style="max-width:${p.k*30+40}px; font-size:11px;">${o.ok?"✓ right":escapeHtml(o.why)}</div></div>`).join("")}</div>`
-              : `<div style="font-size:13px;"><b>Answer:</b> <span class="mono">${p.ask.answer}</span>${isMcqFor(p)?` · <b>Wrong options:</b> <span class="mono">${p._wrong.join(", ")}</span>`:""}</div>`}
+              ${(()=>{ const pr = iqPromptOf(p); return (p.prompt || IQ_FAMILIES[p.family]) && pr ? `<div style="font-size:13.5px; margin:8px 0 4px;">${escapeHtml(pr.en)}</div><div style="font-size:14px; direction:rtl; text-align:right; font-family:'Noto Nastaliq Urdu', serif; line-height:2; margin-bottom:4px;">${escapeHtml(pr.ur)}</div>` : ""; })()}
+              ${fig ? `<img src="${iqSvgUrl(fig.svg)}" alt="Generated puzzle figure" style="width:100%; max-width:${Math.min(600, fig.w)}px; display:block; margin:8px auto; background:#fff; border:1px solid var(--border); border-radius:6px;" />` : ""}
+              ${iqAnswerKind(p)==="image" ? `<div style="font-size:13px;"><b>Options</b> <span class="hint">(the right one is outlined in green; they're shuffled when saved)</span></div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">${iqImageOptionList(p, false).map(o=>`<div style="text-align:center;"><img src="${iqSvgUrl(o.svg)}" alt="${o.ok?"Correct option":"Wrong option"}" style="width:${p.family==="tess" ? p.k*30+8 : 86}px; display:block; background:#fff; border:3px solid ${o.ok?"var(--accent)":"transparent"}; border-radius:4px;"/><div class="hint" style="max-width:110px; font-size:11px;">${o.ok?"✓ right":escapeHtml(o.why)}</div></div>`).join("")}</div>`
+              : `<div style="font-size:13px;"><b>Answer:</b> <span class="mono">${escapeHtml(String(p.ask.answer))}</span>${isMcqFor(p)?` · <b>Wrong options:</b> <span class="mono">${escapeHtml(p._wrong.join(" | "))}</span>`:""}</div>`}
               <details style="margin-top:4px;"><summary style="cursor:pointer; font-size:12.5px; color:var(--accent); font-weight:600;">Solution</summary><div class="hint" style="white-space:pre-wrap; margin-top:4px;">${escapeHtml(iqSolution(p))}</div></details>
             </div>`;
           }).join("")}
@@ -7993,7 +8681,7 @@ function openIqGenerator(){
       render();
     });
     root.querySelectorAll("[data-iq-re]").forEach(b=>b.addEventListener("click", ()=>{
-      const k = +b.dataset.iqRe; const keep = st.family; if(st.family==="all") st.family = batch[k].family; const p = genOne(batch[k].level); st.family = keep;
+      const k = +b.dataset.iqRe; const keep = st.family; if(IQ_MIXES[st.family]) st.family = batch[k].family; const p = genOne(batch[k].level); st.family = keep;
       if(p) batch[k] = p; else toast("Couldn't make another — try a wider value range");
       render();
     }));
@@ -8029,7 +8717,7 @@ function openIqGenerator(){
           if(sendToReview && body.peerReview) logActivity("review_assigned", `Assigned "${body.titleEn}" to ${body.peerReview.reviewerName||body.peerReview.reviewerEmail} for review`, ref.id);
           saved++;
         }
-        logActivity("iq_generated", `Generated ${saved} IQ question(s) (${({eq:"shape equations", bal:"balance scales", tess:"pattern completion", mix:"equations + scales", all:"mixed"})[st.family]||st.family})${sendToReview?" and sent them to peer review":" as drafts"}`, null);
+        logActivity("iq_generated", `Generated ${saved} IQ question(s) (${(IQ_MIXES[st.family]?.label || IQ_FAMILY_LABEL[st.family] || st.family).toLowerCase()})${sendToReview?" and sent them to peer review":" as drafts"}`, null);
         const skipMsg = skipped.length ? ` ${skipped.length} not saved — that difficulty's share of your assignment is already full.` : "";
         if(saved===0){
           toast(`Nothing saved.${skipMsg} Remove those questions or pick another chapter.`);
@@ -8054,46 +8742,51 @@ function openIqGenerator(){
 // Builds the question doc for one generated puzzle, in exactly the shape
 // openForm() saves (so it can be edited normally afterwards).
 async function iqQuestionDoc(p, st){
-  const png = await iqSvgToPng(iqFigure(p));
+  const F = IQ_FAMILIES[p.family], fig = iqFigure(p);
+  const png = fig ? await iqSvgToPng(fig) : null;
   const now = new Date().toISOString();
   const name = currentUser.displayName || currentUser.email;
-  const n = Math.max(3, Math.min(8, st.optCount||4));
+  const kind = iqAnswerKind(p);
+  const n = Math.max(2, Math.min(iqMaxOptions(p), st.optCount||4));
   const fam = IQ_FAMILY_LABEL[p.family];
+  const wrong = p._wrong && p._wrong.length ? p._wrong.slice(0, n-1) : iqDistractors(p, n-1);
   let options, correct, solution = iqSolution(p);
-  if(p.family==="tess"){
-    // Each option is a picture of a piece; the right one is the pattern itself over the gap.
-    let wrong = p._wrong && p._wrong.length===n-1 ? p._wrong : iqDistractors(p, n-1);
-    const items = iqShuffle([{patch:p.correct, ok:true}, ...wrong]);
+  const letter = i=>String.fromCharCode(65+i);
+  if(kind==="image"){
+    // Each option is a picture; the right one is shuffled in with the wrong ones.
+    const list = iqImageOptionList({...p, _wrong:wrong}, true);
+    const items = iqShuffle(list);
     options = [];
-    for(const it of items) options.push({id:newOptionId(), text:"", image: await iqSvgToPng(iqTessPatchSvg(it.patch, p.k===3 ? 40 : 48)), imageWidth: p.k===3 ? 130 : 110, _it:it});
+    for(const it of items) options.push({id:newOptionId(), text:"", image: await iqSvgToPng({svg:it.svg, w:+it.svg.match(/width="(\d+)/)[1], h:+it.svg.match(/height="(\d+)/)[1]}), imageWidth: p.family==="tess" ? (p.k===3 ? 130 : 110) : (F.optWidth||110), _it:it});
     correct = options.find(o=>o._it.ok);
-    const letter = i=>String.fromCharCode(65+i);
     solution += `\nSo the answer is ${letter(options.indexOf(correct))}.` + options.map((o,i)=>o._it.ok ? "" : `\n${letter(i)}: ${o._it.why}.`).join("");
     options.forEach(o=>{ delete o._it; });
   } else {
-    const wrong = p._wrong && p._wrong.length===n-1 ? p._wrong : iqDistractors(p, n-1);
-    options = iqShuffle([p.ask.answer, ...wrong]).map(v=>({id:newOptionId()+"-"+v, text:String(v), image:null, imageWidth:null}));
+    options = iqShuffle([p.ask.answer, ...wrong]).map(v=>({id:newOptionId(), text:String(v), image:null, imageWidth:null}));
     correct = options.find(o=>o.text===String(p.ask.answer));
   }
-  const numeric = p.family!=="tess" && st.format==="numeric";
+  const numeric = kind==="number" && st.format==="numeric";
+  const pr = iqPromptOf(p);
   return {
     titleEn: `${fam} · Level ${p.level} · ${iqAskText(p)}`.slice(0,90),
-    promptEn: IQ_PROMPTS[p.family].en, promptUr: IQ_PROMPTS[p.family].ur,
+    promptEn: pr.en, promptUr: pr.ur,
     level: [...st.levels], qType: "iq_puzzle", difficulty: IQ_LEVELS[p.level].diff,
     unit: st.chapter || "N/A", subtopic: fam,
-    skills: p.family==="tess" ? ["Pattern Recognition","Spatial Reasoning","Logical Deduction"]
+    skills: F ? F.skills : p.family==="tess" ? ["Pattern Recognition","Spatial Reasoning","Logical Deduction"]
       : p.level>=3 ? ["Logical Deduction","Algebraic Manipulation","Working Backwards"] : ["Logical Deduction","Algebraic Manipulation"],
-    options, correctOptionId: correct.id, optionsLayout: iqOptionsLayout(options.length),
+    options, correctOptionId: correct.id, optionsLayout: kind==="text" && options.some(o=>o.text.length>18) ? 1 : iqOptionsLayout(options.length),
     answerType: numeric ? "numeric" : "mcq",
     answerParts: numeric ? [{label:"", accepted:[String(p.ask.answer)]}] : [],
     answerInstruction: "", answerInstructionUr: "",
-    graphicImage: png, graphicImageWidth: p.family==="tess" ? 520 : 600, graphicPosition: "center", graphicCaption: "",
+    graphicImage: png, graphicImageWidth: fig ? (F?.figWidth || (p.family==="tess" ? 520 : 600)) : null, graphicPosition: "center", graphicCaption: "",
     solutionEn: solution, solutionImage: null, commonEquation: "",
-    workingSpace: p.family==="tess" ? "none" : p.level>=3 ? "medium" : "small",
+    workingSpace: F ? F.workingSpace : p.family==="tess" ? "none" : p.level>=3 ? "medium" : "small",
     status: "draft", round: null,
     authorEmail: currentUser.email, authorName: name, createdAt: now, updatedAt: now,
     editHistory: [{ts:now, by:name, note:`Generated by IQ generator (${fam}, level ${p.level})`}],
-    generator: p.family==="tess" ? {family:"tess", level:p.level, rule:p.rule.id, score:p.score.score} : {family:p.family, level:p.level, values:p.vals, score:p.score.score},
+    generator: p.family==="tess" ? {family:"tess", level:p.level, rule:p.rule.id, score:p.score.score}
+      : F ? {family:p.family, level:p.level, rule:p.ruleId||null, score:p.score.score}
+      : {family:p.family, level:p.level, values:p.vals, score:p.score.score},
   };
 }
 
