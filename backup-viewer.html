@@ -105,6 +105,12 @@
   .print-options-grid.cols-3{ grid-template-columns:repeat(3,1fr); }
   .print-options-grid.cols-4{ grid-template-columns:repeat(4,1fr); }
   .print-opt-item{ display:flex; align-items:center; gap:7px; font-size:13.5px; padding:3px 0; }
+  .answer-area{ font-size:14px; }
+  .answer-instr{ display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; font-weight:600; margin-bottom:10px; }
+  .answer-instr .urdu-instr{ font-family:'Noto Nastaliq Urdu',serif; font-weight:400; }
+  .answer-line{ display:flex; align-items:flex-end; gap:10px; margin:14px 0 6px; }
+  .answer-label{ font-weight:700; white-space:nowrap; }
+  .answer-blank{ flex:0 1 320px; border-bottom:2px solid currentColor; height:24px; }
   .print-opt-item .k{ font-weight:700; width:20px; height:20px; border-radius:50%; background:#eef1ee; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; font-size:11px; }
 
   /* Questions tab filter bar -- same fields as the live app's Bank tab */
@@ -216,6 +222,27 @@ function getCorrectOptionId(q){
   if(q.correctOptionId) return q.correctOptionId;
   return "legacy-"+(q.correctIndex??0);
 }
+// Answer types -- ported by hand from index.html's ANSWER_TYPES /
+// answerAreaHtml() (keep in sync). A typed-answer question shows its
+// student instruction and "Answer: ____" lines instead of options.
+const ANSWER_TYPES = [
+  {v:"mcq", instrEn:"", instrUr:""},
+  {v:"numeric", instrEn:"Write your answer as a single number.", instrUr:"اپنا جواب ایک عدد کی صورت میں لکھیں۔"},
+  {v:"numeric_multi", instrEn:"Write one number on each answer line.", instrUr:"ہر جواب کی لائن پر ایک عدد لکھیں۔"},
+  {v:"expression", instrEn:"Write your answer as an expression, for example 2x + 3.", instrUr:"اپنا جواب ایک الجبری اظہار کی صورت میں لکھیں، مثلاً 2x + 3"},
+];
+function answerTypeOf(q){ return ANSWER_TYPES.some(t=>t.v===q?.answerType) ? q.answerType : "mcq"; }
+function answerAreaHtml(q){
+  const t = ANSWER_TYPES.find(x=>x.v===answerTypeOf(q));
+  const multi = t.v==="numeric_multi";
+  const all = Array.isArray(q.answerParts) ? q.answerParts : [];
+  const parts = multi ? (all.length ? all : [{label:""}]) : [all[0] || {label:""}];
+  return `
+    <div class="answer-area">
+      <div class="answer-instr"><span>✎ ${esc((q.answerInstruction||"").trim() || t.instrEn)}</span><span class="urdu-instr" dir="rtl">${esc((q.answerInstructionUr||"").trim() || t.instrUr)}</span></div>
+      ${parts.map((p,i)=>`<div class="answer-line"><span class="answer-label">${esc(p.label || (multi?`Answer ${i+1}`:"Answer"))}:</span><span class="answer-blank"></span></div>`).join("")}
+    </div>`;
+}
 function questionPreviewHtml(q, config={}){
   const {includeQuestion=true, includeOptions=true} = config;
   const opts = getQuestionOptions(q);
@@ -229,12 +256,13 @@ function questionPreviewHtml(q, config={}){
       ${commonEquationHtml(q.commonEquation)}
       ${q.graphicImage ? `<div class="print-graphic" style="text-align:${q.graphicPosition||"center"};"><img src="${q.graphicImage}" alt="Question figure" style="width:${q.graphicImageWidth||400}px; max-width:100%; border-radius:6px;" />${(q.graphicCaption||q.graphicNote)?`<div class="note" style="margin-top:4px;">${esc(q.graphicCaption||q.graphicNote)}</div>`:""}</div>` : ""}
     </div>` : ""}
-    ${includeOptions ? `
+    ${includeOptions ? (answerTypeOf(q)==="mcq" ? `
     <div class="question-container">
       <div class="print-options-grid ${optionsLayoutClass(q.optionsLayout)}">
         ${opts.map((o,i)=>`<div class="print-opt-item"><span class="k">${String.fromCharCode(65+i)}</span> ${optionImgTag(o, "Option image")}${renderRichText(esc(o.text))}</div>`).join("")}
       </div>
-    </div>` : ""}`;
+    </div>` : `
+    <div class="question-container">${answerAreaHtml(q)}</div>`) : ""}`;
 }
 function flattenMathToImages(root){
   const imgs = [];

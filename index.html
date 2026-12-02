@@ -439,6 +439,12 @@
   .print-options-grid.cols-3{ grid-template-columns:repeat(3,1fr); }
   .print-options-grid.cols-4{ grid-template-columns:repeat(4,1fr); }
   .print-opt-item{ display:flex; align-items:center; gap:7px; font-size:13.5px; padding:3px 0; }
+  .answer-area{ font-size:14px; }
+  .answer-instr{ display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; font-weight:600; margin-bottom:10px; }
+  .answer-instr .urdu-instr{ font-family:'Noto Nastaliq Urdu',serif; font-weight:400; }
+  .answer-line{ display:flex; align-items:flex-end; gap:10px; margin:14px 0 6px; }
+  .answer-label{ font-weight:700; white-space:nowrap; }
+  .answer-blank{ flex:0 1 320px; border-bottom:2px solid currentColor; height:24px; }
   .print-opt-item .k{ font-weight:700; width:20px; height:20px; border-radius:50%; background:#eef1ee; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; font-size:11px; }
   .answer-key{ page-break-before:always; }
   .answer-key-grid{ display:grid; grid-template-columns:repeat(4,1fr); gap:8px; font-size:13.5px; }
@@ -1299,6 +1305,84 @@ function getCorrectOptionId(q){
   return "legacy-"+(q.correctIndex??0);
 }
 function newOptionId(){ return "o"+Date.now()+"-"+Math.floor(Math.random()*10000); }
+
+/* ---------------- answer types (Dec 2026) ----------------
+   A question is multiple choice (the original, and the default for every
+   question saved before this existed) or a typed-answer question: one
+   number, several numbers, or an expression. Typed answers live in
+   `answerParts: [{label, accepted:[...]}]` -- one part for "numeric" and
+   "expression", several for "numeric_multi" -- where accepted[0] is the
+   main answer shown in answer keys and the rest are alternative forms
+   (0.5 / 1/2, 2x+3 / 3+2x). Students answer in Quilgo (short answer) or on
+   paper, so the portal never grades live; these drive the student
+   instruction, the "Answer: ____" lines in images/print, and answer keys. */
+const ANSWER_TYPES = [
+  {v:"mcq", l:"Multiple choice", instrEn:"", instrUr:""},
+  {v:"numeric", l:"Single number", instrEn:"Write your answer as a single number.", instrUr:"اپنا جواب ایک عدد کی صورت میں لکھیں۔"},
+  {v:"numeric_multi", l:"Several numbers", instrEn:"Write one number on each answer line.", instrUr:"ہر جواب کی لائن پر ایک عدد لکھیں۔"},
+  {v:"expression", l:"Expression", instrEn:"Write your answer as an expression, for example 2x + 3.", instrUr:"اپنا جواب ایک الجبری اظہار کی صورت میں لکھیں، مثلاً 2x + 3"},
+];
+function answerTypeOf(q){ return ANSWER_TYPES.some(t=>t.v===q?.answerType) ? q.answerType : "mcq"; }
+function isMcq(q){ return answerTypeOf(q)==="mcq"; }
+function answerTypeLabel(q){ return ANSWER_TYPES.find(t=>t.v===answerTypeOf(q)).l; }
+function answerInstructionEn(q){ return (q.answerInstruction||"").trim() || ANSWER_TYPES.find(t=>t.v===answerTypeOf(q)).instrEn; }
+function answerInstructionUr(q){ return (q.answerInstructionUr||"").trim() || ANSWER_TYPES.find(t=>t.v===answerTypeOf(q)).instrUr; }
+// Parts to draw answer lines for (labels matter even before answers exist).
+function answerPartsOf(q){
+  const parts = Array.isArray(q.answerParts) ? q.answerParts : [];
+  if(answerTypeOf(q)==="numeric_multi") return parts.length ? parts : [{label:"", accepted:[]}];
+  return [parts[0] || {label:"", accepted:[]}];
+}
+// Short answer-key text: the option letter for MCQ (from `opts`, so a
+// shuffled print order keys correctly), else each part's main answer.
+function answerKeyText(q, opts){
+  if(isMcq(q)){
+    const idx = (opts||getQuestionOptions(q)).findIndex(o=>o.id===getCorrectOptionId(q));
+    return idx>=0 ? String.fromCharCode(65+idx) : "?";
+  }
+  const parts = answerPartsOf(q);
+  return parts.map(p=>`${p.label?p.label+" = ":""}${(p.accepted||[])[0] ?? "?"}`).join("; ");
+}
+// Same, plus alternative accepted forms -- for staff screens (Upload tab,
+// drawer) where the uploader needs every form to enter in Quilgo.
+function answerKeyFull(q){
+  if(isMcq(q)) return answerKeyText(q);
+  return answerPartsOf(q).map(p=>{
+    const acc = (p.accepted||[]).filter(a=>String(a).trim());
+    return `${p.label?p.label+" = ":""}${acc[0] ?? "?"}${acc.length>1?` (also accept: ${acc.slice(1).join(", ")})`:""}`;
+  }).join("; ");
+}
+// Spaces and letter case never matter; numbers also compare by value, so
+// "3.50" = "3.5" and "1/2" = "0.5".
+function normalizeAnswer(s){ return String(s??"").replace(/[−–]/g,"-").replace(/\s+/g,"").toLowerCase(); }
+function answerNumberValue(s){
+  const t = normalizeAnswer(s).replace(/,/g,"");
+  if(/^-?\d+(\.\d+)?$/.test(t) || /^-?\.\d+$/.test(t)) return Number(t);
+  const f = t.match(/^(-?\d+)\/(\d+)$/);
+  if(f && Number(f[2])!==0) return Number(f[1])/Number(f[2]);
+  return null;
+}
+function answerMatchesPart(part, given){
+  const g = normalizeAnswer(given), gv = answerNumberValue(given);
+  if(!g) return false;
+  return (part.accepted||[]).some(a=>{
+    if(normalizeAnswer(a)===g) return true;
+    const av = answerNumberValue(a);
+    return av!==null && gv!==null && Math.abs(av-gv)<1e-9;
+  });
+}
+// The student-facing answer area that replaces options for a typed-answer
+// question: the bilingual instruction plus one "Answer: ______" line per
+// part. Never contains the answer itself, so it's exam-safe like options.
+function answerAreaHtml(q){
+  const parts = answerPartsOf(q);
+  const multi = answerTypeOf(q)==="numeric_multi";
+  return `
+    <div class="answer-area">
+      <div class="answer-instr"><span>✎ ${escapeHtml(answerInstructionEn(q))}</span><span class="urdu-instr" dir="rtl">${escapeHtml(answerInstructionUr(q))}</span></div>
+      ${parts.map((p,i)=>`<div class="answer-line"><span class="answer-label">${escapeHtml(p.label || (multi?`Answer ${i+1}`:"Answer"))}:</span><span class="answer-blank"></span></div>`).join("")}
+    </div>`;
+}
 
 /* ---------------- Quilgo upload tracking (lives on the contest, not the question) ---------------- */
 // A question can only be usefully "uploaded to Quilgo" in the context of a
@@ -2333,6 +2417,7 @@ function cardHtml(q){
         <div class="tags">
           ${(q.level||[]).map(l=>`<button type="button" class="pill level" data-quickfilter-level="${l}" title="Filter by ${l}">${l}</button>`).join("")}
           <button type="button" class="pill type" data-quickfilter-qtype="${q.qType}" title="Filter by type">${typeLbl}</button>
+          ${isMcq(q) ? "" : `<span class="pill" title="Students type or write their own answer">✎ ${escapeHtml(answerTypeLabel(q))}</span>`}
           <button type="button" class="pill diff-${q.difficulty}" data-quickfilter-diff="${q.difficulty}" title="Filter by difficulty">${diffLbl}${difficultyDots(q.difficulty)}</button>
           <button type="button" class="pill status-${statusInfo.v}" data-quickfilter-status="${q.status}" title="Filter by status">${escapeHtml(statusInfo.l)}</button>
           ${q.peerReview?.outcome==="disagree" ? `<span class="pill" style="background:var(--red-soft); color:var(--red);" title="A reviewer sent this back">⚠ ${escapeHtml(REVIEW_FLAGS.find(f=>f.v===q.peerReview.issueFlag)?.short || "Sent back")}</span>` : ""}
@@ -2395,8 +2480,17 @@ function openForm(existing){
   const root = document.getElementById("modal-root");
   const levelSet = new Set(existing?.level||[]);
   let optionsState = getQuestionOptions(existing||{}).map(o=>({...o}));
-  if(!isEdit) optionsState = Array.from({length:6}, ()=>({id:newOptionId(), text:"", image:null}));
-  let correctOptionId = isEdit ? getCorrectOptionId(existing) : optionsState[0].id;
+  // `!existing`, not `!isEdit`: a duplicate (no .id) must keep the
+  // original's options and correct answer -- only a genuinely new question
+  // starts from six blank options.
+  if(!existing) optionsState = Array.from({length:6}, ()=>({id:newOptionId(), text:"", image:null}));
+  let correctOptionId = existing ? getCorrectOptionId(existing) : optionsState[0].id;
+  // Typed-answer state (see ANSWER_TYPES). Parts are edited as plain
+  // strings; `accepted` keeps the main answer first, then alternatives.
+  let answerTypeState = answerTypeOf(existing||{});
+  let answerPartsState = (Array.isArray(existing?.answerParts) && existing.answerParts.length)
+    ? existing.answerParts.map(p=>({label:p.label||"", accepted:(p.accepted||[]).length?[...p.accepted]:[""]}))
+    : [{label:"", accepted:[""]}];
   let graphicImageState = existing?.graphicImage || null;
   let graphicImageWidthState = existing?.graphicImageWidth || 400;
   let graphicPositionState = existing?.graphicPosition || "center";
@@ -2549,6 +2643,23 @@ function openForm(existing){
             </div>
             <div class="field"><label>Figure caption <span class="hint">(optional, shown under the image)</span></label><input type="text" name="graphicCaption" value="${escapeHtml(existing?.graphicCaption||existing?.graphicNote||"")}" placeholder="e.g. Figure 1: triangle ABC" /></div>
             <div class="field">
+              <label>Answer type</label>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;" id="answer-type-btns">
+                ${ANSWER_TYPES.map(t=>`<button type="button" class="btn small ${answerTypeState===t.v?"primary":""}" data-answer-type="${t.v}">${t.l}</button>`).join("")}
+              </div>
+              <div class="hint" style="margin-top:4px;">Multiple choice: students pick an option. The other types: students type (in Quilgo) or write (on paper) their own answer on an answer line.</div>
+            </div>
+            <div class="field" id="typed-answer-section" ${answerTypeState==="mcq"?"hidden":""}>
+              <label>Correct answer</label>
+              <div class="hint" id="typed-answer-help" style="margin-bottom:6px;"></div>
+              <div id="answer-parts-wrap"></div>
+              <button type="button" class="btn small" id="part-add" style="margin-top:6px;">+ Add answer line</button>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px;">
+                <div class="field" style="margin:0;"><label>Instruction for students <span class="hint">(English — leave blank for the default)</span></label><input type="text" name="answerInstruction" id="answer-instr-en" value="${escapeHtml(existing?.answerInstruction||"")}" /></div>
+                <div class="field" style="margin:0;"><label>Instruction for students <span class="hint">(اردو — leave blank for the default)</span></label><input type="text" name="answerInstructionUr" id="answer-instr-ur" dir="rtl" style="text-align:right;" value="${escapeHtml(existing?.answerInstructionUr||"")}" /></div>
+              </div>
+            </div>
+            <div class="field" id="mcq-options-section" ${answerTypeState==="mcq"?"":"hidden"}>
               <label>Options <span class="hint">(mark the correct one)</span></label>
               <div class="callout">${escapeHtml(OPTIONS_CONSTRUCTION_NOTE)}</div>
               <div id="opts-wrap" style="margin-top:8px;"></div>
@@ -2724,6 +2835,66 @@ function openForm(existing){
     optionsLayoutState = parseInt(b.dataset.optLayout,10);
     document.querySelectorAll("[data-opt-layout]").forEach(x=>x.classList.toggle("primary", parseInt(x.dataset.optLayout,10)===optionsLayoutState));
   }));
+
+  // Typed-answer editor: one row per answer line -- label (several-numbers
+  // only), main answer, and alternative accepted forms separated by ";"
+  // (not "," so "1,000" stays one answer).
+  const TYPED_HELP = {
+    numeric: "Type the number exactly as the answer, e.g. 42, -3.5 or 3/4. Under \"Also accept\", add other forms that should count as correct (e.g. 0.75), separated by ;. Spaces don't matter, and 3.50 = 3.5.",
+    numeric_multi: "One line per number the student must give. Give each line a short label students will see (e.g. x, y, or \"Length in cm\").",
+    expression: "Type the expression the way a student would write it, e.g. 2x+3, x^2-1 or (a+b)/2. List other correct forms under \"Also accept\" (e.g. 3+2x), separated by ;. Spaces and capital letters don't matter.",
+  };
+  function renderAnswerParts(){
+    const wrap = document.getElementById("answer-parts-wrap");
+    if(!wrap) return;
+    const multi = answerTypeState==="numeric_multi";
+    if(!multi) answerPartsState = [answerPartsState[0] || {label:"", accepted:[""]}];
+    document.getElementById("typed-answer-help").textContent = TYPED_HELP[answerTypeState] || "";
+    document.getElementById("part-add").hidden = !multi;
+    wrap.innerHTML = answerPartsState.map((p,i)=>`
+      <div class="opt-row" style="flex-wrap:wrap;">
+        ${multi ? `<input type="text" data-part-label="${i}" value="${escapeHtml(p.label)}" placeholder="Label, e.g. x" style="width:130px;" />` : ""}
+        <input type="text" data-part-main="${i}" value="${escapeHtml(p.accepted[0]||"")}" placeholder="${answerTypeState==="expression"?"e.g. 2x+3":"e.g. 42"}" style="flex:1; min-width:110px;" class="mono" />
+        <input type="text" data-part-alt="${i}" value="${escapeHtml(p.accepted.slice(1).join("; "))}" placeholder="Also accept (optional), e.g. ${answerTypeState==="expression"?"3+2x":"42.0"}" style="flex:1; min-width:140px;" class="mono" />
+        ${multi ? `<button type="button" class="btn small" style="color:var(--red);" data-part-remove="${i}" ${answerPartsState.length<=1?"disabled":""}>Remove</button>` : ""}
+      </div>`).join("");
+    const sync = ()=>{ renderLivePreviewIfAny(); };
+    wrap.querySelectorAll("[data-part-label]").forEach(el=>el.addEventListener("input", ()=>{ answerPartsState[+el.dataset.partLabel].label = el.value; sync(); }));
+    wrap.querySelectorAll("[data-part-main]").forEach(el=>el.addEventListener("input", ()=>{ answerPartsState[+el.dataset.partMain].accepted[0] = el.value; }));
+    wrap.querySelectorAll("[data-part-alt]").forEach(el=>el.addEventListener("input", ()=>{
+      const p = answerPartsState[+el.dataset.partAlt];
+      p.accepted = [p.accepted[0]||"", ...el.value.split(";").map(s=>s.trim()).filter(Boolean)];
+    }));
+    wrap.querySelectorAll("[data-part-remove]").forEach(el=>el.addEventListener("click", ()=>{
+      if(answerPartsState.length<=1) return;
+      answerPartsState.splice(+el.dataset.partRemove, 1);
+      renderAnswerParts(); sync();
+    }));
+  }
+  // Only while the preview pane is on screen (the editor's last step) --
+  // during setup renderLivePreview() would read settings declared further
+  // down that don't exist yet.
+  function renderLivePreviewIfAny(){
+    const pane = document.getElementById("live-preview");
+    if(pane && pane.offsetParent!==null) renderLivePreview();
+  }
+  function applyAnswerType(){
+    document.querySelectorAll("[data-answer-type]").forEach(b=>b.classList.toggle("primary", b.dataset.answerType===answerTypeState));
+    document.getElementById("mcq-options-section").hidden = answerTypeState!=="mcq";
+    document.getElementById("typed-answer-section").hidden = answerTypeState==="mcq";
+    document.getElementById("answer-instr-en").placeholder = ANSWER_TYPES.find(t=>t.v===answerTypeState).instrEn;
+    document.getElementById("answer-instr-ur").placeholder = ANSWER_TYPES.find(t=>t.v===answerTypeState).instrUr;
+    renderAnswerParts();
+    renderLivePreviewIfAny();
+  }
+  document.querySelectorAll("[data-answer-type]").forEach(b=>b.addEventListener("click", ()=>{ answerTypeState = b.dataset.answerType; applyAnswerType(); }));
+  document.getElementById("part-add").addEventListener("click", ()=>{
+    if(answerPartsState.length>=6){ toast("Maximum 6 answer lines"); return; }
+    answerPartsState.push({label:"", accepted:[""]});
+    renderAnswerParts(); renderLivePreviewIfAny();
+  });
+  ["answer-instr-en","answer-instr-ur"].forEach(id=>document.getElementById(id).addEventListener("input", renderLivePreviewIfAny));
+  applyAnswerType();
 
   function renderFigureWrap(){
     document.getElementById("figure-wrap").innerHTML = graphicImageState
@@ -3034,6 +3205,18 @@ function openForm(existing){
     }catch(err){ console.error(err); toast("Couldn't add subtopic ("+err.code+")"); }
   });
 
+  // The typed-answer fields as they'd be saved, for previews/validation.
+  function typedDraft(){
+    return {
+      answerType: answerTypeState,
+      answerParts: cleanAnswerParts(),
+      answerInstruction: document.getElementById("answer-instr-en")?.value.trim()||"",
+      answerInstructionUr: document.getElementById("answer-instr-ur")?.value.trim()||"",
+    };
+  }
+  function cleanAnswerParts(){
+    return answerPartsState.map(p=>({label:(p.label||"").trim(), accepted:p.accepted.map(a=>String(a).trim()).filter(Boolean)}));
+  }
   function renderLivePreview(){
     const pane = document.getElementById("live-preview");
     if(!pane) return;
@@ -3060,15 +3243,19 @@ function openForm(existing){
         ${commonEquationHtml(commonEquation)}
         ${graphicImageState ? `<div class="print-graphic" style="text-align:${graphicPositionState};"><img src="${graphicImageState}" alt="Question figure" style="width:${graphicImageWidthState}px; max-width:100%; border-radius:6px;" />${graphicCaption?`<div class="hint" style="margin-top:4px;">${escapeHtml(graphicCaption)}</div>`:""}</div>` : ""}
       </div>
+      ${answerTypeState==="mcq" ? `
       <div class="question-container">
         <div class="section-label" style="margin-top:0;">Options</div>
         <div class="print-options-grid ${optionsLayoutClass(optionsLayoutState)}">
           ${optionsState.map((o,i)=>`<div class="print-opt-item">${o.id===correctOptionId?'<span class="k" style="background:var(--accent); color:var(--accent-ink);">':'<span class="k">'}${String.fromCharCode(65+i)}</span> ${optionImgTag(o, `Option ${String.fromCharCode(65+i)} image`)}${renderRichText(escapeHtml(o.text))||(o.image?"":`<span class="hint">Option ${String.fromCharCode(65+i)}</span>`)}</div>`).join("")}
         </div>
-      </div>
+      </div>` : `
+      <div class="question-container">${answerAreaHtml(typedDraft())}</div>`}
       <div class="question-container answer-box">
         <div class="section-label" style="margin-top:0;">Answer</div>
-        <p><span class="k" style="background:var(--accent); color:var(--accent-ink); display:inline-flex;">${correctIdx>=0?String.fromCharCode(65+correctIdx):"?"}</span> ${correctOpt?(renderRichText(escapeHtml(correctOpt.text))||(correctOpt.image?"":`<span class="hint">Option ${correctIdx>=0?String.fromCharCode(65+correctIdx):"?"}</span>`)):`<span class="hint">Pick a correct option in step 2</span>`}</p>
+        ${answerTypeState==="mcq"
+          ? `<p><span class="k" style="background:var(--accent); color:var(--accent-ink); display:inline-flex;">${correctIdx>=0?String.fromCharCode(65+correctIdx):"?"}</span> ${correctOpt?(renderRichText(escapeHtml(correctOpt.text))||(correctOpt.image?"":`<span class="hint">Option ${correctIdx>=0?String.fromCharCode(65+correctIdx):"?"}</span>`)):`<span class="hint">Pick a correct option in step 2</span>`}</p>`
+          : `<p class="mono" style="font-weight:700;">${escapeHtml(answerKeyFull(typedDraft()))}</p>`}
         ${solutionEn.trim() ? `<div style="margin-top:6px;">${renderRichText(escapeHtml(solutionEn))}</div>` : `<span class="hint">No solution written yet.</span>`}
         ${solutionImageState ? `<img src="${solutionImageState}" alt="Solution image" style="max-width:100%; width:300px; border-radius:6px; display:block; margin-top:6px;" />` : ""}
       </div>`;
@@ -3126,7 +3313,12 @@ function openForm(existing){
       unit: fd.get("unit"), subtopic: fd.get("subtopic").trim(),
       promptEn: fd.get("promptEn").trim(), promptUr: fd.get("promptUr").trim(),
       options: optionsState.map(o=>({id:o.id, text:o.text.trim(), image:o.image||null, imageWidth: o.image?(o.imageWidth||DEFAULT_OPTION_IMAGE_WIDTH):null})),
-      correctOptionId, graphicImage: graphicImageState||null, graphicImageWidth: graphicImageState?graphicImageWidthState:null,
+      correctOptionId,
+      answerType: answerTypeState,
+      answerParts: answerTypeState==="mcq" ? [] : cleanAnswerParts(),
+      answerInstruction: answerTypeState==="mcq" ? "" : (fd.get("answerInstruction")||"").trim(),
+      answerInstructionUr: answerTypeState==="mcq" ? "" : (fd.get("answerInstructionUr")||"").trim(),
+      graphicImage: graphicImageState||null, graphicImageWidth: graphicImageState?graphicImageWidthState:null,
       graphicPosition: graphicImageState?graphicPositionState:null, optionsLayout: optionsLayoutState,
       graphicCaption: fd.get("graphicCaption").trim(), solutionEn: fd.get("solutionEn").trim(), solutionImage: solutionImageState||null, skills: skillsState,
       commonEquation: fd.get("commonEquation").trim(),
@@ -3183,7 +3375,11 @@ function openForm(existing){
     const fd = new FormData(formEl);
     if(fd.getAll("level").length===0){ toast("Pick at least one contest level"); showStep(1); return; }
     if(!fd.get("promptEn").trim()){ toast("English prompt is required"); showStep(2); return; }
-    if(optionsState.some(o=>!o.text.trim() && !o.image)){ toast("Every option needs text or an image"); showStep(2); return; }
+    if(answerTypeState==="mcq"){
+      if(optionsState.some(o=>!o.text.trim() && !o.image)){ toast("Every option needs text or an image"); showStep(2); return; }
+    } else if(cleanAnswerParts().some(p=>p.accepted.length===0)){
+      toast(answerTypeState==="numeric_multi" ? "Every answer line needs a correct answer" : "Type the correct answer"); showStep(2); return;
+    }
     if(totalImageBytes() > IMAGE_SIZE_BLOCK_BYTES){ toast("Couldn't save — images are too large together; remove one or shrink a figure before saving"); showStep(2); return; }
     if(!fd.get("solutionEn").trim()){ toast("A solution is required before saving"); showStep(4); return; }
     if(!isEdit && countTodayCreated(currentUser.email) >= dailyLimits.dailyCreationLimit){
@@ -3218,6 +3414,7 @@ function openForm(existing){
     const correctOpt = optionsState.find(o=>o.id===correctOptionId);
     openConfirmPopup({
       promptEn: fd.get("promptEn").trim(), correctOpt,
+      typedAnswer: answerTypeState==="mcq" ? null : answerKeyFull(typedDraft()),
       difficultyLabel: DIFFS.find(d=>d.v===fd.get("difficulty"))?.l || fd.get("difficulty"),
       levels: fd.getAll("level"),
       hasGraphic: !!(graphicImageState || fd.get("graphicCaption").trim()),
@@ -3370,11 +3567,11 @@ function openFigureDrawTool(onSave){
   });
 }
 
-function openConfirmPopup({promptEn, correctOpt, difficultyLabel, levels, hasGraphic, onConfirm}){
+function openConfirmPopup({promptEn, correctOpt, typedAnswer, difficultyLabel, levels, hasGraphic, onConfirm}){
   const root = document.getElementById("confirm-root");
   const items = [
     "This statement is ambiguity-free — only one defensible correct answer",
-    "The correct option has been verified",
+    typedAnswer ? "The correct answer and every accepted form have been verified" : "The correct option has been verified",
     "Difficulty and age-appropriateness are confirmed",
   ];
   if(hasGraphic) items.push("The graphic/figure is clear enough to be produced or is already attached correctly");
@@ -3383,7 +3580,9 @@ function openConfirmPopup({promptEn, correctOpt, difficultyLabel, levels, hasGra
       <div class="gate-card" style="width:min(480px,92vw); text-align:left;">
         <h2 style="margin-top:0;">Before you save…</h2>
         <div class="prompt-box">${renderRichText(escapeHtml(promptEn))}</div>
-        <p style="font-size:13px;"><b>Marked correct:</b> ${optionImgTag(correctOpt, "Correct option image")}${escapeHtml(correctOpt.text)||"(image option)"}</p>
+        ${typedAnswer
+          ? `<p style="font-size:13px;"><b>Correct answer:</b> <span class="mono">${escapeHtml(typedAnswer)}</span></p>`
+          : `<p style="font-size:13px;"><b>Marked correct:</b> ${optionImgTag(correctOpt, "Correct option image")}${escapeHtml(correctOpt.text)||"(image option)"}</p>`}
         <p class="mono" style="font-size:11.5px; color:var(--ink-dim);">${escapeHtml(difficultyLabel)} · ${levels.join(", ")}</p>
         <div class="checklist" style="margin-top:8px;">
           ${items.map(t=>`<label><input type="checkbox" data-confirm-box /> ${escapeHtml(t)}</label>`).join("")}
@@ -3448,16 +3647,19 @@ function questionPreviewHtml(q, config={}){
       ${commonEquationHtml(q.commonEquation)}
       ${q.graphicImage ? `<div class="print-graphic" style="text-align:${q.graphicPosition||"center"};"><img src="${q.graphicImage}" alt="Question figure" style="width:${q.graphicImageWidth||400}px; max-width:100%; border-radius:6px;" />${(q.graphicCaption||q.graphicNote)?`<div class="hint" style="margin-top:4px;">${escapeHtml(q.graphicCaption||q.graphicNote)}</div>`:""}</div>` : ""}
     </div>` : ""}
-    ${includeOptions ? `
+    ${includeOptions ? (isMcq(q) ? `
     <div class="question-container">
       <div class="print-options-grid ${optionsLayoutClass(q.optionsLayout)}">
         ${opts.map((o,i)=>`<div class="print-opt-item"><span class="k">${String.fromCharCode(65+i)}${(revealAnswer && o.id===correctId)?" ✓":""}</span> ${optionImgTag(o, "Option image")}${renderRichText(escapeHtml(o.text))}</div>`).join("")}
       </div>
-    </div>` : ""}
+    </div>` : `
+    <div class="question-container">${answerAreaHtml(q)}</div>`) : ""}
     ${includeAnswer ? `
     <div class="question-container answer-box">
       <div class="section-label" style="margin-top:0;">Answer</div>
-      <p><span class="k" style="background:var(--accent); color:var(--accent-ink); display:inline-flex;">${correctIdx>=0?String.fromCharCode(65+correctIdx):"?"}</span> ${correctOpt?renderRichText(escapeHtml(correctOpt.text)):""}</p>
+      ${isMcq(q)
+        ? `<p><span class="k" style="background:var(--accent); color:var(--accent-ink); display:inline-flex;">${correctIdx>=0?String.fromCharCode(65+correctIdx):"?"}</span> ${correctOpt?renderRichText(escapeHtml(correctOpt.text)):""}</p>`
+        : `<p class="mono" style="font-weight:700;">${escapeHtml(answerKeyFull(q))}</p>`}
       ${q.solutionEn ? `<div style="margin-top:6px;">${renderRichText(escapeHtml(q.solutionEn))}</div>` : ""}
       ${q.solutionImage ? `<img src="${q.solutionImage}" alt="Solution image" style="max-width:100%; width:360px; border-radius:6px; display:block; margin-top:6px;" />` : ""}
     </div>` : ""}`;
@@ -3476,7 +3678,7 @@ function openDownloadOptionsPopup(q, {showAnswerOption=true, filenameBase=null}=
       <div class="gate-card" style="width:min(360px,92vw); text-align:left;">
         <h2 style="margin-top:0; font-size:15px;">Download as image</h2>
         <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin-bottom:10px;"><input type="checkbox" id="dl-opt-question" checked/> Include question</label>
-        <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin-bottom:10px;"><input type="checkbox" id="dl-opt-options" checked/> Include options</label>
+        <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin-bottom:10px;"><input type="checkbox" id="dl-opt-options" checked/> ${isMcq(q) ? "Include options" : "Include answer line and instruction"}</label>
         ${showAnswerOption ? `<label style="display:flex; align-items:center; gap:8px; font-weight:400; margin-bottom:18px;"><input type="checkbox" id="dl-opt-answer"/> Include answer / solution</label>` : `<p class="hint" style="margin:0 0 18px;">Question and options can be downloaded separately or together — no answer key here, this is what goes to students.</p>`}
         <div style="display:flex; gap:8px;">
           <button class="btn ghost" id="dl-opts-cancel" style="flex:1; justify-content:center;">Cancel</button>
@@ -3583,10 +3785,7 @@ function loadJSZip(){
 // questionImageFilename() + paperFilenameBase(), so ZIP contents are
 // identical to the per-row download. A question that fails to render is
 // skipped and reported rather than aborting the run.
-function correctOptionLetter(q){
-  const idx = getQuestionOptions(q).findIndex(o=>o.id===getCorrectOptionId(q));
-  return idx>=0 ? String.fromCharCode(65+idx) : "?";
-}
+function correctOptionLetter(q){ return answerKeyText(q); }
 function paperQuestions(c){
   return (c.questionIds||[]).map(id=>questions.find(q=>q.id===id)).filter(Boolean);
 }
@@ -3615,7 +3814,7 @@ async function renderAnswerKeyCanvas(c, qs){
     <div style="font-size:20px; font-weight:700; margin-bottom:4px;">Answer key${heading?` — ${escapeHtml(heading)}`:""}</div>
     <div style="font-size:13px; color:#555; margin-bottom:16px;">${escapeHtml(c.name)} · ${qs.length} question${qs.length===1?"":"s"}</div>
     <div style="display:grid; grid-template-columns:repeat(5,1fr); gap:8px 12px; font-size:16px;">
-      ${qs.map((q,i)=>`<div style="border:1px solid #ddd; border-radius:6px; padding:6px 10px;"><b>Q${i+1}.</b> <span style="font-family:'IBM Plex Mono',monospace; font-weight:700;">${correctOptionLetter(q)}</span></div>`).join("")}
+      ${qs.map((q,i)=>`<div style="border:1px solid #ddd; border-radius:6px; padding:6px 10px; word-break:break-word;"><b>Q${i+1}.</b> <span style="font-family:'IBM Plex Mono',monospace; font-weight:700;">${escapeHtml(correctOptionLetter(q))}</span></div>`).join("")}
     </div>`;
   document.body.appendChild(node);
   try{ return await window.html2canvas(node, {scale:2, backgroundColor:"#ffffff"}); }
@@ -3635,14 +3834,17 @@ async function addPaperToZip(target, c, opts, onImage, isCancelled){
   const qs = paperQuestions(c);
   const status = c.uploadStatus || {};
   const items = qs.map((q,i)=>({q, num:i+1})).filter(t=>!opts.onlyPending || !status[t.q.id]);
-  const configs = opts.separate
-    ? [{includeQuestion:true, includeOptions:false}, {includeQuestion:false, includeOptions:true}]
-    : [{includeQuestion:true, includeOptions:true}];
   const failed = [];
   for(let i=0; i<items.length; i++){
     if(isCancelled()) return failed;
     const {q, num} = items[i];
     onImage(i+1, items.length);
+    // A typed-answer question is always one image (question + its answer
+    // line and instruction) -- splitting would leave an options image with
+    // no options in it.
+    const configs = (opts.separate && isMcq(q))
+      ? [{includeQuestion:true, includeOptions:false}, {includeQuestion:false, includeOptions:true}]
+      : [{includeQuestion:true, includeOptions:true}];
     try{
       for(const base of configs){
         const config = {...base, includeAnswer:false, filenameBase:paperFilenameBase(c, num)};
@@ -3808,10 +4010,12 @@ function openReviewForm(q){
         <div id="review-preview">${questionPreviewHtml(q, {includeOptions:false})}</div>
         <div class="section-label">Your answer</div>
         <div id="review-opts">
-          ${opts.map((o,i)=>`<label style="display:flex; align-items:flex-start; gap:8px; padding:7px 4px; font-weight:400; font-size:13px; border-bottom:1px solid var(--border);">
+          ${isMcq(q) ? opts.map((o,i)=>`<label style="display:flex; align-items:flex-start; gap:8px; padding:7px 4px; font-weight:400; font-size:13px; border-bottom:1px solid var(--border);">
             <input type="radio" name="review-answer" value="${o.id}" style="margin-top:3px;" />
             <span>${String.fromCharCode(65+i)}. ${optionImgTag(o, "Option image")}${renderRichText(escapeHtml(o.text))}</span>
-          </label>`).join("")}
+          </label>`).join("") : `
+          <div class="hint" style="margin-bottom:6px;">${escapeHtml(answerTypeLabel(q))} — students see: “${escapeHtml(answerInstructionEn(q))}”</div>
+          ${answerPartsOf(q).map((p,i,arr)=>`<div class="field" style="margin:0 0 8px;"><label>${escapeHtml(p.label || (arr.length>1?`Answer ${i+1}`:"Your answer"))}</label><input type="text" class="mono" data-review-typed="${i}" autocomplete="off" /></div>`).join("")}`}
         </div>
         <div class="field"><label>Your working / solution <span class="hint">(optional)</span></label><textarea id="review-note" rows="3" placeholder="Briefly show how you solved it, if you'd like"></textarea></div>
         <div class="field"><label>Time taken (minutes) <span class="hint">(optional)</span></label><input type="number" id="review-time" min="1" placeholder="e.g. 4" /></div>
@@ -3840,11 +4044,16 @@ function openReviewForm(q){
   document.getElementById("review-next")?.addEventListener("click", ()=>{ if(qIdx<queue.length-1) openReviewForm(queue[qIdx+1]); });
   if(window.MathJax?.typesetPromise) window.MathJax.typesetPromise([document.getElementById("review-preview"), document.getElementById("review-opts")]).catch(console.error);
 
-  let chosenOptionId = null, noteStep1 = "", reviewTimeMinutes = null;
+  let chosenOptionId = null, typedAnswers = null, noteStep1 = "", reviewTimeMinutes = null;
   document.getElementById("review-continue").addEventListener("click", ()=>{
-    const chosen = document.querySelector('input[name="review-answer"]:checked');
-    if(!chosen){ toast("Pick the answer you solved it as"); return; }
-    chosenOptionId = chosen.value;
+    if(isMcq(q)){
+      const chosen = document.querySelector('input[name="review-answer"]:checked');
+      if(!chosen){ toast("Pick the answer you solved it as"); return; }
+      chosenOptionId = chosen.value;
+    } else {
+      typedAnswers = Array.from(document.querySelectorAll("[data-review-typed]")).map(el=>el.value.trim());
+      if(typedAnswers.some(a=>!a)){ toast("Type your answer first"); return; }
+    }
     noteStep1 = document.getElementById("review-note").value.trim();
     reviewTimeMinutes = parseInt(document.getElementById("review-time").value,10) || null;
     document.getElementById("review-step1").hidden = true;
@@ -3853,13 +4062,19 @@ function openReviewForm(q){
     const correctOpt = opts.find(o=>o.id===correctId);
     const myOpt = opts.find(o=>o.id===chosenOptionId);
     const correctIdx = opts.findIndex(o=>o.id===correctId);
+    const parts = answerPartsOf(q);
+    const typedMatch = typedAnswers ? typedAnswers.every((a,i)=>answerMatchesPart(parts[i]||{}, a)) : false;
     document.getElementById("review-answer-reveal").innerHTML = `
       <div class="question-container answer-box">
-        <p><span class="k" style="background:var(--accent); color:var(--accent-ink); display:inline-flex;">${correctIdx>=0?String.fromCharCode(65+correctIdx):"?"}</span> ${correctOpt?renderRichText(escapeHtml(correctOpt.text)):""}</p>
+        ${isMcq(q)
+          ? `<p><span class="k" style="background:var(--accent); color:var(--accent-ink); display:inline-flex;">${correctIdx>=0?String.fromCharCode(65+correctIdx):"?"}</span> ${correctOpt?renderRichText(escapeHtml(correctOpt.text)):""}</p>`
+          : `<p class="mono" style="font-weight:700;">${escapeHtml(answerKeyFull(q))}</p>`}
         ${q.solutionEn ? `<div style="margin-top:6px;">${renderRichText(escapeHtml(q.solutionEn))}</div>` : `<span class="hint">No solution written yet.</span>`}
         ${q.solutionImage ? `<img src="${q.solutionImage}" alt="Solution image" style="max-width:100%; width:360px; border-radius:6px; display:block; margin-top:6px;" />` : ""}
       </div>
-      <div class="hint" style="margin-top:8px;">You answered <b>${myOpt?renderRichText(escapeHtml(myOpt.text)):"—"}</b>${chosenOptionId===correctId ? " — matches the marked answer." : " — different from the marked answer."}</div>
+      ${isMcq(q)
+        ? `<div class="hint" style="margin-top:8px;">You answered <b>${myOpt?renderRichText(escapeHtml(myOpt.text)):"—"}</b>${chosenOptionId===correctId ? " — matches the marked answer." : " — different from the marked answer."}</div>`
+        : `<div class="hint" style="margin-top:8px;">You answered <b class="mono">${escapeHtml(typedAnswers.join("; "))}</b>${typedMatch ? " — matches an accepted answer." : " — doesn't match any accepted form. If yours is also correct, flag it so the author can add it as an accepted form."}</div>`}
     `;
     if(window.MathJax?.typesetPromise) window.MathJax.typesetPromise([step2]).catch(console.error);
     step2.scrollIntoView({behavior:"smooth", block:"start"});
@@ -3893,7 +4108,7 @@ function openReviewForm(q){
     const outcome = flag.outcome;
     try{
       await updateDoc(doc(db,"questions",q.id), {
-        peerReview: { ...q.peerReview, submittedAt:new Date().toISOString(), reviewerOptionId:chosenOptionId, reviewerNote:noteStep1, reviewTimeMinutes, outcome, issueFlag:flag.v, issueNote }
+        peerReview: { ...q.peerReview, submittedAt:new Date().toISOString(), reviewerOptionId:chosenOptionId, reviewerAnswers:typedAnswers, reviewerNote:noteStep1, reviewTimeMinutes, outcome, issueFlag:flag.v, issueNote }
       });
       // Posted for EVERY outcome now (used to be disagree-only) -- the
       // reviewer's own working/solution and time taken were being captured
@@ -4045,6 +4260,7 @@ function renderDrawerBody(){
       ? `<div class="callout warn" style="margin-top:8px;">⚠ An external reviewer left feedback on this <b>locked</b> question — see comments below. Unlock it (set status to "In Review") to make any correction.</div>` : ""}
     <div class="section-label">Final preview <span class="hint" style="text-transform:none; font-weight:400; letter-spacing:normal;">— exactly what "Download as image" produces</span></div>
     <div id="drawer-preview">${questionPreviewHtml(q)}</div>
+    ${isMcq(q) ? "" : `<div class="section-label">Correct answer <span class="hint" style="text-transform:none; letter-spacing:normal; font-weight:400;">(${escapeHtml(answerTypeLabel(q))} — staff only, never in the student image)</span></div><div class="prompt-box mono" style="font-weight:700;">${escapeHtml(answerKeyFull(q))}</div>`}
     ${q.solutionEn ? `<div class="section-label">Solution</div><div class="prompt-box" id="drawer-solution">${renderRichText(escapeHtml(q.solutionEn))}${q.solutionImage?`<img src="${q.solutionImage}" alt="Solution image" style="max-width:100%; width:360px; border-radius:6px; display:block; margin-top:8px;" />`:""}</div>` : ""}
     ${q.peerReview ? `<div class="section-label">Peer review</div>
       <div class="progress-card" style="${q.peerReview.outcome==="disagree"?"border-color:var(--red);":q.peerReview.outcome==="agree"?"border-color:var(--accent);":""}">
@@ -5747,14 +5963,14 @@ function renderPrintView(contestId, opts){
           </div>
           ${commonEquationHtml(q.commonEquation)}
           ${q.graphicImage ? `<div class="print-graphic" style="text-align:${q.graphicPosition||"center"};"><img src="${q.graphicImage}" alt="Question figure" style="width:${q.graphicImageWidth||400}px; max-width:100%; border-radius:6px;" />${(q.graphicCaption||q.graphicNote)?`<div class="hint" style="margin-top:4px;">${escapeHtml(q.graphicCaption||q.graphicNote)}</div>`:""}</div>` : ""}
-          <div class="print-options-grid ${optionsLayoutClass(q.optionsLayout)}">
+          ${isMcq(q) ? `<div class="print-options-grid ${optionsLayoutClass(q.optionsLayout)}">
             ${printOptions[i].map((o,oi)=>`<div class="print-opt-item"><span class="k">${String.fromCharCode(65+oi)}.</span> ${optionImgTag(o, "Option image")}${renderRichText(escapeHtml(o.text))}</div>`).join("")}
-          </div>
+          </div>` : answerAreaHtml(q)}
         </div>`).join("")}
         <div class="answer-key">
           <h2>Answer Key — ${escapeHtml(c.name)}</h2>
           <div class="answer-key-grid">
-            ${qs.map((q,i)=>{ const idx = printOptions[i].findIndex(o=>o.id===getCorrectOptionId(q)); return `<div><b>Q${i+1}.</b> ${idx>=0?String.fromCharCode(65+idx):"—"}</div>`; }).join("")}
+            ${qs.map((q,i)=>`<div style="word-break:break-word;"><b>Q${i+1}.</b> ${escapeHtml(isMcq(q) ? answerKeyText(q, printOptions[i]).replace("?","—") : answerKeyFull(q))}</div>`).join("")}
           </div>
         </div>
         <div class="answer-key">
@@ -7151,11 +7367,9 @@ function renderQuilgoBody(){
   // to set the right answer in Quilgo itself, and this tab -- unlike the
   // rest of the app -- is the ONLY thing a plain `uploader` account can
   // see, so there was previously no way for them to find this out at all.
-  const correctLetter = (q)=>{
-    const opts = getQuestionOptions(q);
-    const idx = opts.findIndex(o=>o.id===getCorrectOptionId(q));
-    return idx>=0 ? String.fromCharCode(65+idx) : "?";
-  };
+  // MCQ: the option letter. Typed answer: the answer plus every accepted
+  // form, since the uploader enters them all in Quilgo's short-answer setup.
+  const correctLetter = (q)=>escapeHtml(answerKeyFull(q));
   // Numbered by POSITION in the paper, not qs.indexOf(q) -- if a question
   // appears twice, indexOf returned the first position for both copies
   // (real report: "why question 27 repeated and no question 28").
@@ -7167,7 +7381,7 @@ function renderQuilgoBody(){
       <div style="flex:1; min-width:0;">
         <div style="font-weight:600; font-size:13.5px;">${escapeHtml(q.titleEn||"Untitled")}</div>
         <div class="hint">${escapeHtml((q.promptEn||"").slice(0,90))}${(q.promptEn||"").length>90?"…":""}</div>
-        <div class="hint">Correct answer: <b class="mono" style="color:var(--accent);">${correctLetter(q)}</b></div>
+        <div class="hint">${isMcq(q) ? "" : `<span class="pill" style="font-size:10.5px;">${escapeHtml(answerTypeLabel(q))} — set up as short answer in Quilgo</span> `}Correct answer: <b class="mono" style="color:var(--accent);">${correctLetter(q)}</b></div>
         ${info ? `<div class="hint">Uploaded by <b>${escapeHtml(info.uploadedByName||"—")}</b> · ${fmtDate(info.uploadedAt)}${info.answerMarked?` · answer set in Quilgo by <b>${escapeHtml(info.answerMarkedByName||"—")}</b>`:""}</div>` : ""}
       </div>
       <button class="btn small" data-dl="${q.id}" data-dl-num="${num}">Download image…</button>

@@ -37,6 +37,14 @@ There's no public sign-up — an admin creates every login from **Admin → Mana
 ## The life of a question
 
 1. **Draft** — a teacher writes it: English + Urdu prompt, a figure or a shared equation if needed, 2–8 options, difficulty, chapter, skill(s) tested, and a required solution (with an optional image attached to it too, e.g. a worked diagram — separate from the question's own figure, and never shown to students, only wherever the solution itself is shown: peer review, the drawer, and the printed Solution Manual). Instead of starting from a blank form, any question (including a locked one) can be cloned with the **⧉ Duplicate** button on its card or in its drawer — it opens the editor pre-filled with a copy of that question's content as a brand-new Draft (title gets a "(Copy)" tag), ready to tweak into a harder/easier variant or a new question for a new round, without touching the original.
+
+   **Answer type.** In step 2 the author picks how students answer:
+   - **Multiple choice** — options A, B, C… with one marked correct (as before).
+   - **Single number** — the student gives one number (e.g. 42, −3.5, 3/4).
+   - **Several numbers** — one labelled answer line per number (e.g. x and y).
+   - **Expression** — the student writes an expression (e.g. 2x + 3).
+
+   For the last three, the author types the correct answer and, under **Also accept**, any other forms that should count (e.g. 0.75 and 3/4, or 2x+3 and 3+2x), separated by ";". Spaces and capital letters never matter, and numbers count by value (3.50 = 3.5). Students see a short instruction such as "Write your answer as a single number" in English and Urdu, which the author can reword, followed by "Answer: ______" lines. This appears in the downloaded image and on printed papers; the answer itself never does. On computer, students answer these in Quilgo as a **short-answer question**: the Upload tab shows the uploader the answer type and every accepted form to enter there. Peer reviewers type their own answer for these questions instead of picking an option, then see whether it matched.
 2. **In Review** — the moment a question is moved here, the portal automatically assigns it to a *different* teacher as a reviewer — see "Peer review" below. The author can keep editing while it's in this state; other teachers can comment at any point regardless of status.
 3. **Peer review happens** — the assigned reviewer solves the question independently first (without seeing the marked answer), then the screen reveals the marked answer and the author's solution so they can compare it against their own. Only then do they say how it went:
    - **✅ OK — reviewed, ready to lock** → the question becomes lockable.
