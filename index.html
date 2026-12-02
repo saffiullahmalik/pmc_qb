@@ -75,6 +75,7 @@
   .nav{ display:flex; flex-direction:column; gap:2px; }
   .nav button{ all:unset; cursor:pointer; padding:9px 10px; border-radius:7px; font-size:13px; font-weight:500; color:var(--ink-dim); display:flex; align-items:center; gap:9px; }
   .nav button[hidden]{ display:none; }
+  .field[hidden], .filters[hidden]{ display:none !important; }
   .nav button:hover{ background:var(--surface-2); color:var(--ink); }
   .nav button.active{ background:var(--accent-soft); color:var(--accent); font-weight:600; }
   .nav .dot{ width:6px;height:6px;border-radius:50%; background:currentColor; opacity:.55; flex:0 0 auto; }
@@ -7172,8 +7173,12 @@ function renderReScanStatus(){
 const IQ_SHAPES = [
   {v:"circle", en:"circle"}, {v:"triangle", en:"triangle"}, {v:"square", en:"square"}, {v:"pentagon", en:"pentagon"},
   {v:"hexagon", en:"hexagon"}, {v:"star", en:"star"}, {v:"diamond", en:"diamond"}, {v:"rectangle", en:"rectangle"},
+  {v:"heart", en:"heart"}, {v:"cross", en:"cross", pl:"crosses"}, {v:"moon", en:"moon"}, {v:"arrow", en:"arrow"},
+  {v:"octagon", en:"octagon"}, {v:"oval", en:"oval"}, {v:"trapezium", en:"trapezium"}, {v:"parallelogram", en:"parallelogram"},
+  {v:"semicircle", en:"semicircle"},
 ];
 const iqShapeName = v=>(IQ_SHAPES.find(s=>s.v===v)||{en:v}).en;
+const iqPl = v=>(IQ_SHAPES.find(s=>s.v===v)||{}).pl || iqShapeName(v)+"s";
 // Per level: how many shapes, default value range, which clue types may
 // start the chain / extend it, what the final question asks for, and the
 // difficulty tag it maps to. Higher levels also shuffle the clue order, so
@@ -7408,7 +7413,9 @@ function iqScore(p){
 // Wrong options from real mistakes: answering with the last shape's value,
 // working left to right, stopping a step early, adding instead of
 // multiplying -- topped up with near misses.
-function iqDistractors(p){
+function iqDistractors(p, n){
+  n = n || 3;
+  if(p.family==="tess") return iqTessDistractors(p, n);
   const A = p.ask.answer, v = p.vals, set = new Set();
   const add = x=>{ if(Number.isInteger(x) && x>0 && x!==A) set.add(x); };
   if(p.ask.tokens){
@@ -7420,20 +7427,21 @@ function iqDistractors(p){
   if(p.ask.kind==="howmany"){ add(v[p.ask.big]); add(A*2); }
   if(p.ask.kind==="combo" && p.ask.items) add(p.ask.items.reduce((s,[sh])=>s+v[sh],0));
   Object.values(v).forEach(x=>{ add(A+x); add(Math.abs(A-x)); });
-  const out = iqShuffle([...set]).filter(x=>Math.abs(x-A)<=Math.max(12, A)).slice(0,3);
-  let d = 1; while(out.length<3){ [A+d, A-d].forEach(x=>{ if(out.length<3 && x>0 && x!==A && !out.includes(x)) out.push(x); }); d++; }
+  const out = iqShuffle([...set]).filter(x=>Math.abs(x-A)<=Math.max(12, A)).slice(0,n);
+  let d = 1; while(out.length<n){ [A+d, A-d].forEach(x=>{ if(out.length<n && x>0 && x!==A && !out.includes(x)) out.push(x); }); d++; }
   return out;
 }
 // Step-by-step solution text, in the order the clues are solved, referring
 // to clues by the number printed next to them.
 function iqSolution(p){
+  if(p.family==="tess") return `${p.rule.desc}\nThe missing ${p.k}×${p.k} piece must continue this rule in every square and match the squares all around the gap.`;
   const v = p.vals, nm = s=>iqShapeName(s);
   const clueNo = i=>p.display.indexOf(i)+1;
   const lines = [];
   p.clues.forEach((c, i)=>{
     const n = clueNo(i);
     switch(c.t){
-      case "rep": lines.push(`Clue ${n}: ${c.k} ${nm(c.x)}s make ${c.c}, so one ${nm(c.x)} = ${c.c} ÷ ${c.k} = ${v[c.x]}.`); break;
+      case "rep": lines.push(`Clue ${n}: ${c.k} ${iqPl(c.x)} make ${c.c}, so one ${nm(c.x)} = ${c.c} ÷ ${c.k} = ${v[c.x]}.`); break;
       case "mult": lines.push(`Clue ${n}: ${c.k} × ${nm(c.x)} = ${c.c}, so ${nm(c.x)} = ${c.c} ÷ ${c.k} = ${v[c.x]}.`); break;
       case "sum": lines.push(`Clue ${n}: ${nm(c.x)} + ${nm(c.y)} = ${c.c}. The ${nm(c.y)} is ${v[c.y]}, so ${nm(c.x)} = ${c.c} − ${v[c.y]} = ${v[c.x]}.`); break;
       case "diff": lines.push(c.big===c.x
@@ -7450,8 +7458,8 @@ function iqSolution(p){
         ? `Scale ${n}: one ${nm(c.x)} balances a ${nm(c.y)} and ${c.d} kg, so ${nm(c.x)} = ${v[c.y]} + ${c.d} = ${v[c.x]} kg.`
         : `Scale ${n}: a ${nm(c.x)} and ${c.d} kg balance one ${nm(c.y)}, so ${nm(c.x)} = ${v[c.y]} − ${c.d} = ${v[c.x]} kg.`); break;
       case "ratio": lines.push(c.a===1
-        ? `Scale ${n}: one ${nm(c.x)} balances ${c.b} ${nm(c.y)}${c.b>1?"s":""}, so one ${nm(c.x)} = ${c.b} × ${v[c.y]} = ${v[c.x]} kg.`
-        : `Scale ${n}: ${c.a} ${nm(c.x)}s balance ${c.b} ${nm(c.y)}${c.b>1?"s":""}. ${c.b} × ${v[c.y]} = ${c.b*v[c.y]} kg, so one ${nm(c.x)} = ${c.b*v[c.y]} ÷ ${c.a} = ${v[c.x]} kg.`); break;
+        ? `Scale ${n}: one ${nm(c.x)} balances ${c.b} ${c.b>1?iqPl(c.y):nm(c.y)}, so one ${nm(c.x)} = ${c.b} × ${v[c.y]} = ${v[c.x]} kg.`
+        : `Scale ${n}: ${c.a} ${iqPl(c.x)} balance ${c.b} ${c.b>1?iqPl(c.y):nm(c.y)}. ${c.b} × ${v[c.y]} = ${c.b*v[c.y]} kg, so one ${nm(c.x)} = ${c.b*v[c.y]} ÷ ${c.a} = ${v[c.x]} kg.`); break;
     }
   });
   if(p.family==="bal"){
@@ -7465,18 +7473,19 @@ function iqSolution(p){
     const mixed = new Set(iqOpsIn(a.tokens).map(o=>o==="×"||o==="÷"?"md":"as")).size>1;
     lines.push(a.tokens.length===1 ? `So ? = ${expr} = ${a.answer}.` : `So ? = ${expr} = ${withNums} = ${a.answer}${mixed?" (× and ÷ are worked out before + and −)":""}.`);
   } else if(a.kind==="single") lines.push(`So the ${nm(a.x)} weighs ${a.answer} kg.`);
-  else if(a.kind==="howmany") lines.push(`One ${nm(a.big)} = ${v[a.big]} kg and one ${nm(a.small)} = ${v[a.small]} kg, so ${v[a.big]} ÷ ${v[a.small]} = ${a.answer} ${nm(a.small)}s balance one ${nm(a.big)}.`);
+  else if(a.kind==="howmany") lines.push(`One ${nm(a.big)} = ${v[a.big]} kg and one ${nm(a.small)} = ${v[a.small]} kg, so ${v[a.big]} ÷ ${v[a.small]} = ${a.answer} ${iqPl(a.small)} balance one ${nm(a.big)}.`);
   else if(a.kind==="combo") lines.push(`Together: ${a.items.map(([s,k])=>`${k} × ${v[s]}`).join(" + ")} = ${a.answer} kg.`);
-  else if(a.kind==="capacity") lines.push(`${a.withY?`The ${nm(a.withY)} uses ${v[a.withY]} kg, leaving ${a.C-v[a.withY]} kg. `:""}${a.C-(a.withY?v[a.withY]:0)} ÷ ${v[a.x]} = ${((a.C-(a.withY?v[a.withY]:0))/v[a.x]).toFixed(2).replace(/\.?0+$/,"")}, so at most ${a.answer} ${nm(a.x)}s fit (you can't have part of a shape).`);
+  else if(a.kind==="capacity") lines.push(`${a.withY?`The ${nm(a.withY)} uses ${v[a.withY]} kg, leaving ${a.C-v[a.withY]} kg. `:""}${a.C-(a.withY?v[a.withY]:0)} ÷ ${v[a.x]} = ${((a.C-(a.withY?v[a.withY]:0))/v[a.x]).toFixed(2).replace(/\.?0+$/,"")}, so at most ${a.answer} ${iqPl(a.x)} fit (you can't have part of a shape).`);
   return lines.join("\n");
 }
 function iqAskText(p){
+  if(p.family==="tess") return `missing ${p.k}×${p.k} piece (${p.rule.id})`;
   const a = p.ask, nm = iqShapeName;
   if(a.tokens) return a.tokens.map(t=>t.op?` ${t.op} `:t.s?nm(t.s):t.n).join("");
   if(a.kind==="single") return `weight of the ${nm(a.x)}`;
-  if(a.kind==="howmany") return `${nm(a.small)}s to balance a ${nm(a.big)}`;
+  if(a.kind==="howmany") return `${iqPl(a.small)} to balance a ${nm(a.big)}`;
   if(a.kind==="combo") return a.items.map(([s,k])=>`${k} ${nm(s)}`).join(" + ");
-  return `${nm(a.x)}s in a ${a.C} kg bag`;
+  return `${iqPl(a.x)} in a ${a.C} kg bag`;
 }
 
 /* --- black-and-white drawing (SVG) --- */
@@ -7492,6 +7501,15 @@ function iqShapeSvg(v, cx, cy, s, sw){
     case "pentagon": return `<polygon points="${poly(5, r*0.98, -Math.PI/2)}" ${st}/>`;
     case "hexagon": return `<polygon points="${poly(6, r*0.95, 0)}" ${st}/>`;
     case "diamond": return `<polygon points="${cx},${cy-r} ${cx+r*0.7},${cy} ${cx},${cy+r} ${cx-r*0.7},${cy}" ${st}/>`;
+    case "octagon": return `<polygon points="${poly(8, r*0.95, Math.PI/8)}" ${st}/>`;
+    case "oval": return `<ellipse cx="${cx}" cy="${cy}" rx="${r*0.98}" ry="${r*0.6}" ${st}/>`;
+    case "heart": return `<path d="M${cx},${cy+r*0.88} C${cx-r*1.25},${cy+r*0.05} ${cx-r*0.9},${cy-r*1.05} ${cx},${cy-r*0.42} C${cx+r*0.9},${cy-r*1.05} ${cx+r*1.25},${cy+r*0.05} ${cx},${cy+r*0.88} Z" ${st}/>`;
+    case "cross": { const w = r*0.32, e = r*0.92; return `<polygon points="${[[-w,-e],[w,-e],[w,-w],[e,-w],[e,w],[w,w],[w,e],[-w,e],[-w,w],[-e,w],[-e,-w],[-w,-w]].map(([x,y])=>`${(cx+x).toFixed(1)},${(cy+y).toFixed(1)}`).join(" ")}" ${st}/>`; }
+    case "moon": { const R = r*0.92, x0 = cx+r*0.3, y0 = Math.sqrt(R*R-(r*0.3)**2); return `<path d="M${x0},${cy-y0} A${R},${R} 0 1 0 ${x0},${cy+y0} A${r},${r} 0 0 1 ${x0},${cy-y0} Z" ${st}/>`; }
+    case "arrow": return `<polygon points="${cx-r},${cy-r*0.3} ${cx+r*0.1},${cy-r*0.3} ${cx+r*0.1},${cy-r*0.72} ${cx+r},${cy} ${cx+r*0.1},${cy+r*0.72} ${cx+r*0.1},${cy+r*0.3} ${cx-r},${cy+r*0.3}" ${st}/>`;
+    case "trapezium": return `<polygon points="${cx-r*0.55},${cy-r*0.6} ${cx+r*0.55},${cy-r*0.6} ${cx+r},${cy+r*0.6} ${cx-r},${cy+r*0.6}" ${st}/>`;
+    case "parallelogram": return `<polygon points="${cx-r*0.5},${cy-r*0.55} ${cx+r},${cy-r*0.55} ${cx+r*0.5},${cy+r*0.55} ${cx-r},${cy+r*0.55}" ${st}/>`;
+    case "semicircle": return `<path d="M${cx-r},${cy+r*0.42} A${r},${r} 0 0 1 ${cx+r},${cy+r*0.42} Z" ${st}/>`;
     case "star": { const pts = Array.from({length:10}, (_,i)=>{ const rr = i%2 ? r*0.42 : r; const a = -Math.PI/2 + i*Math.PI/5; return `${(cx+rr*Math.cos(a)).toFixed(1)},${(cy+rr*Math.sin(a)).toFixed(1)}`; }).join(" "); return `<polygon points="${pts}" ${st}/>`; }
   }
   return "";
@@ -7583,9 +7601,9 @@ function iqBalanceSvg(p){
   });
   const a = p.ask;
   let askPanel;
-  if(a.kind==="single") askPanel = {L:[{s:a.x}], R:[{txt:"? kg"}], label:"?"};
-  else if(a.kind==="howmany") askPanel = {L:[{s:a.big}], R:[{txt:"? ×"},{s:a.small}], label:"?"};
-  else if(a.kind==="combo") askPanel = {L:a.items.flatMap(([s,k])=>rep(s,k)), R:[{txt:"? kg"}], label:"?"};
+  if(a.kind==="single") askPanel = {L:[{s:a.x}], R:[{txt:"? kg"}], label:""};
+  else if(a.kind==="howmany") askPanel = {L:[{s:a.big}], R:[{txt:"? ×"},{s:a.small}], label:""};
+  else if(a.kind==="combo") askPanel = {L:a.items.flatMap(([s,k])=>rep(s,k)), R:[{txt:"? kg"}], label:""};
   const cells = [...panels, ...(askPanel?[askPanel]:[])];
   const maxRows = Math.max(1, ...cells.flatMap(c=>[iqPlateRows(c.L).length, iqPlateRows(c.R).length]));
   const panelH = 28 + maxRows*IQ_SCALE.rowH + 30 + 50 + 22;
@@ -7601,12 +7619,175 @@ function iqBalanceSvg(p){
     if(a.withY){ body += iqShapeSvg(a.withY, 95, oy+100, 54); body += iqText(145, oy+100, "+", 32); body += iqText(195, oy+100, "? ×", 32); body += iqShapeSvg(a.x, 272, oy+100, 54); }
     else { body += iqText(150, oy+100, "? ×", 34); body += iqShapeSvg(a.x, 228, oy+100, 60); }
     body += iqText(378, oy+70, a.withY ? `With one ${iqShapeName(a.withY)} inside, what is the` : `What is the greatest number of`, 19, "start");
-    body += iqText(378, oy+96, a.withY ? `greatest number of ${iqShapeName(a.x)}s that fit?` : `${iqShapeName(a.x)}s the bag can hold?`, 19, "start");
+    body += iqText(378, oy+96, a.withY ? `greatest number of ${iqPl(a.x)} that fit?` : `${iqPl(a.x)} the bag can hold?`, 19, "start");
     h = oy+176;
   }
   return {svg:`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${h}" viewBox="0 0 ${W} ${h}"><rect width="100%" height="100%" fill="#fff"/>${body}</svg>`, w:W, h};
 }
-function iqFigure(p){ return p.family==="bal" ? iqBalanceSvg(p) : iqEquationSvg(p); }
+/* --- Pattern completion: a tiled black-and-white pattern with one k×k
+   piece cut out; the student picks the piece that fits. The pattern is a
+   rule f(row, col) -> {m: motif, r: quarter turns clockwise}, so the
+   right piece is exactly f over the gap, and every wrong option is
+   checked (by its per-square signature, which accounts for each motif's
+   own symmetry) to differ from it. Wrong options are real mistakes: the
+   right pattern taken one square off, the piece turned, one square turned
+   or swapped. Periods are at most 4 and the grid is at least 2 periods
+   wide, so every kind of square the gap hides also appears outside it. */
+const IQ_TESS_MOTIFS = {
+  tri:{sym:4, name:"half-black square", corner:true}, qc:{sym:4, name:"quarter circle", corner:true},
+  arc:{sym:2, name:"curved tile"}, half:{sym:4, name:"black bar"}, wedge:{sym:4, name:"black triangle"},
+  arrow:{sym:4, name:"arrow"}, diag:{sym:2, name:"diagonal line"}, ell:{sym:4, name:"corner shape"},
+  dot:{sym:1, name:"ring"}, disc:{sym:1, name:"black dot"}, sq:{sym:1, name:"small square"}, blank:{sym:1, name:"empty square"},
+};
+const iqMod = (a,n)=>((a%n)+n)%n;
+const iqTessSig = c=>`${c.m}:${iqMod(c.r, IQ_TESS_MOTIFS[c.m].sym)}`;
+const iqPatchSig = patch=>patch.map(row=>row.map(iqTessSig).join(",")).join("|");
+const IQ_TURN = ["no turn", "a quarter turn clockwise", "a half turn", "a quarter turn anticlockwise"];
+function iqTessMotifSvg(m, k){
+  const sw = Math.max(2, k/16);
+  const B = `fill="#000"`, O = `fill="#fff" stroke="#000" stroke-width="${sw}" stroke-linejoin="round"`, L = `fill="none" stroke="#000" stroke-width="${(sw*1.6).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"`;
+  const P = pts=>pts.map(([x,y])=>`${(x*k).toFixed(1)},${(y*k).toFixed(1)}`).join(" ");
+  switch(m){
+    case "tri": return `<polygon points="${P([[0,0],[0,1],[1,1]])}" ${B}/>`;
+    case "qc": return `<path d="M0,${k*0.08} A${k*0.92},${k*0.92} 0 0 1 ${k*0.92},${k} L0,${k} Z" ${B}/>`;
+    case "arc": return `<path d="M${k/2},0 A${k/2},${k/2} 0 0 1 0,${k/2} M${k/2},${k} A${k/2},${k/2} 0 0 1 ${k},${k/2}" ${L}/>`;
+    case "half": return `<rect x="0" y="0" width="${k/2}" height="${k}" ${B}/>`;
+    case "wedge": return `<polygon points="${P([[0.18,0.82],[0.5,0.16],[0.82,0.82]])}" ${B}/>`;
+    case "arrow": return `<polygon points="${P([[0.5,0.12],[0.84,0.5],[0.62,0.5],[0.62,0.88],[0.38,0.88],[0.38,0.5],[0.16,0.5]])}" ${O}/>`;
+    case "diag": return `<line x1="${k*0.08}" y1="${k*0.08}" x2="${k*0.92}" y2="${k*0.92}" ${L}/>`;
+    case "ell": return `<polyline points="${P([[0.26,0.2],[0.26,0.74],[0.8,0.74]])}" ${L}/>`;
+    case "dot": return `<circle cx="${k/2}" cy="${k/2}" r="${k*0.26}" ${O}/>`;
+    case "disc": return `<circle cx="${k/2}" cy="${k/2}" r="${k*0.26}" ${B}/>`;
+    case "sq": return `<rect x="${k*0.27}" y="${k*0.27}" width="${k*0.46}" height="${k*0.46}" ${O}/>`;
+  }
+  return "";
+}
+function iqTessCellSvg(c, x, y, k){
+  const inner = iqTessMotifSvg(c.m, k);
+  if(!inner) return "";
+  const r = iqMod(c.r, 4);
+  return `<g transform="translate(${x},${y})${r?` rotate(${90*r} ${k/2} ${k/2})`:""}">${inner}</g>`;
+}
+// Mirror images for the motifs used in symmetric (kaleidoscope) designs.
+const iqMirrorH = c=>({m:c.m, r: c.m==="arc" ? 1-iqMod(c.r,2) : 3-iqMod(c.r,4)});
+const iqMirrorV = c=>({m:c.m, r: c.m==="arc" ? 1-iqMod(c.r,2) : iqMod(c.r,4)^1});
+const iqTessName = c=>IQ_TESS_MOTIFS[c.m].name;
+// Rule builders per level. Each returns {f, desc, reasons, id}.
+function iqTessRule(level){
+  const sym4 = ["tri","qc","wedge","arrow","half","ell"];
+  const simple = [{m:"dot",r:0},{m:"disc",r:0},{m:"sq",r:0},{m:"blank",r:0},{m:"wedge",r:0},{m:"wedge",r:2},{m:"half",r:0},{m:"half",r:1},{m:"tri",r:0},{m:"tri",r:2},{m:"diag",r:0},{m:"diag",r:1}];
+  const pickDistinct = (pool, n)=>{ const out = []; for(const c of iqShuffle(pool)){ if(!out.some(o=>iqTessSig(o)===iqTessSig(c))) out.push(c); if(out.length===n) break; } return out; };
+  const block = (vals, n)=>{ let g; do{ g = Array.from({length:n}, ()=>Array.from({length:n}, ()=>iqPick(vals))); }while(new Set(g.flat()).size<2); return g; };
+  if(level===1){
+    const t = iqPick(["checker","stripes","diag"]);
+    if(t==="checker"){ const [A,B] = pickDistinct(simple, 2); return {id:"checker", f:(i,j)=>(i+j)%2 ? B : A, desc:`Two kinds of square alternate like a chessboard: a ${iqTessName(A)} and a ${iqTessName(B)}. Every square's neighbours to the left, right, above and below are the other kind.`, reasons:["two kinds of square","chessboard pattern"]}; }
+    if(t==="stripes"){ const n = iqPick([2,3]); const L = pickDistinct(simple, n); return {id:"stripes", f:(i,j)=>L[iqMod(j,n)], desc:`Every row is the same: ${n} squares repeat in order from left to right, and each column is the same all the way down.`, reasons:[`repeats every ${n} squares`]}; }
+    const L = pickDistinct(simple, 3);
+    return {id:"diag3", f:(i,j)=>L[iqMod(i+j,3)], desc:`Three kinds of square repeat in the same order along every row, and each row starts one step further along than the row above, so the same square runs down each diagonal.`, reasons:["three kinds of square","diagonal stripes"]};
+  }
+  if(level===2){
+    const t = iqPick(["turn","pinwheel"]);
+    const m = iqPick(sym4);
+    if(t==="turn"){
+      const c = iqPick([0,1,3,2]);
+      return {id:"turn", f:(i,j)=>({m, r:iqMod(j+c*i,4)}), desc:`Every square shows the same ${IQ_TESS_MOTIFS[m].name}. Moving one square to the right gives it ${IQ_TURN[1]}; moving one square down gives it ${IQ_TURN[c]}.`, reasons:["shape turns step by step"]};
+    }
+    const off = iqRand(0,3);
+    const g = [[0,1],[3,2]];
+    return {id:"pinwheel", f:(i,j)=>({m, r:g[iqMod(i,2)][iqMod(j,2)]+off}), desc:`The pattern is made of identical 2×2 blocks (a pinwheel). Inside each block the ${IQ_TESS_MOTIFS[m].name} gives a quarter turn clockwise at each step as you go round the block.`, reasons:["repeating 2×2 block","shape turns round the block"]};
+  }
+  if(level===3){
+    const t = iqPick(["truchet","quilt","rowturn"]);
+    if(t==="truchet"){ const g = block([0,1], 2); return {id:"truchet", f:(i,j)=>({m:"arc", r:g[iqMod(i,2)][iqMod(j,2)]}), desc:`The pattern is made of identical 2×2 blocks of curved tiles that repeat across and down; the curves join up into a repeating design. Find the 2×2 block, then continue it into the gap.`, reasons:["repeating 2×2 block","curves must join up"]}; }
+    if(t==="quilt"){ const m = iqPick(["tri","qc"]); const g = block([0,1,2,3], 2); return {id:"quilt", f:(i,j)=>({m, r:g[iqMod(i,2)][iqMod(j,2)]}), desc:`The design is a quilt made of one 2×2 block of ${IQ_TESS_MOTIFS[m].name}s, repeated across and down. Find the block, then continue it into the gap.`, reasons:["repeating 2×2 block","four orientations"]}; }
+    const [A,B] = iqShuffle(sym4).slice(0,2);
+    return {id:"rowturn", f:(i,j)=>({m: iqMod(i,2) ? B : A, r:iqMod(j,4)}), desc:`Two things to track. Rows alternate between a ${IQ_TESS_MOTIFS[A].name} and a ${IQ_TESS_MOTIFS[B].name}, and along every row the shape gives a quarter turn clockwise at each step.`, reasons:["two things change","shape turns along the row"]};
+  }
+  // Levels 4–5: kaleidoscope 4×4 blocks (mirror-symmetric), or three
+  // shapes and a turn changing at once.
+  const t = iqPick(["kaleido","kaleido","multi"]);
+  if(t==="kaleido"){
+    const motifs = level===5 ? iqPick([["tri","qc"],["arc"],["tri"],["qc","tri"]]) : iqPick([["tri"],["qc"],["arc"]]);
+    let q;
+    do{ q = Array.from({length:2}, ()=>Array.from({length:2}, ()=>{ const m = iqPick(motifs); return {m, r:iqRand(0, IQ_TESS_MOTIFS[m].sym-1)}; })); }while(new Set(q.flat().map(iqTessSig)).size<3 && motifs[0]!=="arc" || new Set(q.flat().map(iqTessSig)).size<2);
+    const f = (i,j)=>{ const u = iqMod(i,4), v = iqMod(j,4); let c = q[u<2?u:3-u][v<2?v:3-v]; if(v>=2) c = iqMirrorH(c); if(u>=2) c = iqMirrorV(c); return c; };
+    return {id:"kaleido", f, desc:`The design is built from 4×4 blocks that repeat across and down. Each block is mirror-symmetric: its right half is the mirror image of its left half, and its bottom half is the mirror image of its top half. Use the mirror lines and the repeat to fill the gap.`, reasons:["repeating 4×4 block","mirror symmetry"]};
+  }
+  const L = iqShuffle(sym4).slice(0,3);
+  const c = iqPick([1,3]);
+  return {id:"multi", f:(i,j)=>({m:L[iqMod(i+j,3)], r:iqMod(j - c*i,4)}), desc:`Two things change at once. The shapes repeat in the order ${L.map(x=>IQ_TESS_MOTIFS[x].name).join(" → ")} along every row, each row starting one step further along. Also, one step right gives ${IQ_TURN[1]}, and one step down gives ${IQ_TURN[iqMod(-c,4)]}.`, reasons:["three shapes","shape and turn change together"]};
+}
+function iqTessGenerate(level){
+  level = Math.max(1, Math.min(5, level|0));
+  const k = level>=5 ? 3 : 2;
+  const R = k===3 ? 7 : 6, C = k===3 ? 9 : 8, cs = k===3 ? 58 : 64;
+  for(let attempt=0; attempt<80; attempt++){
+    const rule = iqTessRule(level);
+    const hi = iqRand(1, R-k-1), hj = iqRand(1, C-k-1);
+    const patchAt = (a,b)=>Array.from({length:k}, (_,u)=>Array.from({length:k}, (_,v)=>rule.f(a+u, b+v)));
+    const correct = patchAt(hi, hj);
+    // The rule must actually vary, or there is nothing to reason about.
+    const all = new Set(); for(let i=0;i<R;i++) for(let j=0;j<C;j++) all.add(iqTessSig(rule.f(i,j)));
+    if(all.size<2) continue;
+    const p = {family:"tess", level, k, R, C, cs, hi, hj, rule, correct, patchAt, ask:{answer:"piece"}};
+    if(iqTessDistractors(p, 7).length<7) continue;
+    const base = {1:9, 2:14, 3:20, 4:27, 5:34}[level];
+    p.score = {score: base + (all.size>4?2:0), reasons:[...rule.reasons, `${k}×${k} missing piece`, `${all.size} different squares`]};
+    return p;
+  }
+  return null;
+}
+// Wrong pieces, each a different real mistake, never equal to the right
+// one or to each other.
+function iqTessDistractors(p, n){
+  const k = p.k, seen = new Set([iqPatchSig(p.correct)]), out = [];
+  const rot = patch=>Array.from({length:k}, (_,a)=>Array.from({length:k}, (_,b)=>{ const c = patch[k-1-b][a]; return {m:c.m, r:c.r+1}; }));
+  const clone = patch=>patch.map(row=>row.map(c=>({...c})));
+  const motifsInRule = [...new Set(p.correct.flat().map(c=>c.m))];
+  const gens = {
+    shift: ()=>{ const [di,dj] = iqPick([[0,1],[0,-1],[1,0],[-1,0],[1,1],[-1,-1],[1,-1],[-1,1],[0,2],[2,0]]); return {patch:p.patchAt(p.hi+di, p.hj+dj), why:"the right pattern, but taken from one square off"}; },
+    turn: ()=>{ let q = p.correct; const t = iqRand(1,3); for(let i=0;i<t;i++) q = rot(q); return {patch:q, why: t===2 ? "the right piece turned upside down" : "the right piece turned a quarter turn"}; },
+    cell: ()=>{ const q = clone(p.correct); const a = iqRand(0,k-1), b = iqRand(0,k-1); const c = q[a][b];
+      if(IQ_TESS_MOTIFS[c.m].sym>1 && Math.random()<0.7) c.r += iqRand(1, IQ_TESS_MOTIFS[c.m].sym-1);
+      else { const others = (motifsInRule.length>1 ? motifsInRule : Object.keys(IQ_TESS_MOTIFS).filter(m=>m!=="blank")).filter(m=>m!==c.m); c.m = iqPick(others); }
+      return {patch:q, why:"one square doesn't follow the rule"}; },
+    swap: ()=>{ const q = clone(p.correct); const a = iqRand(0,k-1), b = iqRand(0,k-2);
+      if(Math.random()<0.5) [q[a][b], q[a][b+1]] = [q[a][b+1], q[a][b]]; else [q[b][a], q[b+1][a]] = [q[b+1][a], q[b][a]];
+      return {patch:q, why:"two squares swapped"}; },
+  };
+  const order = ["shift","cell","turn","shift","swap","cell","turn","shift","cell","swap"];
+  for(let tries=0; tries<200 && out.length<n; tries++){
+    const g = gens[order[tries % order.length]]();
+    const sig = iqPatchSig(g.patch);
+    if(seen.has(sig)) continue;
+    seen.add(sig); out.push(g);
+  }
+  return out;
+}
+function iqTessPatchSvg(patch, cs){
+  const k = patch.length, W = k*cs + 8;
+  let g = "";
+  patch.forEach((row,u)=>row.forEach((c,v)=>{ g += iqTessCellSvg(c, 4+v*cs, 4+u*cs, cs); }));
+  for(let i=1;i<k;i++){ g += `<line x1="${4+i*cs}" y1="4" x2="${4+i*cs}" y2="${4+k*cs}" stroke="#999" stroke-width="1"/><line x1="4" y1="${4+i*cs}" x2="${4+k*cs}" y2="${4+i*cs}" stroke="#999" stroke-width="1"/>`; }
+  g += `<rect x="4" y="4" width="${k*cs}" height="${k*cs}" fill="none" stroke="#000" stroke-width="3"/>`;
+  return {svg:`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${W}" viewBox="0 0 ${W} ${W}"><rect width="100%" height="100%" fill="#fff"/>${g}</svg>`, w:W, h:W};
+}
+function iqTessSvg(p){
+  const {R, C, cs, k, hi, hj} = p, pad = 14, W = C*cs + pad*2, H = R*cs + pad*2;
+  let g = "";
+  for(let i=0;i<R;i++) for(let j=0;j<C;j++){ if(i>=hi && i<hi+k && j>=hj && j<hj+k) continue; g += iqTessCellSvg(p.rule.f(i,j), pad+j*cs, pad+i*cs, cs); }
+  for(let i=1;i<C;i++) g += `<line x1="${pad+i*cs}" y1="${pad}" x2="${pad+i*cs}" y2="${pad+R*cs}" stroke="#999" stroke-width="1"/>`;
+  for(let i=1;i<R;i++) g += `<line x1="${pad}" y1="${pad+i*cs}" x2="${pad+C*cs}" y2="${pad+i*cs}" stroke="#999" stroke-width="1"/>`;
+  const hx = pad+hj*cs, hy = pad+hi*cs, hs = k*cs;
+  g += `<rect x="${hx}" y="${hy}" width="${hs}" height="${hs}" fill="#fff" stroke="#000" stroke-width="3.5" stroke-dasharray="10 6"/>`;
+  g += iqText(hx+hs/2, hy+hs/2, "?", Math.round(hs*0.42));
+  g += `<rect x="${pad}" y="${pad}" width="${C*cs}" height="${R*cs}" fill="none" stroke="#000" stroke-width="3"/>`;
+  return {svg:`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="100%" height="100%" fill="#fff"/>${g}</svg>`, w:W, h:H};
+}
+function iqFigure(p){ return p.family==="tess" ? iqTessSvg(p) : p.family==="bal" ? iqBalanceSvg(p) : iqEquationSvg(p); }
+const IQ_FAMILY_LABEL = {eq:"Shape equations", bal:"Balance scales", tess:"Pattern completion"};
+// Columns for n options: 3/4 in one row, 5–6 in rows of 3, 7–8 in rows of 4.
+const iqOptionsLayout = n=>n<=4 ? n : n<=6 ? 3 : 4;
 const iqSvgUrl = svg=>"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg);
 async function iqSvgToPng(fig){
   const img = new Image();
@@ -7623,6 +7804,8 @@ async function iqSvgToPng(fig){
 const IQ_PROMPTS = {
   eq: {en:"Each shape stands for a different whole number. Use the numbered clues to work out the number that should replace the question mark.",
        ur:"ہر شکل ایک مختلف مکمل عدد کو ظاہر کرتی ہے۔ نمبر والے اشاروں کی مدد سے معلوم کریں کہ سوالیہ نشان کی جگہ کون سا عدد آئے گا۔"},
+  tess: {en:"This pattern follows a rule, but a piece has been cut out. Which option fits the gap exactly? The pieces are shown the right way up; do not turn them.",
+         ur:"یہ نمونہ ایک اصول کے مطابق بنا ہے، لیکن اس میں سے ایک ٹکڑا کاٹ دیا گیا ہے۔ کون سا آپشن خالی جگہ میں بالکل ٹھیک بیٹھتا ہے؟ ٹکڑے سیدھے رخ میں دکھائے گئے ہیں، انہیں گھمانا نہیں ہے۔"},
   bal: {en:"All the numbered scales are balanced. Shapes that look the same have the same weight (in kg). Use them to find the number that replaces the question mark.",
         ur:"نمبر والے تمام ترازو برابر ہیں۔ ایک جیسی دکھنے والی شکلوں کا وزن (کلوگرام میں) ایک جیسا ہے۔ ان کی مدد سے سوالیہ نشان کی جگہ آنے والا عدد معلوم کریں۔"},
 };
@@ -7663,8 +7846,9 @@ function openIqGenerator(){
   if(!canUseIqGenerator()){ toast("Ask an admin to turn on the IQ generator for your account (Admin → Manage teachers)"); return; }
   const check = canMakeNewQuestions(currentUser.email);
   if(!check.ok){ toast(check.reason); return; }
-  if(!iqGenSettings) iqGenSettings = {family:"eq", count:5, from:1, to:5, ops:["+","−","×","÷"], autoRange:true, min:2, max:30, shapes:IQ_SHAPES.map(s=>s.v), format:"mcq", levels:[...LEVELS], chapter:null};
+  if(!iqGenSettings) iqGenSettings = {family:"eq", count:5, from:1, to:5, ops:["+","−","×","÷"], autoRange:true, min:2, max:30, shapes:IQ_SHAPES.map(s=>s.v), format:"mcq", optCount:6, levels:[...LEVELS], chapter:null};
   const st = iqGenSettings;
+  if(!st.optCount) st.optCount = 6;
   const myIq = iqMyAssignments();
   if(myIq.length && !myIq.some(a=>a.key===st.assign)){
     const a = myIq.find(x=>x.leftTotal>0) || myIq[0];
@@ -7675,7 +7859,14 @@ function openIqGenerator(){
   const root = document.getElementById("modal-root");
   const icon = v=>`<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">${iqShapeSvg(v, 13, 13, 20, 2)}</svg>`;
   const levelsFor = n=>st.plan && st.plan.length ? st.plan.slice() : Array.from({length:n}, (_,i)=>n===1 ? st.from : Math.round(st.from + (st.to-st.from)*i/(n-1)));
-  const genOne = level=>iqGenerate({family:st.family, level, ops:new Set(st.ops), shapes:st.shapes, range: st.autoRange ? null : [Math.min(st.min,st.max), Math.max(st.min,st.max)]});
+  const genOne = level=>{
+    const fam = st.family==="all" ? iqPick(["eq","bal","tess"]) : st.family;
+    const p = fam==="tess" ? iqTessGenerate(level) : iqGenerate({family:fam, level, ops:new Set(st.ops), shapes:st.shapes, range: st.autoRange ? null : [Math.min(st.min,st.max), Math.max(st.min,st.max)]});
+    if(p) p._wrong = iqDistractors(p, st.optCount-1);
+    return p;
+  };
+  // Pattern completion is always multiple choice; the number puzzles follow the chosen format.
+  const isMcqFor = p=>p.family==="tess" || st.format==="mcq";
   const remainingToday = ()=>isAdminUser ? Infinity : Math.max(0, dailyLimits.dailyCreationLimit - countTodayCreated(currentUser.email));
   const render = ()=>{
     const chapters = Array.from(new Map(st.levels.flatMap(l=>chaptersForLevel(l)).map(c=>[c.code,c])).values());
@@ -7683,7 +7874,7 @@ function openIqGenerator(){
     root.innerHTML = `
       <div class="overlay" id="iq-ov"><div class="drawer wide">
         <div class="drawer-head"><h2>⚡ IQ question generator</h2><button class="btn ghost small" id="iq-close">Close</button></div>
-        <p class="desc">Makes shape-and-number puzzles for gifted 10–14 year-olds. Every question gets fresh random values (all different), a black-and-white figure with large outline shapes, a checked answer, wrong options based on common mistakes, and a step-by-step solution. They're saved as <b>drafts</b> and go through peer review like any other question; once locked, an "IQ and logic puzzles" section on a paper picks them up automatically.</p>
+        <p class="desc">Makes shape-and-number puzzles and pattern-completion puzzles for gifted 10–14 year-olds. Every question gets fresh random values (all different), a black-and-white figure with large outline shapes, a checked answer, wrong options based on common mistakes, and a step-by-step solution. They're saved as <b>drafts</b> and go through peer review like any other question; once locked, an "IQ and logic puzzles" section on a paper picks them up automatically.</p>
         ${myIq.length ? (()=>{ const a = myIq.find(x=>x.key===st.assign) || myIq[0]; return `
         <div class="callout" style="margin-bottom:10px;">
           <div class="filters" style="align-items:flex-end; margin:0;">
@@ -7700,22 +7891,25 @@ function openIqGenerator(){
             <div class="field" style="margin:0;"><label>Puzzle type</label><select id="iq-family">
               <option value="eq" ${st.family==="eq"?"selected":""}>Shape equations</option>
               <option value="bal" ${st.family==="bal"?"selected":""}>Balance scales</option>
-              <option value="mix" ${st.family==="mix"?"selected":""}>Mix of both</option></select></div>
+              <option value="tess" ${st.family==="tess"?"selected":""}>Pattern completion (missing piece)</option>
+              <option value="mix" ${st.family==="mix"?"selected":""}>Mix: equations + scales</option>
+              <option value="all" ${st.family==="all"?"selected":""}>Mix of all three</option></select></div>
             <div class="field" style="margin:0;"><label>How many</label><select id="iq-count">${[5,10].map(n=>`<option ${st.count===n?"selected":""}>${n}</option>`).join("")}</select></div>
             <div class="field" style="margin:0;"><label>Difficulty from</label><select id="iq-from">${[1,2,3,4,5].map(n=>`<option value="${n}" ${st.from===n?"selected":""}>Level ${n}</option>`).join("")}</select></div>
             <div class="field" style="margin:0;"><label>to</label><select id="iq-to">${[1,2,3,4,5].map(n=>`<option value="${n}" ${st.to===n?"selected":""}>Level ${n}</option>`).join("")}</select></div>
-            <div class="field" style="margin:0;"><label>Answer format</label><select id="iq-format">
-              <option value="mcq" ${st.format==="mcq"?"selected":""}>Multiple choice (4 options)</option>
+            <div class="field" style="margin:0;" ${st.family==="tess"?"hidden":""}><label>Answer format</label><select id="iq-format">
+              <option value="mcq" ${st.format==="mcq"?"selected":""}>Multiple choice</option>
               <option value="numeric" ${st.format==="numeric"?"selected":""}>Single number</option></select></div>
+            <div class="field" style="margin:0;" ${st.family!=="tess" && st.format!=="mcq" && st.family!=="all"?"hidden":""}><label>Options</label><select id="iq-opts">${[3,4,5,6,7,8].map(n=>`<option value="${n}" ${st.optCount===n?"selected":""}>${n} options</option>`).join("")}</select></div>
           </div>
-          <p class="hint" style="margin:6px 0 0;">Levels: 1 = two shapes, + and −, clues in order · 2 = three shapes, adds × · 3 = all four operations, clues out of order, two-shape question · 4 = four shapes, two clues to solve together · 5 = four shapes, simultaneous clues, products and quotients, final step needs order of operations. Balance scales go up to capacity ("how many fit?") questions.</p>
-          <div class="filters" style="align-items:flex-end; margin-top:8px;">
+          ${st.family==="tess" ? `<p class="hint" style="margin:6px 0 0;">Levels: 1 = two or three kinds of square in a simple repeat (chessboard, stripes, diagonals) · 2 = one shape turning step by step, or a pinwheel block · 3 = a repeating 2×2 block of curved tiles or quilt triangles, or two things changing · 4 = mirror-symmetric 4×4 kaleidoscope blocks, or shape and turn changing together · 5 = the same with a 3×3 missing piece and mixed tiles. Wrong pieces are real mistakes: taken one square off, turned, one square wrong, two squares swapped.</p>` : `<p class="hint" style="margin:6px 0 0;">Levels: 1 = two shapes, + and −, clues in order · 2 = three shapes, adds × · 3 = all four operations, clues out of order, two-shape question · 4 = four shapes, two clues to solve together · 5 = four shapes, simultaneous clues, products and quotients, final step needs order of operations. Balance scales go up to capacity ("how many fit?") questions.</p>`}
+          <div class="filters" style="align-items:flex-end; margin-top:8px;" ${st.family==="tess"?"hidden":""}>
             <div class="field" style="margin:0;"><label>Operations</label><div style="display:flex; gap:10px;">${["+","−","×","÷"].map(o=>`<label style="display:flex; gap:4px; align-items:center; font-weight:400;"><input type="checkbox" data-iq-op="${o}" ${st.ops.includes(o)?"checked":""}/> <b style="font-size:16px;">${o}</b></label>`).join("")}</div></div>
             <div class="field" style="margin:0;"><label>Shape values</label>
               <div style="display:flex; gap:6px; align-items:center;"><label style="display:flex; gap:4px; align-items:center; font-weight:400;"><input type="checkbox" id="iq-auto" ${st.autoRange?"checked":""}/> automatic by level</label>
               <input type="number" id="iq-min" value="${st.min}" min="1" style="width:64px;" ${st.autoRange?"disabled":""}/> to <input type="number" id="iq-max" value="${st.max}" min="2" style="width:64px;" ${st.autoRange?"disabled":""}/></div></div>
           </div>
-          <div class="field" style="margin:8px 0 0;"><label>Shapes to use <span class="hint">(at least 4)</span></label><div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <div class="field" style="margin:8px 0 0;" ${st.family==="tess"?"hidden":""}><label>Shapes to use <span class="hint">(at least 4; click to switch on/off)</span></label><div style="display:flex; gap:6px; flex-wrap:wrap;">
             ${IQ_SHAPES.map(s=>`<button type="button" class="btn small ${st.shapes.includes(s.v)?"primary":""}" data-iq-shape="${s.v}" title="${s.en}" style="display:inline-flex; align-items:center; gap:4px; ${st.shapes.includes(s.v)?"":"opacity:.55;"}">${icon(s.v)} ${s.en}</button>`).join("")}</div></div>
           <div class="filters" style="align-items:flex-end; margin-top:8px;">
             <div class="field" style="margin:0;"><label>PMC levels</label><div style="display:flex; gap:10px;">${LEVELS.map(l=>`<label style="display:flex; gap:4px; align-items:center; font-weight:400;"><input type="checkbox" data-iq-level="${l}" ${st.levels.includes(l)?"checked":""}/> ${l}</label>`).join("")}</div></div>
@@ -7728,11 +7922,13 @@ function openIqGenerator(){
             const fig = iqFigure(p);
             return `<div class="progress-card" style="margin-bottom:10px;">
               <div class="row" style="flex-wrap:wrap; gap:6px;">
-                <div><b>${k+1}.</b> <span class="pill">${p.family==="bal"?"Balance scales":"Shape equations"}</span> <span class="pill">Level ${p.level}</span> <span class="pill diff-${IQ_LEVELS[p.level].diff}">${escapeHtml(DIFFS.find(d=>d.v===IQ_LEVELS[p.level].diff)?.l||"")}</span> <span class="hint">score ${p.score.score} · ${escapeHtml(p.score.reasons.join(" · "))}</span></div>
+                <div><b>${k+1}.</b> <span class="pill">${IQ_FAMILY_LABEL[p.family]}</span> <span class="pill">Level ${p.level}</span> <span class="pill diff-${IQ_LEVELS[p.level].diff}">${escapeHtml(DIFFS.find(d=>d.v===IQ_LEVELS[p.level].diff)?.l||"")}</span> <span class="hint">score ${p.score.score} · ${escapeHtml(p.score.reasons.join(" · "))}</span></div>
                 <div style="white-space:nowrap;"><button class="btn small" data-iq-re="${k}">↻ New values</button> <button class="btn small" style="color:var(--red);" data-iq-del="${k}">✕ Remove</button></div>
               </div>
               <img src="${iqSvgUrl(fig.svg)}" alt="Generated puzzle figure" style="width:100%; max-width:600px; display:block; margin:8px auto; background:#fff; border:1px solid var(--border); border-radius:6px;" />
-              <div style="font-size:13px;"><b>Answer:</b> <span class="mono">${p.ask.answer}</span>${st.format==="mcq"?` · <b>Wrong options:</b> <span class="mono">${p._wrong.join(", ")}</span>`:""}</div>
+              ${p.family==="tess" ? `<div style="font-size:13px;"><b>Options</b> <span class="hint">(the right piece is outlined in green; they're shuffled when saved)</span></div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">${[{patch:p.correct, ok:true}, ...p._wrong].map(o=>`<div style="text-align:center;"><img src="${iqSvgUrl(iqTessPatchSvg(o.patch, 30).svg)}" alt="${o.ok?"Correct piece":"Wrong piece"}" style="width:${p.k*30+8}px; display:block; background:#fff; border:3px solid ${o.ok?"var(--accent)":"transparent"}; border-radius:4px;"/><div class="hint" style="max-width:${p.k*30+40}px; font-size:11px;">${o.ok?"✓ right":escapeHtml(o.why)}</div></div>`).join("")}</div>`
+              : `<div style="font-size:13px;"><b>Answer:</b> <span class="mono">${p.ask.answer}</span>${isMcqFor(p)?` · <b>Wrong options:</b> <span class="mono">${p._wrong.join(", ")}</span>`:""}</div>`}
               <details style="margin-top:4px;"><summary style="cursor:pointer; font-size:12.5px; color:var(--accent); font-weight:600;">Solution</summary><div class="hint" style="white-space:pre-wrap; margin-top:4px;">${escapeHtml(iqSolution(p))}</div></details>
             </div>`;
           }).join("")}
@@ -7752,13 +7948,19 @@ function openIqGenerator(){
       st.to = +document.getElementById("iq-to").value;
       if(st.to<st.from) [st.from, st.to] = [st.to, st.from];
       st.format = document.getElementById("iq-format").value;
+      st.optCount = +document.getElementById("iq-opts").value || st.optCount;
       st.autoRange = document.getElementById("iq-auto").checked;
       st.min = Math.max(1, parseInt(document.getElementById("iq-min").value,10)||1);
       st.max = Math.max(st.min+3, parseInt(document.getElementById("iq-max").value,10)||st.min+3);
       st.chapter = document.getElementById("iq-chapter")?.value || st.chapter;
     };
     document.getElementById("iq-close").addEventListener("click", closeModal);
-    ["iq-family","iq-count","iq-from","iq-to","iq-format","iq-min","iq-max","iq-chapter"].forEach(id=>document.getElementById(id)?.addEventListener("change", ()=>{ sync(); if(id==="iq-count"||id==="iq-from"||id==="iq-to") st.plan = null; if(id==="iq-format"||id==="iq-count"||id==="iq-from"||id==="iq-to") render(); }));
+    ["iq-family","iq-count","iq-from","iq-to","iq-format","iq-opts","iq-min","iq-max","iq-chapter"].forEach(id=>document.getElementById(id)?.addEventListener("change", ()=>{
+      sync();
+      if(id==="iq-count"||id==="iq-from"||id==="iq-to") st.plan = null;
+      if(id==="iq-opts") batch.forEach(p=>{ p._wrong = iqDistractors(p, st.optCount-1); });
+      if(["iq-family","iq-format","iq-opts","iq-count","iq-from","iq-to"].includes(id)) render();
+    }));
     document.getElementById("iq-assign")?.addEventListener("change", e=>{
       sync(); const a = myIq.find(x=>x.key===e.target.value); if(!a) return;
       st.assign = a.key; st.chapter = a.unit; st.levels = [a.contestLevel]; st.plan = null; render();
@@ -7787,13 +7989,12 @@ function openIqGenerator(){
     document.getElementById("iq-go").addEventListener("click", ()=>{
       sync();
       batch = levelsFor(st.count).map(L=>genOne(L)).filter(Boolean);
-      batch.forEach(p=>{ p._wrong = iqDistractors(p); });
       if(batch.length<st.count) toast(`Made ${batch.length} of ${st.count} — try a wider value range or more operations`);
       render();
     });
     root.querySelectorAll("[data-iq-re]").forEach(b=>b.addEventListener("click", ()=>{
-      const k = +b.dataset.iqRe; const p = genOne(batch[k].level);
-      if(p){ p._wrong = iqDistractors(p); batch[k] = p; } else toast("Couldn't make another — try a wider value range");
+      const k = +b.dataset.iqRe; const keep = st.family; if(st.family==="all") st.family = batch[k].family; const p = genOne(batch[k].level); st.family = keep;
+      if(p) batch[k] = p; else toast("Couldn't make another — try a wider value range");
       render();
     }));
     root.querySelectorAll("[data-iq-del]").forEach(b=>b.addEventListener("click", ()=>{ batch.splice(+b.dataset.iqDel, 1); render(); }));
@@ -7828,7 +8029,7 @@ function openIqGenerator(){
           if(sendToReview && body.peerReview) logActivity("review_assigned", `Assigned "${body.titleEn}" to ${body.peerReview.reviewerName||body.peerReview.reviewerEmail} for review`, ref.id);
           saved++;
         }
-        logActivity("iq_generated", `Generated ${saved} IQ question(s) (${st.family==="bal"?"balance scales":st.family==="mix"?"mixed":"shape equations"})${sendToReview?" and sent them to peer review":" as drafts"}`, null);
+        logActivity("iq_generated", `Generated ${saved} IQ question(s) (${({eq:"shape equations", bal:"balance scales", tess:"pattern completion", mix:"equations + scales", all:"mixed"})[st.family]||st.family})${sendToReview?" and sent them to peer review":" as drafts"}`, null);
         const skipMsg = skipped.length ? ` ${skipped.length} not saved — that difficulty's share of your assignment is already full.` : "";
         if(saved===0){
           toast(`Nothing saved.${skipMsg} Remove those questions or pick another chapter.`);
@@ -7856,27 +8057,43 @@ async function iqQuestionDoc(p, st){
   const png = await iqSvgToPng(iqFigure(p));
   const now = new Date().toISOString();
   const name = currentUser.displayName || currentUser.email;
-  const values = [p.ask.answer, ...(p._wrong||iqDistractors(p))];
-  const options = iqShuffle(values).map(v=>({id:newOptionId()+"-"+v, text:String(v), image:null, imageWidth:null}));
-  const correct = options.find(o=>o.text===String(p.ask.answer));
-  const fam = p.family==="bal" ? "Balance scales" : "Shape equations";
+  const n = Math.max(3, Math.min(8, st.optCount||4));
+  const fam = IQ_FAMILY_LABEL[p.family];
+  let options, correct, solution = iqSolution(p);
+  if(p.family==="tess"){
+    // Each option is a picture of a piece; the right one is the pattern itself over the gap.
+    let wrong = p._wrong && p._wrong.length===n-1 ? p._wrong : iqDistractors(p, n-1);
+    const items = iqShuffle([{patch:p.correct, ok:true}, ...wrong]);
+    options = [];
+    for(const it of items) options.push({id:newOptionId(), text:"", image: await iqSvgToPng(iqTessPatchSvg(it.patch, p.k===3 ? 40 : 48)), imageWidth: p.k===3 ? 130 : 110, _it:it});
+    correct = options.find(o=>o._it.ok);
+    const letter = i=>String.fromCharCode(65+i);
+    solution += `\nSo the answer is ${letter(options.indexOf(correct))}.` + options.map((o,i)=>o._it.ok ? "" : `\n${letter(i)}: ${o._it.why}.`).join("");
+    options.forEach(o=>{ delete o._it; });
+  } else {
+    const wrong = p._wrong && p._wrong.length===n-1 ? p._wrong : iqDistractors(p, n-1);
+    options = iqShuffle([p.ask.answer, ...wrong]).map(v=>({id:newOptionId()+"-"+v, text:String(v), image:null, imageWidth:null}));
+    correct = options.find(o=>o.text===String(p.ask.answer));
+  }
+  const numeric = p.family!=="tess" && st.format==="numeric";
   return {
     titleEn: `${fam} · Level ${p.level} · ${iqAskText(p)}`.slice(0,90),
     promptEn: IQ_PROMPTS[p.family].en, promptUr: IQ_PROMPTS[p.family].ur,
     level: [...st.levels], qType: "iq_puzzle", difficulty: IQ_LEVELS[p.level].diff,
     unit: st.chapter || "N/A", subtopic: fam,
-    skills: p.level>=3 ? ["Logical Deduction","Algebraic Manipulation","Working Backwards"] : ["Logical Deduction","Algebraic Manipulation"],
-    options, correctOptionId: correct.id, optionsLayout: 4,
-    answerType: st.format==="numeric" ? "numeric" : "mcq",
-    answerParts: st.format==="numeric" ? [{label:"", accepted:[String(p.ask.answer)]}] : [],
+    skills: p.family==="tess" ? ["Pattern Recognition","Spatial Reasoning","Logical Deduction"]
+      : p.level>=3 ? ["Logical Deduction","Algebraic Manipulation","Working Backwards"] : ["Logical Deduction","Algebraic Manipulation"],
+    options, correctOptionId: correct.id, optionsLayout: iqOptionsLayout(options.length),
+    answerType: numeric ? "numeric" : "mcq",
+    answerParts: numeric ? [{label:"", accepted:[String(p.ask.answer)]}] : [],
     answerInstruction: "", answerInstructionUr: "",
-    graphicImage: png, graphicImageWidth: 600, graphicPosition: "center", graphicCaption: "",
-    solutionEn: iqSolution(p), solutionImage: null, commonEquation: "",
-    workingSpace: p.level>=3 ? "medium" : "small",
+    graphicImage: png, graphicImageWidth: p.family==="tess" ? 520 : 600, graphicPosition: "center", graphicCaption: "",
+    solutionEn: solution, solutionImage: null, commonEquation: "",
+    workingSpace: p.family==="tess" ? "none" : p.level>=3 ? "medium" : "small",
     status: "draft", round: null,
     authorEmail: currentUser.email, authorName: name, createdAt: now, updatedAt: now,
     editHistory: [{ts:now, by:name, note:`Generated by IQ generator (${fam}, level ${p.level})`}],
-    generator: {family:p.family, level:p.level, values:p.vals, score:p.score.score},
+    generator: p.family==="tess" ? {family:"tess", level:p.level, rule:p.rule.id, score:p.score.score} : {family:p.family, level:p.level, values:p.vals, score:p.score.score},
   };
 }
 

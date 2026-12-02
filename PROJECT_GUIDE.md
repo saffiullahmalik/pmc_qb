@@ -44,7 +44,10 @@ There's no public sign-up — an admin creates every login from **Admin → Mana
    **⚡ IQ generator** (next to "+ New Question") makes shape-and-number puzzles for gifted 10–14 year-olds in batches of 5 or 10, rising in difficulty from the level you start at to the level you end at:
    - **Shape equations**: each shape stands for a number ("3 triangles = 27", "square ÷ triangle = 4", "circle + square = 71 and circle − square = 19"), and the student works out a final expression.
    - **Balance scales**: shapes and kg weights on balanced scales, ending with a weight, "how many triangles balance one circle?", or "how many fit in a bag that holds at most 119 kg?".
-   - **Mix**: some of each.
+   - **Pattern completion**: a black-and-white tiled pattern with a piece cut out, and the student picks the piece that fits. It ranges from simple chessboards and stripes (level 1) to turning shapes, curved-tile and quilt blocks, and mirror-symmetric "kaleidoscope" designs with a 3×3 gap (level 5). The wrong pieces are real mistakes: the right pattern taken one square off, the piece turned, one square wrong, or two squares swapped.
+   - **Mix**: equations and scales together, or all three types.
+
+   You choose **how many options** (3 to 8, default 6). There are 17 shapes to pick from, including heart, cross, moon, arrow, octagon, oval, trapezium, parallelogram and semicircle.
 
    Every question gets fresh random values: no shape ever has a fixed number, and you can set the range yourself. Shapes are drawn large, outlined and black-and-white for clear printing. You can choose which operations (+ − × ÷) and which shapes to use.
    - **Level 1**: two shapes, + and −.
