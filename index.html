@@ -178,6 +178,8 @@
   .pill.role-uploader{ background:var(--gold-soft); color:var(--gold); }
   .pill.role-automation{ background:var(--brown-soft); color:var(--brown); }
   .pill.role-student_reviewer{ background:var(--red-soft); color:var(--red); }
+  .pill.role-invigilator{ background:var(--gold-soft); color:var(--gold); }
+  .pill.role-contest_manager{ background:var(--blue-soft); color:var(--blue); }
   .progress-bar{ height:8px; border-radius:999px; background:var(--surface-2); overflow:hidden; }
   .progress-bar-fill{ height:100%; background:linear-gradient(90deg, var(--accent-soft), var(--accent)); border-radius:999px; transition:width .7s cubic-bezier(.16,1,.3,1); }
   .progress-card{ border:1px solid var(--border); border-radius:9px; padding:12px 14px; margin-bottom:10px; }
@@ -445,6 +447,22 @@
   .answer-line{ display:flex; align-items:flex-end; gap:10px; margin:14px 0 6px; }
   .answer-label{ font-weight:700; white-space:nowrap; }
   .answer-blank{ flex:0 1 320px; border-bottom:2px solid currentColor; height:24px; }
+  .working-space{ border:1.5px dashed currentColor; border-radius:6px; margin-top:12px; padding:4px 8px; opacity:.75; }
+  .working-space span{ font-size:11px; }
+  .re-row{ display:flex; align-items:center; gap:8px; padding:4px 6px; border-radius:6px; flex-wrap:wrap; }
+  .re-row.current{ background:var(--accent-soft); }
+  .re-row.flagged{ outline:2px solid var(--gold); background:var(--gold-soft); }
+  .re-qn{ width:36px; font-weight:700; }
+  .re-opts{ display:flex; gap:4px; flex-wrap:wrap; align-items:center; }
+  .re-opt{ min-width:36px; justify-content:center; }
+  .re-opt.sel{ background:var(--accent); color:var(--accent-ink); border-color:var(--accent); }
+  .re-opt.re-blank.sel{ background:var(--surface-2); color:var(--ink); border-color:var(--ink-dim); }
+  .re-flag{ font-size:11.5px; color:var(--gold); font-weight:600; }
+  .re-crop{ height:30px; max-width:160px; border:1px solid var(--border); border-radius:4px; background:#fff; }
+  .re-overlay{ width:120px; border:1px solid var(--border); border-radius:4px; cursor:zoom-in; background:#fff; }
+  .re-review-grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(78px,1fr)); gap:4px 10px; font-size:13px; margin-top:6px; }
+  .rs-page{ display:flex; justify-content:center; }
+  .rs-sheet{ position:relative; width:190mm; height:270mm; background:#fff; color:#000; font-family:'Public Sans',sans-serif; }
   .print-opt-item .k{ font-weight:700; width:20px; height:20px; border-radius:50%; background:#eef1ee; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; font-size:11px; }
   .answer-key{ page-break-before:always; }
   .answer-key-grid{ display:grid; grid-template-columns:repeat(4,1fr); gap:8px; font-size:13.5px; }
@@ -466,6 +484,8 @@
   <button data-tab="contests">Contests</button>
   <button data-tab="quilgo">Upload</button>
   <button data-tab="archive">Archive</button>
+  <button data-tab="responses" hidden>Response Entry</button>
+  <button data-tab="dashboard" hidden>Contest Dashboard</button>
   <button data-tab="workload">Assignment</button>
   <button data-tab="curriculum">Curriculum</button>
   <button data-tab="sop">SOP</button>
@@ -489,6 +509,8 @@
       <button data-tab="contests"><span class="dot"></span>Contests</button>
       <button data-tab="quilgo"><span class="dot"></span>Upload</button>
       <button data-tab="archive"><span class="dot"></span>Archive</button>
+      <button data-tab="responses" hidden><span class="dot"></span>Response Entry</button>
+      <button data-tab="dashboard" hidden><span class="dot"></span>Contest Dashboard</button>
       <button data-tab="workload"><span class="dot"></span>Assignment</button>
       <button data-tab="curriculum"><span class="dot"></span>Curriculum Map</button>
       <button data-tab="sop"><span class="dot"></span>SOP</button>
@@ -1136,6 +1158,14 @@ let isUploaderUser = false;
 // isUploaderUser already gets for Upload.
 let isStudentReviewerUser = false;
 let isStudentReviewerOnlyUser = false;
+// Dec 2026, physical rounds: an invigilator only ever sees Response Entry;
+// a contest manager runs contests and results (Contests, Upload, Archive,
+// Response Entry, Contest Dashboard, Post Processing, SOP) but authors no
+// questions. canManageContests = admin or contest manager.
+let isInvigilatorUser = false;
+let isContestManagerUser = false;
+let canManageContests = false;
+const CONTEST_MANAGER_HIDDEN_TABS = ["bank","activity","workload","curriculum","admin"];
 
 let questions = [];
 let contests = [];
@@ -1158,7 +1188,7 @@ let activityLogEntries = [];
 // enforceTabForRole(), called at the top of EVERY renderTab(), already
 // corrects `currentTab` back to whatever that role is restricted to
 // before anything renders, regardless of how it got set.
-const VALID_TABS = ["bank","activity","contests","quilgo","archive","workload","curriculum","sop","postproc","reviewstudents","admin"];
+const VALID_TABS = ["bank","activity","contests","quilgo","archive","responses","dashboard","workload","curriculum","sop","postproc","reviewstudents","admin"];
 let currentTab = "bank";
 try{
   const savedTab = localStorage.getItem("pmcqb-last-tab");
@@ -1371,6 +1401,20 @@ function answerMatchesPart(part, given){
     return av!==null && gv!==null && Math.abs(av-gv)<1e-9;
   });
 }
+// Optional rough-work box printed under a question on PAPER only (the
+// Contests print view) -- never in questionPreviewHtml(), so Quilgo images
+// are unaffected. Heights are print-friendly px at the print view's scale.
+const WORKING_SPACE = [
+  {v:"none", l:"None", px:0},
+  {v:"small", l:"Small (about 4 lines)", px:100},
+  {v:"medium", l:"Medium (about 8 lines)", px:190},
+  {v:"large", l:"Large (about 14 lines)", px:320},
+];
+function workingSpaceHtml(q){
+  const w = WORKING_SPACE.find(x=>x.v===q.workingSpace);
+  if(!w || !w.px) return "";
+  return `<div class="working-space" style="height:${w.px}px;"><span>Working space · کام کی جگہ</span></div>`;
+}
 // The student-facing answer area that replaces options for a typed-answer
 // question: the bilingual instruction plus one "Answer: ______" line per
 // part. Never contains the answer itself, so it's exam-safe like options.
@@ -1506,8 +1550,13 @@ async function checkTeacherStatus(){
       // the same way isUploaderUser restricts an uploader to just Upload).
       isStudentReviewerUser = snap.data().isStudentReviewer === true || snap.data().role === "student_reviewer";
       isStudentReviewerOnlyUser = snap.data().role === "student_reviewer";
+      isInvigilatorUser = snap.data().role === "invigilator";
+      isContestManagerUser = snap.data().role === "contest_manager";
+      canManageContests = isAdminUser || isContestManagerUser;
       document.querySelectorAll('[data-tab="admin"]').forEach(b=>b.hidden = !isAdminUser);
-      document.querySelectorAll('[data-tab="postproc"]').forEach(b=>b.hidden = !isAdminUser);
+      document.querySelectorAll('[data-tab="postproc"]').forEach(b=>b.hidden = !canManageContests);
+      document.querySelectorAll('[data-tab="dashboard"]').forEach(b=>b.hidden = !canManageContests);
+      document.querySelectorAll('[data-tab="responses"]').forEach(b=>b.hidden = !(canManageContests || isInvigilatorUser));
       document.querySelectorAll('[data-tab="reviewstudents"]').forEach(b=>b.hidden = !isStudentReviewerUser);
       // Real bug fixed Oct 2026: these three "restrict to exactly one tab"
       // blocks used to run unconditionally, one after another, each doing
@@ -1531,7 +1580,7 @@ async function checkTeacherStatus(){
         // search, every question regardless of status) -- just not
         // create/edit/status controls -- so the rest of the app is
         // hidden for them.
-        ["activity","contests","quilgo","archive","workload","curriculum","sop","postproc","reviewstudents"].forEach(t=>{
+        ["activity","contests","quilgo","archive","responses","dashboard","workload","curriculum","sop","postproc","reviewstudents"].forEach(t=>{
           document.querySelectorAll(`[data-tab="${t}"]`).forEach(b=>b.hidden = true);
         });
       }
@@ -1540,7 +1589,7 @@ async function checkTeacherStatus(){
         // else, including Bank, is hidden; they land there directly
         // since Bank (the app's normal default tab) isn't available to
         // them at all.
-        ["bank","activity","contests","archive","workload","curriculum","sop","postproc","reviewstudents"].forEach(t=>{
+        ["bank","activity","contests","archive","responses","dashboard","workload","curriculum","sop","postproc","reviewstudents"].forEach(t=>{
           document.querySelectorAll(`[data-tab="${t}"]`).forEach(b=>b.hidden = true);
         });
       }
@@ -1552,12 +1601,22 @@ async function checkTeacherStatus(){
         // the isStudentReviewer checkbox is NOT affected by this block
         // (isStudentReviewerOnlyUser stays false for them) -- they keep
         // every tab their actual role already gave them, plus this one.
-        ["bank","activity","contests","quilgo","archive","workload","curriculum","sop","postproc"].forEach(t=>{
+        ["bank","activity","contests","quilgo","archive","responses","dashboard","workload","curriculum","sop","postproc"].forEach(t=>{
           document.querySelectorAll(`[data-tab="${t}"]`).forEach(b=>b.hidden = true);
         });
       }
+      if(isInvigilatorUser){
+        // An invigilator only enters paper responses -- every other tab hidden.
+        document.querySelectorAll("[data-tab]").forEach(b=>{ if(b.dataset.tab!=="responses") b.hidden = true; });
+      }
+      if(isContestManagerUser){
+        CONTEST_MANAGER_HIDDEN_TABS.forEach(t=>document.querySelectorAll(`[data-tab="${t}"]`).forEach(b=>b.hidden = true));
+        if(!isStudentReviewerUser) document.querySelectorAll('[data-tab="reviewstudents"]').forEach(b=>b.hidden = true);
+      }
       if(isUploaderUser) currentTab = "quilgo";
       if(isStudentReviewerOnlyUser) currentTab = "reviewstudents";
+      if(isInvigilatorUser) currentTab = "responses";
+      if(isContestManagerUser && (CONTEST_MANAGER_HIDDEN_TABS.includes(currentTab) || (currentTab==="reviewstudents" && !isStudentReviewerUser))) currentTab = "dashboard";
       // The nav's "active" highlight is hardcoded onto the Bank button in
       // the static HTML skeleton -- harmless when currentTab really does
       // start as "bank", but now that it can be restored to something
@@ -1709,6 +1768,11 @@ function startDataSubscriptions(){
 function enforceTabForRole(){
   if(isUploaderUser && currentTab!=="quilgo") currentTab = "quilgo";
   else if(isStudentReviewerOnlyUser && currentTab!=="reviewstudents") currentTab = "reviewstudents";
+  else if(isInvigilatorUser && currentTab!=="responses") currentTab = "responses";
+  else if(isContestManagerUser && (CONTEST_MANAGER_HIDDEN_TABS.includes(currentTab) || (currentTab==="reviewstudents" && !isStudentReviewerUser))) currentTab = "dashboard";
+  // Response Entry / Contest Dashboard are only for the roles that hold them.
+  if(currentTab==="responses" && !(canManageContests || isInvigilatorUser)) currentTab = "bank";
+  if((currentTab==="dashboard" || currentTab==="postproc") && !canManageContests) currentTab = "bank";
   else if(isExternalReviewerUser && currentTab!=="bank") currentTab = "bank";
 }
 function renderTab(){
@@ -1720,6 +1784,8 @@ function renderTab(){
   else if(currentTab==="contests") renderContests();
   else if(currentTab==="quilgo") renderQuilgo();
   else if(currentTab==="archive") renderArchive();
+  else if(currentTab==="responses") renderResponseEntry();
+  else if(currentTab==="dashboard") renderContestDashboard();
   else if(currentTab==="workload") renderWorkload();
   else if(currentTab==="curriculum") renderCurriculum();
   else if(currentTab==="sop") renderSOP();
@@ -1736,7 +1802,7 @@ function renderTab(){
 function renderGamifyBar(){
   const bar = document.getElementById("gamify-bar");
   if(!bar) return;
-  if(!isTeacherApproved || !currentUser || isExternalReviewerUser || isUploaderUser || isStudentReviewerOnlyUser){ bar.innerHTML = ""; return; }
+  if(!isTeacherApproved || !currentUser || isExternalReviewerUser || isUploaderUser || isStudentReviewerOnlyUser || isInvigilatorUser || isContestManagerUser){ bar.innerHTML = ""; return; }
   const streak = computeStreak(currentUser.email);
   const today = countTodayCreated(currentUser.email);
   const week = countThisWeek(currentUser.email);
@@ -2659,6 +2725,12 @@ function openForm(existing){
                 <div class="field" style="margin:0;"><label>Instruction for students <span class="hint">(اردو — leave blank for the default)</span></label><input type="text" name="answerInstructionUr" id="answer-instr-ur" dir="rtl" style="text-align:right;" value="${escapeHtml(existing?.answerInstructionUr||"")}" /></div>
               </div>
             </div>
+            <div class="field">
+              <label>Working space on printed paper <span class="hint">(optional — a blank box under the question for rough work; only on paper, never in the Quilgo image)</span></label>
+              <select name="workingSpace">
+                ${WORKING_SPACE.map(w=>`<option value="${w.v}" ${(existing?.workingSpace||"none")===w.v?"selected":""}>${w.l}</option>`).join("")}
+              </select>
+            </div>
             <div class="field" id="mcq-options-section" ${answerTypeState==="mcq"?"":"hidden"}>
               <label>Options <span class="hint">(mark the correct one)</span></label>
               <div class="callout">${escapeHtml(OPTIONS_CONSTRUCTION_NOTE)}</div>
@@ -3314,6 +3386,7 @@ function openForm(existing){
       promptEn: fd.get("promptEn").trim(), promptUr: fd.get("promptUr").trim(),
       options: optionsState.map(o=>({id:o.id, text:o.text.trim(), image:o.image||null, imageWidth: o.image?(o.imageWidth||DEFAULT_OPTION_IMAGE_WIDTH):null})),
       correctOptionId,
+      workingSpace: fd.get("workingSpace")||"none",
       answerType: answerTypeState,
       answerParts: answerTypeState==="mcq" ? [] : cleanAnswerParts(),
       answerInstruction: answerTypeState==="mcq" ? "" : (fd.get("answerInstruction")||"").trim(),
@@ -5486,7 +5559,7 @@ function renderContests(){
           const orphaned = dataReady.contests && paperIds.length>0 && !paperIds.some(id=>contests.some(c=>c.id===id));
           return `
         <tr>
-          <td>${escapeHtml(s.name)}</td>
+          <td>${escapeHtml(s.name)}${s.physical?` <span class="pill" title="Held physically: printed unshuffled, answers entered in Response Entry">🏫 Physical</span>`:""}</td>
           <td class="mono">${escapeHtml(s.pmcType)}</td>
           <td class="mono">${s.days} × ${s.slotsPerDay}</td>
           <td class="mono">${s.questionsPerPaper}</td>
@@ -5497,7 +5570,8 @@ function renderContests(){
             ${orphaned ? "" : `<button class="btn small" data-view-session="${s.id}">View</button>`}
             ${!orphaned && !isComplete ? `<button class="btn small ${readyCount>0?"primary":""}" data-fill-session="${s.id}">Add more now</button>` : ""}
             ${!orphaned && crossRoundHelps ? `<button class="btn small ghost" data-fill-session-cross="${s.id}" title="Standby option -- only pulls in other rounds' questions for cells that have nothing left in ${escapeHtml(s.round)}">+ other rounds</button>` : ""}
-            ${isAdminUser && !orphaned ? `<button class="btn small" data-archive-session="${s.id}" title="Hide this session and its papers from Contests and Upload. Restore any time from Archived below.">Archive</button>` : ""}
+            ${canManageContests && !orphaned ? `<button class="btn small" data-physical-session="${s.id}" title="Held on paper: prints options unshuffled and opens it in Response Entry for invigilators">${s.physical?"Unmark physical":"🏫 Mark physical"}</button>` : ""}
+            ${canManageContests && !orphaned ? `<button class="btn small" data-archive-session="${s.id}" title="Hide this session and its papers from Contests and Upload. Restore any time from Archived below.">Archive</button>` : ""}
             ${isAdminUser ? `<button class="btn small" style="color:var(--red);" data-delete-session="${s.id}">Delete</button>` : ""}
           </td>
         </tr>`;}).join("")}
@@ -5516,7 +5590,7 @@ function renderContests(){
           <td class="mono">${escapeHtml(c.contestLevel||"—")}</td>
           <td class="mono">${c.day??"—"}</td>
           <td class="mono">${c.slot??"—"}</td>
-          <td>${escapeHtml(c.name)}</td>
+          <td>${escapeHtml(c.name)}${isContestPhysical(c)?` <span class="pill">🏫 Physical</span>`:""}</td>
           <td class="mono">${fmtDate(c.createdAt)}</td>
           <td class="mono">${(c.questionIds||[]).length}</td>
           <td class="mono">${c.durationMinutes?c.durationMinutes+" min":"—"}</td>
@@ -5525,7 +5599,8 @@ function renderContests(){
           <td style="white-space:nowrap;">
             <button class="btn small" data-edit-contest="${c.id}">Edit</button>
             <button class="btn small" data-print="${c.id}">Print / Export PDF</button>
-            ${isAdminUser && !c.sessionId ? `<button class="btn small" data-archive-contest="${c.id}" title="Hide this paper from Contests and Upload. Papers built by a session are archived with their session instead.">Archive</button>` : ""}
+            ${canManageContests && !c.sessionId ? `<button class="btn small" data-physical-contest="${c.id}" title="Held on paper: prints options unshuffled and opens it in Response Entry">${c.physical?"Unmark physical":"🏫 Mark physical"}</button>` : ""}
+            ${canManageContests && !c.sessionId ? `<button class="btn small" data-archive-contest="${c.id}" title="Hide this paper from Contests and Upload. Papers built by a session are archived with their session instead.">Archive</button>` : ""}
             ${isAdminUser?`<button class="btn small" style="color:var(--red);" data-delete-contest="${c.id}">Delete</button>`:""}
           </td>
         </tr>`;}).join("")}
@@ -5545,6 +5620,21 @@ function renderContests(){
     setArchivedFlag("contests", c.id, true, `paper "${c.name}"`);
   }));
   main.querySelectorAll("[data-goto-archive]").forEach(b=>b.addEventListener("click", ()=>switchTab("archive")));
+  const togglePhysical = async (coll, item)=>{
+    const on = !item.physical;
+    if(on && !(await confirmDialog(`Mark "${item.name}" as held physically? Its papers will print with options in the saved order (no shuffle), and invigilators can enter student answers for it in the Response Entry tab.`))) return;
+    try{
+      await updateDoc(doc(db, coll, item.id), {physical:on});
+      logActivity("contest_physical", `${on?"Marked":"Unmarked"} "${item.name}" as held physically`, item.id);
+      toast(on ? "Marked as physical" : "No longer physical");
+    }catch(err){ console.error(err); toast("Couldn't update ("+err.code+")"); }
+  };
+  main.querySelectorAll("[data-physical-session]").forEach(b=>b.addEventListener("click", ()=>{
+    const s = contestSessions.find(x=>x.id===b.dataset.physicalSession); if(s) togglePhysical("contestSessions", s);
+  }));
+  main.querySelectorAll("[data-physical-contest]").forEach(b=>b.addEventListener("click", ()=>{
+    const c = contests.find(x=>x.id===b.dataset.physicalContest); if(c) togglePhysical("contests", c);
+  }));
   document.getElementById("new-contest").addEventListener("click", ()=>openContestForm());
   document.getElementById("new-session").addEventListener("click", ()=>openSessionForm());
   main.querySelectorAll("[data-view-session]").forEach(b=>b.addEventListener("click", ()=>{
@@ -5653,7 +5743,7 @@ function renderArchive(){
       <td class="mono">${c.resultsImportedAt?`${c.submissionCount??"—"} students`:`<span class="hint">not imported</span>`}</td>
       <td style="white-space:nowrap;">
         <button class="btn small" data-print="${c.id}">Print / Export PDF</button>
-        ${isAdminUser && c.archived ? `<button class="btn small" data-unarchive-contest="${c.id}">Restore</button>` : ""}
+        ${canManageContests && c.archived ? `<button class="btn small" data-unarchive-contest="${c.id}">Restore</button>` : ""}
       </td>
     </tr>`).join("");
   const paperTable = list=>`<div class="table-wrap"><table class="data">
@@ -5671,7 +5761,7 @@ function renderArchive(){
         <div class="row" style="flex-wrap:wrap; gap:8px;">
           <div><b>${escapeHtml(s.name)}</b> <span class="hint">· ${escapeHtml(s.pmcType)} · ${s.days} × ${s.slotsPerDay} · ${s.questionsPerPaper} questions/paper · ${s.round?escapeHtml(s.round):"All rounds"}${s.archivedAt?` · archived ${fmtDate(s.archivedAt)}`:""}</span></div>
           <div style="white-space:nowrap;">
-            ${isAdminUser ? `<button class="btn small" data-unarchive-session="${s.id}">Restore</button>` : ""}
+            ${canManageContests ? `<button class="btn small" data-unarchive-session="${s.id}">Restore</button>` : ""}
             ${isAdminUser ? `<button class="btn small" style="color:var(--red);" data-delete-session="${s.id}">Delete</button>` : ""}
           </div>
         </div>
@@ -5694,6 +5784,1195 @@ function renderArchive(){
   }));
   main.querySelectorAll("[data-delete-session]").forEach(b=>b.addEventListener("click", ()=>confirmAndDeleteSession(b)));
 }
+/* ---------------- Physical rounds: student list, response entry, contest dashboard (Dec 2026) ----------------
+   Real request: physical Round 3 papers are printed from Contests, then
+   invigilators enter each student's answers (Response Entry tab, the only
+   tab an `invigilator` sees); merit and item analysis follow automatically;
+   admins/contest managers manage results in the Contest Dashboard and
+   download them as Excel for prizes. Entered responses are saved as
+   ordinary examSubmissions docs (`source:"manual_entry"`, same id scheme
+   `${contestId}_${formB}` and the same answers[] shape a Quilgo import
+   writes -- result "Correct"/"Incorrect", chosenLabel "" when blank), so
+   Post Processing's Student Performance and Item Analysis read them with no
+   changes. The master student list lives in `students/{formB}`. */
+let studentsCache = null;
+async function loadStudents(force){
+  if(studentsCache && !force) return studentsCache;
+  const snap = await getDocs(collection(db,"students"));
+  studentsCache = snap.docs.map(d=>({id:d.id, ...d.data()}));
+  return studentsCache;
+}
+function normalizeFormB(v){ return String(v??"").replace(/\D/g,""); }
+function normalizeCategory(v){
+  const m = String(v??"").match(/([4-7])/);
+  return m ? `PMC-${m[1]}` : "";
+}
+function parseScoreCell(v){
+  const t = String(v??"").replace(/[^0-9.\-]/g,"");
+  if(t==="" || t==="-" || t===".") return null;
+  const n = Number(t);
+  return isFinite(n) ? n : null;
+}
+// Students expected to sit a category: filtered by the list's Category
+// column when the list has one; otherwise everyone on the list.
+function studentsForLevel(level){
+  const all = studentsCache || [];
+  return all.some(s=>s.category) ? all.filter(s=>s.category===level) : all;
+}
+async function loadContestSubmissions(contestIds){
+  const out = [];
+  for(let i=0; i<contestIds.length; i+=30){
+    const snap = await getDocs(query(collection(db,"examSubmissions"), where("contestId","in",contestIds.slice(i,i+30))));
+    snap.docs.forEach(d=>out.push({id:d.id, ...d.data()}));
+  }
+  return out;
+}
+function contestPaperLabel(c){
+  return c.contestLevel ? `${c.contestLevel} · Day ${c.day} · Slot ${c.slot} — ${c.name}` : c.name;
+}
+// Marks one entered response. MCQ values are the printed letter (physical
+// papers always print options in the saved order, so letter N = option N).
+// Typed values are compared with answerMatchesPart(); several-number
+// answers count only if every line is right. Blank = chosenLabel "" (not an
+// attempt), matching how Quilgo imports and item analysis treat blanks.
+function gradeResponse(q, value){
+  if(isMcq(q)){
+    const v = String(value||"").trim().toUpperCase();
+    if(!v) return {chosenLabel:"", result:"", score:0};
+    const opt = getQuestionOptions(q)[v.charCodeAt(0)-65];
+    const ok = !!opt && opt.id===getCorrectOptionId(q);
+    return {chosenLabel:v, result: ok?"Correct":"Incorrect", score: ok?1:0};
+  }
+  const parts = answerPartsOf(q);
+  const vals = Array.isArray(value) ? value : [value];
+  if(vals.every(v=>!String(v??"").trim())) return {chosenLabel:"", result:"", score:0};
+  const ok = parts.every((p,i)=>answerMatchesPart(p, vals[i]??""));
+  return {chosenLabel: vals.map(v=>String(v??"").trim()).join(" | "), result: ok?"Correct":"Incorrect", score: ok?1:0};
+}
+
+/* ---------- Response Entry tab ---------- */
+let reContestId = (()=>{ try{ return localStorage.getItem("pmcqb-re-contest")||""; }catch(e){ return ""; } })();
+let reSubsByFormB = null, reSubsFor = null;
+let reStudent = null;   // {formB, name, school, city, district, category, adHoc?}
+let reDraft = [];       // per question position: "" | "B" | "42" | ["2","5"]
+let reCursor = 0;
+let reScan = null;      // {flags:{i:reason}, crops:{i:[dataUrl]}, overlay:dataUrl} after a sheet scan
+
+function renderResponseEntry(){
+  const main = document.getElementById("main");
+  if(!dataReady.contests || !dataReady.questions){ main.innerHTML = `<div class="pagehead"><h1>Response Entry</h1></div>${loadingState("Loading…")}`; return; }
+  const papers = physicalContests().slice().sort((a,b)=>(a.contestLevel||"").localeCompare(b.contestLevel||"") || (a.day-b.day) || (a.slot-b.slot));
+  if(!papers.some(c=>c.id===reContestId)){ reContestId = papers[0]?.id || ""; reStudent = null; }
+  const c = contests.find(x=>x.id===reContestId);
+  main.innerHTML = `
+    <div class="pagehead"><h1>Response Entry</h1>
+      <div style="display:flex; gap:8px;">
+        ${c ? `<button class="btn" id="re-print-sheet">🖨 Blank response sheet</button>` : ""}
+        <button class="btn" id="re-refresh">↻ Refresh</button>
+      </div>
+    </div>
+    <p class="desc">Enter each student's answers from their paper exactly as written. Pick the paper, find the student, then either scan their response sheet with your phone camera or tap the answers in — check everything, then save. Merit and item analysis update automatically.</p>
+    ${papers.length===0 ? emptyState("No paper is marked as held physically yet. An admin or contest manager marks one in the Contests tab (🏫 Mark physical).") : `
+    <div class="field" style="margin:0; max-width:620px;"><label>Paper</label>
+      <select id="re-paper">${papers.map(p=>`<option value="${p.id}" ${p.id===reContestId?"selected":""}>${escapeHtml(contestPaperLabel(p))}</option>`).join("")}</select>
+    </div>
+    <div id="re-body"></div>`}`;
+  document.getElementById("re-paper")?.addEventListener("change", e=>{
+    reContestId = e.target.value; reStudent = null; reScan = null; reSubsFor = null;
+    try{ localStorage.setItem("pmcqb-re-contest", reContestId); }catch(_){}
+    renderResponseEntry();
+  });
+  document.getElementById("re-refresh").addEventListener("click", ()=>{ studentsCache = null; reSubsFor = null; renderResponseEntry(); });
+  document.getElementById("re-print-sheet")?.addEventListener("click", ()=>renderResponseSheetPrint(c));
+  if(c) renderReBody(c);
+}
+async function renderReBody(c){
+  const body = document.getElementById("re-body");
+  if(!body) return;
+  if(!studentsCache || reSubsFor!==c.id){
+    body.innerHTML = loadingState("Loading the student list and saved entries…");
+    try{
+      await loadStudents();
+      const subs = await loadContestSubmissions([c.id]);
+      reSubsByFormB = new Map(subs.map(s=>[s.formB, s]));
+      reSubsFor = c.id;
+    }catch(err){
+      console.error(err);
+      body.innerHTML = `<div class="callout warn">Couldn't load (${escapeHtml(err.code||err.message||"error")}). Check your connection and press Refresh.</div>`;
+      return;
+    }
+    if(reContestId!==c.id || document.getElementById("re-body")!==body) return;
+  }
+  const listed = studentsForLevel(c.contestLevel);
+  const listedSet = new Set(listed.map(s=>s.formB));
+  const enteredFromList = [...reSubsByFormB.keys()].filter(f=>listedSet.has(f)).length;
+  body.innerHTML = `
+    <div class="admin-grid" style="margin-top:12px;">
+      <div class="stat-tile"><div class="num">${paperQuestions(c).length}</div><div class="lbl">Questions on this paper</div></div>
+      <div class="stat-tile"><div class="num">${reSubsByFormB.size}</div><div class="lbl">Students entered</div></div>
+      <div class="stat-tile"><div class="num">${Math.max(0, listed.length-enteredFromList)}</div><div class="lbl">On the ${escapeHtml(c.contestLevel||"")} list, not entered yet</div></div>
+    </div>
+    ${(studentsCache||[]).length===0 ? `<div class="callout warn" style="margin-top:10px;">The student list is empty. An admin or contest manager imports it in Contest Dashboard → Student list. You can still enter a student by Form B below.</div>` : ""}
+    <div id="re-pick" ${reStudent?"hidden":""}>
+      <div class="field" style="margin-top:12px;"><label>Find student</label><input type="search" id="re-search" placeholder="Type a name, Form B, city, district or school" autocomplete="off" /></div>
+      <div id="re-results"></div>
+      <button class="btn small ghost" id="re-adhoc" style="margin-top:8px;">Student not on the list? Enter by Form B</button>
+    </div>
+    <div id="re-entry"></div>`;
+  const search = document.getElementById("re-search");
+  search.addEventListener("input", ()=>renderReResults(c));
+  document.getElementById("re-adhoc").addEventListener("click", ()=>openAdHocStudentPopup(c));
+  renderReResults(c);
+  if(reStudent) renderReEntry(c); else search.focus();
+}
+function renderReResults(c){
+  const box = document.getElementById("re-results");
+  if(!box) return;
+  const qv = (document.getElementById("re-search")?.value||"").trim().toLowerCase();
+  const digits = qv.replace(/\D/g,"");
+  const pool = studentsForLevel(c.contestLevel);
+  const searchSet = qv ? (studentsCache||[]) : pool.filter(s=>!reSubsByFormB.has(s.formB));
+  const matches = (qv
+    ? searchSet.filter(s=>[s.name,s.city,s.district,s.school].some(v=>String(v||"").toLowerCase().includes(qv)) || (digits.length>=3 && String(s.formB).includes(digits)))
+    : searchSet).slice(0,25);
+  box.innerHTML = `
+    ${!qv && matches.length ? `<div class="hint" style="margin:4px 0;">Not entered yet${searchSet.length>25?" (first 25)":""}:</div>` : ""}
+    ${matches.length===0 ? `<div class="hint" style="margin-top:6px;">${qv ? "No student matches. Check the spelling, or use \"Enter by Form B\" below." : "Everyone on the list for this category is entered."}</div>` :
+    matches.map(s=>{
+      const sub = reSubsByFormB.get(s.formB);
+      const otherCat = s.category && c.contestLevel && s.category!==c.contestLevel;
+      return `<button type="button" class="progress-card" data-re-pick="${escapeHtml(s.formB)}" style="display:flex; width:100%; text-align:left; gap:10px; align-items:center; cursor:pointer; margin-bottom:6px;">
+        <div style="flex:1; min-width:0;"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span>
+          <div class="hint">${escapeHtml([s.school,s.city,s.district].filter(Boolean).join(" · "))}${otherCat?` · <span style="color:var(--red);">listed for ${escapeHtml(s.category)}</span>`:""}</div></div>
+        ${sub ? `<span class="pill status-uploaded">Entered · ${sub.score??0}/${sub.totalQuestions??"?"}</span>` : `<span class="pill">Not entered</span>`}
+      </button>`;
+    }).join("")}`;
+  box.querySelectorAll("[data-re-pick]").forEach(b=>b.addEventListener("click", ()=>{
+    const s = (studentsCache||[]).find(x=>x.formB===b.dataset.rePick);
+    if(s) startReEntry(c, s);
+  }));
+}
+function openAdHocStudentPopup(c){
+  const root = document.getElementById("confirm-root");
+  root.innerHTML = `
+    <div class="overlay" id="adhoc-ov" style="z-index:210;">
+      <div class="gate-card" style="width:min(420px,92vw); text-align:left;">
+        <h2 style="margin-top:0; font-size:15px;">Student not on the list</h2>
+        <div class="field"><label>Form B (13 digits)</label><input type="text" id="adhoc-formb" inputmode="numeric" autocomplete="off" /></div>
+        <div class="field"><label>Name</label><input type="text" id="adhoc-name" /></div>
+        <div class="field"><label>School</label><input type="text" id="adhoc-school" /></div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+          <div class="field" style="margin:0;"><label>City</label><input type="text" id="adhoc-city" /></div>
+          <div class="field" style="margin:0;"><label>District</label><input type="text" id="adhoc-district" /></div>
+        </div>
+        <p class="hint">Only saved with this paper's result, not added to the student list.</p>
+        <div style="display:flex; gap:8px; margin-top:10px;">
+          <button class="btn ghost" id="adhoc-cancel" style="flex:1; justify-content:center;">Cancel</button>
+          <button class="btn primary" id="adhoc-go" style="flex:1; justify-content:center;">Continue</button>
+        </div>
+      </div>
+    </div>`;
+  const close = ()=>{ root.innerHTML = ""; };
+  document.getElementById("adhoc-cancel").addEventListener("click", close);
+  document.getElementById("adhoc-go").addEventListener("click", ()=>{
+    const formB = normalizeFormB(document.getElementById("adhoc-formb").value);
+    const name = document.getElementById("adhoc-name").value.trim();
+    if(formB.length<5){ toast("Enter the student's Form B number"); return; }
+    if(!name){ toast("Enter the student's name"); return; }
+    if(formB.length!==13 && !confirm(`Form B "${formB}" has ${formB.length} digits, not 13. Use it anyway?`)) return;
+    const known = (studentsCache||[]).find(s=>s.formB===formB);
+    const extra = {
+      school: document.getElementById("adhoc-school").value.trim(),
+      city: document.getElementById("adhoc-city").value.trim(),
+      district: document.getElementById("adhoc-district").value.trim(),
+    };
+    close();
+    if(known){ toast(`Form B ${formB} is already on the list as ${known.name} — using that record`); startReEntry(c, known); return; }
+    startReEntry(c, {formB, name, ...extra, adHoc:true});
+  });
+  document.getElementById("adhoc-formb").focus();
+}
+function startReEntry(c, s){
+  const qs = paperQuestions(c);
+  const existing = reSubsByFormB.get(s.formB);
+  reStudent = s;
+  reScan = null;
+  reDraft = qs.map((q,i)=>{
+    const a = (existing?.answers?.[i]?.questionId===q.id ? existing.answers[i] : existing?.answers?.find(x=>x.questionId===q.id));
+    const v = a?.chosenLabel || "";
+    if(answerTypeOf(q)==="numeric_multi"){ const arr = v ? v.split(" | ") : []; return answerPartsOf(q).map((_,k)=>arr[k]||""); }
+    return v;
+  });
+  reCursor = 0;
+  const pick = document.getElementById("re-pick");
+  if(pick) pick.hidden = true;
+  renderReEntry(c);
+}
+function reTally(c){
+  const qs = paperQuestions(c);
+  let answered = 0;
+  qs.forEach((q,i)=>{ if(gradeResponse(q, reDraft[i]).chosenLabel!=="") answered++; });
+  return {answered, blank: qs.length-answered, total: qs.length};
+}
+function renderReEntry(c){
+  const box = document.getElementById("re-entry");
+  if(!box || !reStudent) return;
+  const qs = paperQuestions(c);
+  const s = reStudent;
+  const existing = reSubsByFormB.get(s.formB);
+  const lockedQuilgo = existing && existing.source && existing.source!=="manual_entry";
+  box.innerHTML = `
+    <div class="progress-card" style="margin-top:12px;">
+      <div class="row" style="flex-wrap:wrap; gap:8px;">
+        <div><b style="font-size:15px;">${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span>
+          <div class="hint">${escapeHtml([s.school,s.city,s.district].filter(Boolean).join(" · "))}${s.adHoc?" · not on the list":""}</div></div>
+        <button class="btn small" id="re-change">Change student</button>
+      </div>
+      ${existing ? `<div class="callout ${lockedQuilgo?"warn":""}" style="margin-top:8px;">${lockedQuilgo
+        ? `This student's result for this paper came from a Quilgo import. ${canManageContests?"Saving here will replace it.":"It can't be changed here — ask an admin."}`
+        : `Already entered by <b>${escapeHtml(existing.updatedByName||existing.enteredByName||"—")}</b> on ${fmtDate(existing.updatedAt||existing.enteredAt)} (score ${existing.score??0}/${existing.totalQuestions??qs.length}). Their answers are loaded below — saving again replaces them (the change is recorded).`}</div>` : ""}
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:10px 0 6px;">
+        <label class="btn primary" style="cursor:pointer;">📷 Scan response sheet<input type="file" accept="image/*" capture="environment" id="re-scan-file" hidden /></label>
+        <span class="hint">or tap the answers below. Keyboard: click a row, type letters straight through (A, B, C…); 0 or space = left blank; ↑/↓ move.</span>
+      </div>
+      <div id="re-scan-status"></div>
+      <div id="re-grid" tabindex="0">
+        ${qs.map((q,i)=>reRowHtml(q,i)).join("")}
+      </div>
+      <div id="re-tally" class="hint" style="margin-top:8px;"></div>
+      <div style="display:flex; gap:8px; margin-top:10px;">
+        <button class="btn ghost" id="re-cancel">Cancel</button>
+        <button class="btn primary" id="re-review" style="flex:1; justify-content:center;" ${lockedQuilgo && !canManageContests?"disabled":""}>Review &amp; save</button>
+      </div>
+    </div>`;
+  const grid = document.getElementById("re-grid");
+  const back = ()=>{ reStudent = null; reScan = null; box.innerHTML = ""; const pick = document.getElementById("re-pick"); if(pick) pick.hidden = false; renderReResults(c); document.getElementById("re-search")?.focus(); };
+  document.getElementById("re-change").addEventListener("click", back);
+  document.getElementById("re-cancel").addEventListener("click", back);
+  document.getElementById("re-review").addEventListener("click", ()=>openReReview(c));
+  document.getElementById("re-scan-file").addEventListener("change", e=>{ const f = e.target.files[0]; e.target.value = ""; if(f) scanResponseSheet(c, f); });
+  grid.querySelectorAll("[data-re-set]").forEach(b=>b.addEventListener("click", ()=>{
+    const [i, v] = b.dataset.reSet.split("|");
+    setReValue(c, +i, v, true);
+  }));
+  grid.querySelectorAll("[data-re-typed]").forEach(inp=>{
+    inp.addEventListener("input", ()=>{
+      const [i, k] = inp.dataset.reTyped.split("|").map(Number);
+      const q = qs[i];
+      if(answerTypeOf(q)==="numeric_multi"){ reDraft[i] = Array.isArray(reDraft[i]) ? reDraft[i] : []; reDraft[i][k] = inp.value; }
+      else reDraft[i] = inp.value;
+      if(reScan?.flags?.[i]){
+        delete reScan.flags[i];
+        const row = inp.closest("[data-re-row]");
+        row?.classList.remove("flagged"); row?.querySelector(".re-flag")?.remove();
+        renderReScanStatus();
+      }
+      updateReTally(c);
+    });
+    inp.addEventListener("focus", ()=>{ reCursor = +inp.dataset.reTyped.split("|")[0]; markReCursor(); });
+    inp.addEventListener("keydown", e=>{ if(e.key==="Enter"){ e.preventDefault(); moveReCursor(c, 1); } });
+  });
+  grid.querySelectorAll("[data-re-row]").forEach(r=>r.addEventListener("mousedown", e=>{
+    if(e.target.closest("input")) return;
+    reCursor = +r.dataset.reRow; markReCursor();
+  }));
+  grid.addEventListener("keydown", e=>{
+    if(e.target.closest("input")) return;
+    const q = qs[reCursor];
+    if(!q) return;
+    if(e.key==="ArrowDown"){ e.preventDefault(); moveReCursor(c, 1); return; }
+    if(e.key==="ArrowUp"){ e.preventDefault(); moveReCursor(c, -1); return; }
+    if(!isMcq(q)) return;
+    const n = getQuestionOptions(q).length;
+    const k = e.key.toUpperCase();
+    if(k.length===1 && k>="A" && k<=String.fromCharCode(64+n)){ e.preventDefault(); setReValue(c, reCursor, k, true); }
+    else if(e.key==="0" || e.key===" " || e.key==="-"){ e.preventDefault(); setReValue(c, reCursor, "", true); }
+    else if(e.key==="Backspace"){ e.preventDefault(); setReValue(c, reCursor, "", false); }
+  });
+  markReCursor();
+  updateReTally(c);
+  if(reScan) renderReScanStatus();
+  if(isMcq(qs[0]||{})) grid.focus(); else grid.querySelector("[data-re-typed]")?.focus();
+}
+function reRowHtml(q, i){
+  const flag = reScan?.flags?.[i];
+  const crops = reScan?.crops?.[i] || [];
+  const v = reDraft[i];
+  let inner;
+  if(isMcq(q)){
+    const n = getQuestionOptions(q).length;
+    inner = Array.from({length:n}, (_,k)=>String.fromCharCode(65+k)).map(L=>`<button type="button" class="btn small re-opt ${v===L?"sel":""}" data-re-set="${i}|${L}">${L}</button>`).join("")
+      + `<button type="button" class="btn small re-opt re-blank ${!v?"sel":""}" data-re-set="${i}|" title="Left blank">—</button>`;
+  } else {
+    const parts = answerPartsOf(q);
+    const multi = answerTypeOf(q)==="numeric_multi";
+    inner = parts.map((p,k)=>`<span style="display:inline-flex; align-items:center; gap:4px;">${multi?`<span class="hint">${escapeHtml(p.label||("Answer "+(k+1)))}</span>`:""}${crops[k]?`<img src="${crops[k]}" alt="Scanned answer box" class="re-crop" />`:""}<input type="text" class="mono" data-re-typed="${i}|${k}" value="${escapeHtml(multi ? ((Array.isArray(v)?v[k]:"")||"") : (v||""))}" placeholder="${answerTypeOf(q)==="expression"?"expression":"number"} (blank if empty)" style="width:150px;" autocomplete="off" /></span>`).join(" ");
+  }
+  return `<div class="re-row ${flag?"flagged":""}" data-re-row="${i}"><span class="mono re-qn">Q${i+1}</span><div class="re-opts">${inner}</div>${flag?`<span class="re-flag">⚠ ${escapeHtml(flag)}</span>`:""}</div>`;
+}
+function setReValue(c, i, v, advance){
+  reDraft[i] = v;
+  if(reScan?.flags?.[i]) delete reScan.flags[i];
+  const row = document.querySelector(`[data-re-row="${i}"]`);
+  if(row){
+    const q = paperQuestions(c)[i];
+    row.outerHTML = reRowHtml(q, i);
+    const fresh = document.querySelector(`[data-re-row="${i}"]`);
+    fresh.querySelectorAll("[data-re-set]").forEach(b=>b.addEventListener("click", ()=>{ const [ii, vv] = b.dataset.reSet.split("|"); setReValue(c, +ii, vv, true); }));
+    fresh.addEventListener("mousedown", e=>{ if(e.target.closest("input")) return; reCursor = i; markReCursor(); });
+  }
+  updateReTally(c);
+  if(reScan) renderReScanStatus();
+  if(advance) moveReCursor(c, 1); else markReCursor();
+}
+function moveReCursor(c, d){
+  const n = paperQuestions(c).length;
+  reCursor = Math.max(0, Math.min(n-1, reCursor+d));
+  markReCursor();
+  const row = document.querySelector(`[data-re-row="${reCursor}"]`);
+  const inp = row?.querySelector("[data-re-typed]");
+  if(inp) inp.focus(); else document.getElementById("re-grid")?.focus();
+}
+function markReCursor(){
+  document.querySelectorAll("[data-re-row]").forEach(r=>r.classList.toggle("current", +r.dataset.reRow===reCursor));
+  document.querySelector(`[data-re-row="${reCursor}"]`)?.scrollIntoView({block:"nearest"});
+}
+function updateReTally(c){
+  const t = reTally(c);
+  const el = document.getElementById("re-tally");
+  if(el) el.innerHTML = `<b>${t.answered}</b> answered · <b>${t.blank}</b> left blank · ${t.total} questions`;
+}
+function openReReview(c){
+  const qs = paperQuestions(c);
+  const graded = qs.map((q,i)=>gradeResponse(q, reDraft[i]));
+  const score = graded.reduce((t,g)=>t+g.score, 0);
+  const blanks = graded.map((g,i)=>g.chosenLabel===""?i+1:null).filter(Boolean);
+  const flagged = Object.entries(reScan?.flags||{}).map(([i,r])=>`Q${+i+1} (${r})`);
+  const root = document.getElementById("confirm-root");
+  root.innerHTML = `
+    <div class="overlay" id="rr-ov" style="z-index:210;">
+      <div class="gate-card" style="width:min(560px,94vw); text-align:left; max-height:88vh; overflow:auto;">
+        <h2 style="margin-top:0; font-size:16px;">Check before saving</h2>
+        <p style="margin:0 0 6px;"><b>${escapeHtml(reStudent.name||"—")}</b> <span class="mono hint">${escapeHtml(reStudent.formB)}</span><br><span class="hint">${escapeHtml(contestPaperLabel(c))}</span></p>
+        <div class="re-review-grid">${graded.map((g,i)=>`<div><b>${i+1}</b> <span class="mono">${escapeHtml(g.chosenLabel||"—")}</span></div>`).join("")}</div>
+        <p style="margin:10px 0 4px;">Answered <b>${qs.length-blanks.length}</b> of ${qs.length} · Score <b>${score} / ${qs.length}</b></p>
+        ${blanks.length ? `<p class="hint" style="margin:0;">Left blank: Q${blanks.join(", Q")}</p>` : ""}
+        ${flagged.length ? `<div class="callout warn" style="margin-top:8px;">Still marked to check from the scan: ${escapeHtml(flagged.join(", "))}</div>` : ""}
+        <label style="display:flex; gap:8px; align-items:flex-start; font-weight:400; margin-top:10px;"><input type="checkbox" id="rr-confirm" /> I have compared these answers with the student's paper and they are correct.</label>
+        <div style="display:flex; gap:8px; margin-top:14px;">
+          <button class="btn ghost" id="rr-back" style="flex:1; justify-content:center;">Go back and fix</button>
+          <button class="btn primary" id="rr-save" disabled style="flex:1; justify-content:center;">Confirm &amp; save</button>
+        </div>
+      </div>
+    </div>`;
+  const close = ()=>{ root.innerHTML = ""; };
+  document.getElementById("rr-back").addEventListener("click", close);
+  document.getElementById("rr-confirm").addEventListener("change", e=>{ document.getElementById("rr-save").disabled = !e.target.checked; });
+  document.getElementById("rr-save").addEventListener("click", async ()=>{
+    const btn = document.getElementById("rr-save");
+    btn.disabled = true; btn.textContent = "Saving…";
+    const ok = await saveReEntry(c, graded);
+    if(ok){
+      close();
+      const saved = reStudent;
+      reStudent = null; reScan = null;
+      toast(`Saved ${saved.name||saved.formB} — ${score}/${qs.length}`);
+      renderReBody(c);
+    } else { btn.disabled = false; btn.textContent = "Confirm & save"; }
+  });
+}
+async function saveReEntry(c, graded){
+  const qs = paperQuestions(c);
+  const s = reStudent;
+  const existing = reSubsByFormB.get(s.formB);
+  const answers = qs.map((q,i)=>({questionId:q.id, ...graded[i]}));
+  const score = answers.reduce((t,a)=>t+(a.score||0), 0);
+  const total = qs.length;
+  const now = new Date().toISOString();
+  const by = currentUser.email, byName = currentUser.displayName || currentUser.email;
+  const body = {
+    formB: s.formB, name: s.name||"", school: s.school||"", district: s.district||"", city: s.city||"",
+    contestId: c.id, contestLevel: c.contestLevel||"", day: c.day??null, slot: c.slot??null,
+    score, totalQuestions: total, scorePercentage: total ? Math.round(score/total*1000)/10 : 0,
+    completelyFilled: answers.every(a=>a.chosenLabel!==""),
+    answers, source: "manual_entry", entryMethod: reScan ? "scan" : "typed", rosterMatched: !s.adHoc,
+    meritStatus: existing?.meritStatus || "eligible", reviewStatus: existing?.reviewStatus || "unreviewed",
+    integrityFlags: existing?.integrityFlags || {auto:[], manual:[]},
+    enteredBy: existing?.enteredBy || by, enteredByName: existing?.enteredByName || byName, enteredAt: existing?.enteredAt || now,
+    updatedBy: by, updatedByName: byName, updatedAt: now,
+    importedAt: existing?.importedAt || now, importedBy: existing?.importedBy || by,
+    entryHistory: [...(existing?.entryHistory||[]).slice(-9), {by, byName, at:now, score}],
+  };
+  try{
+    await setDoc(doc(db,"examSubmissions",`${c.id}_${s.formB}`), body);
+    reSubsByFormB.set(s.formB, {id:`${c.id}_${s.formB}`, ...body});
+    logActivity("response_entered", `${existing?"Updated":"Entered"} responses for ${body.name||s.formB} (${s.formB}) on "${c.name}" — ${score}/${total}`, c.id);
+    return true;
+  }catch(err){
+    console.error(err);
+    toast(err.code==="permission-denied" ? "Not allowed — this result may come from a Quilgo import, or your role can't enter responses" : "Couldn't save ("+(err.code||err.message)+")");
+    return false;
+  }
+}
+
+/* ---------- Contest Dashboard tab ---------- */
+let cdGroup = "", cdLevel = "", cdSubs = null, cdSubsFor = null, cdSettings = null, cdShowAll = false, cdLoading = false;
+const DEFAULT_RESULT_SETTINGS = {basis:"r3", w1:20, w2:30, w3:50, r1Max:null, r2Max:null, tieBreak:"hardest"};
+function roundSlug(g){ return String(g).toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_+|_+$/g,"").slice(0,120) || "round"; }
+// p-value and discrimination per question from a set of submissions, same
+// method as Post Processing's Item Analysis (top/bottom ~27% by score,
+// blanks not counted as attempts).
+function itemStatsFromSubs(subs){
+  const stats = new Map();
+  const ranked = subs.slice().sort((a,b)=>(b.score??0)-(a.score??0));
+  const g = Math.max(1, Math.round(ranked.length*0.27));
+  const top = ranked.slice(0,g), bot = ranked.slice(-g);
+  const qIds = new Set();
+  subs.forEach(s=>(s.answers||[]).forEach(a=>{ if(a.questionId) qIds.add(a.questionId); }));
+  qIds.forEach(qid=>{
+    const find = s=>(s.answers||[]).find(a=>a.questionId===qid);
+    const all = subs.map(find).filter(Boolean);
+    const attempts = all.filter(a=>(a.chosenLabel||"")!=="").length;
+    const correct = all.filter(a=>a.result==="Correct").length;
+    const t = top.map(find).filter(Boolean), b = bot.map(find).filter(Boolean);
+    const p = attempts>0 ? correct/attempts : null;
+    const d = attempts>0 ? (t.length?t.filter(a=>a.result==="Correct").length/t.length:0) - (b.length?b.filter(a=>a.result==="Correct").length/b.length:0) : null;
+    stats.set(qid, {attempts, correct, p, d});
+  });
+  return stats;
+}
+// Merit for one round group + category. Final score per the dashboard
+// setting: Round 3 only, Rounds 1+2+3 added, or weighted percentages
+// (a round's maximum turns its raw score into a percentage; with no
+// maximum the raw score is used). Tie-break "hardest": among equal final
+// scores, more "hardness points" (sum of 1−p over questions answered
+// correctly, i.e. solving questions few others solved) ranks higher, then
+// the sum of discrimination over those questions; still equal = same
+// rank. Excluded students (Post Processing integrity) are listed unranked.
+function computeCategoryResults(group, level, subsAll, settings){
+  const st = {...DEFAULT_RESULT_SETTINGS, ...(settings||{})};
+  const papers = contests.filter(c=>paperRoundGroup(c)===group && c.contestLevel===level);
+  const ids = new Set(papers.map(c=>c.id));
+  const subs = (subsAll||[]).filter(s=>ids.has(s.contestId));
+  const r3Max = papers.reduce((t,c)=>t+paperQuestions(c).length, 0);
+  const stats = itemStatsFromSubs(subs);
+  const studentMap = new Map((studentsCache||[]).map(s=>[s.formB, s]));
+  const byF = new Map();
+  subs.forEach(s=>{
+    const r = byF.get(s.formB) || {formB:s.formB, name:s.name||"", school:s.school||"", city:s.city||"", district:s.district||"", r3:0, hard:0, dsum:0, excluded:false, enteredBy:new Set()};
+    r.r3 += s.score||0;
+    if(s.meritStatus==="excluded") r.excluded = true;
+    r.enteredBy.add(s.source==="manual_entry" ? (s.updatedByName||s.enteredByName||"—") : "Quilgo import");
+    (s.answers||[]).forEach(a=>{
+      if(a.result!=="Correct") return;
+      const q = stats.get(a.questionId);
+      if(q && q.p!=null){ r.hard += 1-q.p; r.dsum += q.d||0; }
+    });
+    byF.set(s.formB, r);
+  });
+  const pct = (v, max)=>v==null ? 0 : (max ? v/max*100 : v);
+  const rows = [...byF.values()].map(r=>{
+    const sd = studentMap.get(r.formB);
+    const r1 = sd?.round1Score ?? null, r2 = sd?.round2Score ?? null;
+    let final;
+    if(st.basis==="total") final = (r1||0)+(r2||0)+r.r3;
+    else if(st.basis==="weighted") final = (pct(r1, st.r1Max)*(st.w1||0) + pct(r2, st.r2Max)*(st.w2||0) + pct(r.r3, r3Max)*(st.w3||0))/100;
+    else final = r.r3;
+    return {...r, enteredBy:[...r.enteredBy].join(", "), name: sd?.name||r.name, school: sd?.school||r.school, city: sd?.city||r.city, district: sd?.district||r.district, phone: sd?.phone||"", r1, r2, final: Math.round(final*100)/100};
+  });
+  const key = r=>[Math.round(r.final*1000), st.tieBreak==="hardest" ? Math.round(r.hard*10000) : 0, st.tieBreak==="hardest" ? Math.round(r.dsum*10000) : 0];
+  const cmp = (a,b)=>{ const ka=key(a), kb=key(b); for(let i=0;i<3;i++){ if(ka[i]!==kb[i]) return kb[i]-ka[i]; } return 0; };
+  const ranked = rows.filter(r=>!r.excluded).sort((a,b)=>cmp(a,b) || a.name.localeCompare(b.name));
+  ranked.forEach((r,i)=>{ r.rank = (i>0 && cmp(ranked[i-1], r)===0) ? ranked[i-1].rank : i+1; });
+  const tied = new Set();
+  ranked.forEach((r,i)=>{ if(i>0 && ranked[i-1].rank===r.rank){ tied.add(r.formB); tied.add(ranked[i-1].formB); } });
+  ranked.forEach(r=>{ r.tied = tied.has(r.formB); });
+  const excluded = rows.filter(r=>r.excluded).map(r=>({...r, rank:null}));
+  const listed = studentsForLevel(level);
+  const absent = listed.filter(s=>!byF.has(s.formB));
+  const seenQ = new Set(), items = [];
+  papers.forEach(c=>paperQuestions(c).forEach(q=>{ if(seenQ.has(q.id)) return; seenQ.add(q.id); items.push({q, ...(stats.get(q.id)||{attempts:0,correct:0,p:null,d:null})}); }));
+  return {settings:st, papers, r3Max, rows:[...ranked, ...excluded], absent, items, listedCount: listed.length, enteredCount: byF.size};
+}
+function renderContestDashboard(){
+  const main = document.getElementById("main");
+  if(!dataReady.contests || !dataReady.questions){ main.innerHTML = `<div class="pagehead"><h1>Contest Dashboard</h1></div>${loadingState("Loading…")}`; return; }
+  const groups = Array.from(new Set(contests.filter(c=>c.contestLevel).map(paperRoundGroup))).sort();
+  if(!groups.includes(cdGroup)){
+    const physicalGroup = physicalContests().map(paperRoundGroup)[0];
+    cdGroup = physicalGroup || groups[0] || "";
+  }
+  const levels = LEVELS.filter(l=>contests.some(c=>paperRoundGroup(c)===cdGroup && c.contestLevel===l));
+  if(!levels.includes(cdLevel)) cdLevel = levels[0] || "";
+  main.innerHTML = `
+    <div class="pagehead"><h1>Contest Dashboard</h1>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn" id="cd-refresh">↻ Refresh</button>
+        <button class="btn" id="cd-xlsx-one" ${cdLevel?"":"disabled"}>⬇ Excel — ${escapeHtml(cdLevel||"category")}</button>
+        <button class="btn primary" id="cd-xlsx-all" ${levels.length?"":"disabled"}>⬇ Excel — all categories</button>
+      </div>
+    </div>
+    <p class="desc">Results for a round, by category: who has been entered, the merit list with Round 1, 2 and 3 scores, tie-breaks, and item analysis. Works for physical papers (entered in Response Entry) and Quilgo papers (imported in Post Processing) alike.</p>
+    ${groups.length===0 ? emptyState("No contests yet.") : `
+    <div class="filters" style="align-items:flex-end;">
+      <div class="field" style="margin:0; min-width:260px;"><label>Round</label><select id="cd-group">${groups.map(g=>`<option value="${escapeHtml(g)}" ${g===cdGroup?"selected":""}>${escapeHtml(g)}</option>`).join("")}</select></div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">${levels.map(l=>`<button class="btn small ${l===cdLevel?"primary":""}" data-cd-level="${l}">${l}</button>`).join("")}</div>
+    </div>
+    <details class="records-details" id="cd-students-details" style="margin-top:10px;">
+      <summary class="section-label" style="cursor:pointer; display:inline-block;">Student list <span class="hint" style="text-transform:none; letter-spacing:normal; font-weight:400;" id="cd-students-count"></span></summary>
+      <div id="cd-students"></div>
+    </details>
+    <div id="cd-body"></div>`}`;
+  document.getElementById("cd-refresh").addEventListener("click", ()=>{ studentsCache = null; cdSubsFor = null; renderContestDashboard(); });
+  document.getElementById("cd-group")?.addEventListener("change", e=>{ cdGroup = e.target.value; cdSubsFor = null; cdShowAll = false; renderContestDashboard(); });
+  main.querySelectorAll("[data-cd-level]").forEach(b=>b.addEventListener("click", ()=>{ cdLevel = b.dataset.cdLevel; cdShowAll = false; renderContestDashboard(); }));
+  document.getElementById("cd-xlsx-one").addEventListener("click", ()=>exportResultsExcel([cdLevel]));
+  document.getElementById("cd-xlsx-all").addEventListener("click", ()=>exportResultsExcel(levels));
+  if(cdGroup) loadAndRenderDashboard();
+}
+async function loadAndRenderDashboard(){
+  const body = document.getElementById("cd-body");
+  if(!body) return;
+  if(!studentsCache || cdSubsFor!==cdGroup){
+    body.innerHTML = loadingState("Loading results…");
+    const want = cdGroup;
+    try{
+      await loadStudents();
+      const ids = contests.filter(c=>paperRoundGroup(c)===want).map(c=>c.id);
+      cdSubs = ids.length ? await loadContestSubmissions(ids) : [];
+      const snap = await getDoc(doc(db,"resultSettings",roundSlug(want)));
+      cdSettings = snap.exists() ? snap.data() : {...DEFAULT_RESULT_SETTINGS};
+      cdSubsFor = want;
+    }catch(err){
+      console.error(err);
+      body.innerHTML = `<div class="callout warn">Couldn't load results (${escapeHtml(err.code||err.message||"error")}).</div>`;
+      return;
+    }
+    if(cdGroup!==want || !document.getElementById("cd-body")) return;
+  }
+  renderStudentListSection();
+  renderDashboardBody();
+}
+function renderDashboardBody(){
+  const body = document.getElementById("cd-body");
+  if(!body || !cdLevel) return;
+  const R = computeCategoryResults(cdGroup, cdLevel, cdSubs, cdSettings);
+  const st = R.settings;
+  const shown = cdShowAll ? R.rows : R.rows.slice(0,100);
+  const fmt = v=>v==null ? "—" : (Math.round(v*100)/100);
+  const byEntrant = {};
+  (cdSubs||[]).filter(s=>R.papers.some(p=>p.id===s.contestId)).forEach(s=>{ const k = s.source==="manual_entry" ? (s.updatedByName||s.enteredByName||"—") : "Quilgo import"; byEntrant[k] = (byEntrant[k]||0)+1; });
+  const r3Scores = R.rows.map(r=>r.r3);
+  body.innerHTML = `
+    <div class="admin-grid" style="margin-top:12px;">
+      <div class="stat-tile"><div class="num">${R.listedCount}</div><div class="lbl">On the ${escapeHtml(cdLevel)} student list</div></div>
+      <div class="stat-tile"><div class="num">${R.enteredCount}</div><div class="lbl">Results in (entered or imported)</div></div>
+      <div class="stat-tile"><div class="num">${R.absent.length}</div><div class="lbl">On the list, no result yet</div></div>
+      <div class="stat-tile"><div class="num">${r3Scores.length?Math.max(...r3Scores):"—"}<span class="hint" style="font-size:12px;"> / ${R.r3Max}</span></div><div class="lbl">Highest Round 3 score</div></div>
+    </div>
+    <div class="progress-card" style="margin-top:12px;">
+      <div class="section-label" style="margin-top:0;">Merit settings — ${escapeHtml(cdGroup)}</div>
+      <div class="filters" style="align-items:flex-end;">
+        <div class="field" style="margin:0;"><label>Final score</label><select id="cds-basis">
+          <option value="r3" ${st.basis==="r3"?"selected":""}>Round 3 only</option>
+          <option value="total" ${st.basis==="total"?"selected":""}>Round 1 + 2 + 3 added</option>
+          <option value="weighted" ${st.basis==="weighted"?"selected":""}>Weighted %</option>
+        </select></div>
+        <div class="field" style="margin:0;" ${st.basis==="weighted"?"":"hidden"} id="cds-weights"><label>Weights % (R1 / R2 / R3)</label>
+          <div style="display:flex; gap:4px;"><input type="number" id="cds-w1" value="${st.w1??0}" style="width:64px;" /><input type="number" id="cds-w2" value="${st.w2??0}" style="width:64px;" /><input type="number" id="cds-w3" value="${st.w3??0}" style="width:64px;" /></div></div>
+        <div class="field" style="margin:0;" ${st.basis==="weighted"?"":"hidden"} id="cds-maxes"><label>Max marks R1 / R2 <span class="hint">(R3 = ${R.r3Max})</span></label>
+          <div style="display:flex; gap:4px;"><input type="number" id="cds-r1max" value="${st.r1Max??""}" placeholder="R1" style="width:70px;" /><input type="number" id="cds-r2max" value="${st.r2Max??""}" placeholder="R2" style="width:70px;" /></div></div>
+        <div class="field" style="margin:0;"><label>Ties</label><select id="cds-tie">
+          <option value="hardest" ${st.tieBreak==="hardest"?"selected":""}>Break by hardest questions solved</option>
+          <option value="none" ${st.tieBreak==="none"?"selected":""}>Keep ties (same rank)</option>
+        </select></div>
+        <button class="btn" id="cds-save">Save settings</button>
+      </div>
+      <p class="hint" style="margin:6px 0 0;">Changes apply instantly here; "Save settings" keeps them for everyone. Tie-break: students with equal final scores are ordered by "hardness points" — for each question they got right, 1 minus its p-value (questions fewer students solved count more) — then by the discrimination of those questions. Weighted % turns each round into a percentage of its maximum (leave a maximum blank to use raw marks).</p>
+    </div>
+    <div class="section-label">Merit list — ${escapeHtml(cdLevel)} <span class="hint" style="text-transform:none; letter-spacing:normal; font-weight:400;">${R.rows.length} students${R.rows.some(r=>r.tied)?" · = marks a tie still unbroken":""}</span></div>
+    ${R.rows.length===0 ? emptyState("No results yet for this category. Enter responses in Response Entry or import Quilgo results in Post Processing.") : `
+    <div class="table-wrap"><table class="data">
+      <thead><tr><th>Rank</th><th>Name</th><th>Form B</th><th>School</th><th>City</th><th>District</th><th>R1</th><th>R2</th><th>R3 /${R.r3Max}</th><th>Final</th><th title="Sum of (1 − p) over questions answered correctly">Tie-break pts</th><th>Entered by</th></tr></thead>
+      <tbody>${shown.map(r=>`<tr style="${r.excluded?"opacity:.5;":""}">
+        <td class="mono">${r.excluded?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Excluded</span>`:`${r.rank}${r.tied?" =":""}`}</td>
+        <td>${escapeHtml(r.name||"—")}</td><td class="mono">${escapeHtml(r.formB)}</td><td>${escapeHtml(r.school||"")}</td><td>${escapeHtml(r.city||"")}</td><td>${escapeHtml(r.district||"")}</td>
+        <td class="mono">${fmt(r.r1)}</td><td class="mono">${fmt(r.r2)}</td><td class="mono">${r.r3}</td><td class="mono"><b>${fmt(r.final)}</b></td><td class="mono">${fmt(r.hard)}</td><td class="hint">${escapeHtml(r.enteredBy)}</td>
+      </tr>`).join("")}</tbody>
+    </table></div>
+    ${R.rows.length>100 && !cdShowAll ? `<button class="btn small" id="cd-show-all" style="margin-top:6px;">Show all ${R.rows.length}</button>` : ""}`}
+    <details class="records-details" style="margin-top:12px;">
+      <summary class="section-label" style="cursor:pointer; display:inline-block;">On the list, no result yet (${R.absent.length})</summary>
+      ${R.absent.length===0 ? `<p class="hint">Everyone on the list has a result.</p>` : `<div class="table-wrap"><table class="data"><thead><tr><th>Name</th><th>Form B</th><th>School</th><th>City</th><th>District</th><th>Phone</th></tr></thead><tbody>
+        ${R.absent.map(s=>`<tr><td>${escapeHtml(s.name||"")}</td><td class="mono">${escapeHtml(s.formB)}</td><td>${escapeHtml(s.school||"")}</td><td>${escapeHtml(s.city||"")}</td><td>${escapeHtml(s.district||"")}</td><td class="mono">${escapeHtml(s.phone||"")}</td></tr>`).join("")}
+      </tbody></table></div>`}
+    </details>
+    <details class="records-details">
+      <summary class="section-label" style="cursor:pointer; display:inline-block;">Entries by person (${Object.keys(byEntrant).length})</summary>
+      <div class="table-wrap"><table class="data"><thead><tr><th>Entered by</th><th>Students</th></tr></thead><tbody>
+        ${Object.entries(byEntrant).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<tr><td>${escapeHtml(k)}</td><td class="mono">${n}</td></tr>`).join("")}
+      </tbody></table></div>
+    </details>
+    <details class="records-details">
+      <summary class="section-label" style="cursor:pointer; display:inline-block;">Item analysis (${R.items.length} questions)</summary>
+      <div class="table-wrap"><table class="data"><thead><tr><th>#</th><th>Question</th><th>Chapter</th><th>Difficulty</th><th>Attempts</th><th>p-value</th><th>Discrimination</th><th>Quality</th></tr></thead><tbody>
+        ${R.items.map((it,i)=>{ const ql = it.p!=null ? qualityLabel(it.p, it.d) : null; return `<tr><td class="mono">${i+1}</td><td>${escapeHtml(it.q.titleEn||"Untitled")}</td><td class="mono">${escapeHtml(it.q.unit||"")}</td><td>${escapeHtml(DIFFS.find(d=>d.v===it.q.difficulty)?.l||it.q.difficulty||"")}</td><td class="mono">${it.attempts}</td><td class="mono">${it.p==null?"—":it.p.toFixed(2)}</td><td class="mono">${it.d==null?"—":it.d.toFixed(2)}</td><td>${ql?escapeHtml(ql.l):"—"}</td></tr>`; }).join("")}
+      </tbody></table></div>
+    </details>`;
+  const live = ()=>{
+    cdSettings = {
+      basis: document.getElementById("cds-basis").value,
+      w1: parseFloat(document.getElementById("cds-w1").value)||0,
+      w2: parseFloat(document.getElementById("cds-w2").value)||0,
+      w3: parseFloat(document.getElementById("cds-w3").value)||0,
+      r1Max: parseFloat(document.getElementById("cds-r1max").value)||null,
+      r2Max: parseFloat(document.getElementById("cds-r2max").value)||null,
+      tieBreak: document.getElementById("cds-tie").value,
+    };
+    renderDashboardBody();
+  };
+  ["cds-basis","cds-tie"].forEach(id=>document.getElementById(id)?.addEventListener("change", live));
+  ["cds-w1","cds-w2","cds-w3","cds-r1max","cds-r2max"].forEach(id=>document.getElementById(id)?.addEventListener("change", live));
+  document.getElementById("cds-save")?.addEventListener("click", async ()=>{
+    try{
+      await setDoc(doc(db,"resultSettings",roundSlug(cdGroup)), {...cdSettings, round:cdGroup, updatedAt:new Date().toISOString(), updatedBy:currentUser.email});
+      logActivity("result_settings", `Saved merit settings for "${cdGroup}"`, null);
+      toast("Settings saved");
+    }catch(err){ console.error(err); toast("Couldn't save ("+err.code+")"); }
+  });
+  document.getElementById("cd-show-all")?.addEventListener("click", ()=>{ cdShowAll = true; renderDashboardBody(); });
+}
+// Student list import (CSV or Excel). Columns are found by header name, so
+// order doesn't matter; Form B is the key (digits only). Re-importing
+// updates existing students (merge) instead of duplicating them.
+function renderStudentListSection(){
+  const box = document.getElementById("cd-students");
+  const count = document.getElementById("cd-students-count");
+  if(!box) return;
+  const all = studentsCache || [];
+  const byCat = {};
+  all.forEach(s=>{ const k = s.category||"No category"; byCat[k] = (byCat[k]||0)+1; });
+  if(count) count.textContent = `(${all.length} students)`;
+  box.innerHTML = `
+    <p class="hint">${Object.entries(byCat).map(([k,n])=>`${escapeHtml(k)}: ${n}`).join(" · ") || "No students imported yet."}</p>
+    <p class="desc" style="margin-top:4px;">Upload a CSV or Excel file with one row per student. Recognised columns (any order): <b>Form B</b> (required, unique), Name, School, Phone, City, District, Category (PMC-4…7), Round 1 score, Round 2 score. Importing again updates students already on the list.</p>
+    <input type="file" id="cd-students-file" accept=".csv,.xlsx,.xls" />
+    <div id="cd-students-preview"></div>`;
+  document.getElementById("cd-students-file").addEventListener("change", async e=>{
+    const f = e.target.files[0]; if(!f) return;
+    try{ previewStudentImport(await readTableFile(f)); }
+    catch(err){ console.error(err); toast("Couldn't read that file ("+(err.message||"error")+")"); }
+  });
+}
+async function readTableFile(file){
+  if(/\.xlsx?$/i.test(file.name)){
+    const XLSX = await loadSheetJS();
+    const wb = XLSX.read(await file.arrayBuffer(), {type:"array"});
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, defval:"", raw:false});
+    const header = (rows.shift()||[]).map(h=>String(h).trim());
+    return {header, rows: rows.map(r=>r.map(v=>String(v??""))).filter(r=>r.some(v=>v.trim()!==""))};
+  }
+  return parseCsv(await file.text());
+}
+function previewStudentImport({header, rows}){
+  const col = {
+    formB: findColIndex(header, ["Form B","FormB","Form-B","B Form","B-Form","Form B No","Form B Number","CNIC","ID"]),
+    name: findColIndex(header, ["Name","Student Name","Full Name","Student"]),
+    school: findColIndex(header, ["School","School Name","Institute"]),
+    phone: findColIndex(header, ["Phone","Mobile","Contact","Phone Number","Mobile Number","Contact Number","WhatsApp"]),
+    city: findColIndex(header, ["City","Town"]),
+    district: findColIndex(header, ["District"]),
+    category: findColIndex(header, ["Category","PMC","Level","Contest","Class","Grade"]),
+    r1: findColIndex(header, ["Round 1","Round 1 Score","R1","Round1","Round 1 Marks","R1 Score"]),
+    r2: findColIndex(header, ["Round 2","Round 2 Score","R2","Round2","Round 2 Marks","R2 Score"]),
+  };
+  const box = document.getElementById("cd-students-preview");
+  if(col.formB<0){ box.innerHTML = `<div class="callout warn">No "Form B" column found. Columns in the file: ${escapeHtml(header.join(", "))}</div>`; return; }
+  const get = (r,k)=>col[k]>=0 ? String(r[col[k]]??"").trim() : "";
+  const recs = new Map();
+  let noFormB = 0, odd = 0, dupes = 0, noCat = 0;
+  rows.forEach(r=>{
+    const formB = normalizeFormB(get(r,"formB"));
+    if(!formB){ noFormB++; return; }
+    if(formB.length!==13) odd++;
+    if(recs.has(formB)) dupes++;
+    const category = normalizeCategory(get(r,"category"));
+    if(col.category>=0 && !category) noCat++;
+    const rec = {formB, name:get(r,"name"), school:get(r,"school"), phone:get(r,"phone"), city:get(r,"city"), district:get(r,"district")};
+    if(col.category>=0) rec.category = category;
+    if(col.r1>=0) rec.round1Score = parseScoreCell(get(r,"r1"));
+    if(col.r2>=0) rec.round2Score = parseScoreCell(get(r,"r2"));
+    recs.set(formB, rec);
+  });
+  const list = [...recs.values()];
+  const found = Object.entries(col).filter(([,i])=>i>=0).map(([k])=>({formB:"Form B",name:"Name",school:"School",phone:"Phone",city:"City",district:"District",category:"Category",r1:"Round 1",r2:"Round 2"}[k]));
+  box.innerHTML = `
+    <div class="callout" style="margin-top:8px;">Found columns: <b>${escapeHtml(found.join(", "))}</b>. <b>${list.length}</b> students ready to import.
+      ${noFormB?`<br>⚠ ${noFormB} row(s) have no Form B and will be skipped.`:""}
+      ${dupes?`<br>⚠ ${dupes} duplicate Form B row(s) — the last one wins.`:""}
+      ${odd?`<br>⚠ ${odd} Form B number(s) are not 13 digits — check them.`:""}
+      ${noCat?`<br>⚠ ${noCat} row(s) have a Category that isn't PMC-4/5/6/7.`:""}
+      ${col.category<0?`<br>No Category column: every student will be offered for every paper.`:""}</div>
+    <div class="table-wrap"><table class="data"><thead><tr><th>Form B</th><th>Name</th><th>School</th><th>City</th><th>District</th><th>Category</th><th>R1</th><th>R2</th></tr></thead><tbody>
+      ${list.slice(0,8).map(s=>`<tr><td class="mono">${escapeHtml(s.formB)}</td><td>${escapeHtml(s.name)}</td><td>${escapeHtml(s.school)}</td><td>${escapeHtml(s.city)}</td><td>${escapeHtml(s.district)}</td><td>${escapeHtml(s.category||"")}</td><td class="mono">${s.round1Score??""}</td><td class="mono">${s.round2Score??""}</td></tr>`).join("")}
+    </tbody></table></div>
+    <button class="btn primary" id="cd-students-import" ${list.length?"":"disabled"}>Import ${list.length} students</button>`;
+  document.getElementById("cd-students-import").addEventListener("click", async e=>{
+    const btn = e.target; btn.disabled = true; btn.textContent = "Importing…";
+    try{
+      for(let i=0; i<list.length; i+=400){
+        const batch = writeBatch(db);
+        list.slice(i, i+400).forEach(s=>batch.set(doc(db,"students",s.formB), {...s, updatedAt:new Date().toISOString()}, {merge:true}));
+        await batch.commit();
+      }
+      logActivity("students_imported", `Imported ${list.length} students into the student list`, null);
+      toast(`Imported ${list.length} students`);
+      studentsCache = null;
+      await loadStudents();
+      renderStudentListSection();
+      renderDashboardBody();
+    }catch(err){ console.error(err); toast("Couldn't import ("+err.code+")"); btn.disabled = false; btn.textContent = `Import ${list.length} students`; }
+  });
+}
+let sheetjsLoading = null;
+function loadSheetJS(){
+  if(window.XLSX) return Promise.resolve(window.XLSX);
+  if(!sheetjsLoading){
+    sheetjsLoading = new Promise((resolve, reject)=>{
+      const s = document.createElement("script");
+      s.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+      s.onload = ()=>resolve(window.XLSX);
+      s.onerror = ()=>{ sheetjsLoading = null; reject(new Error("Couldn't load the Excel library")); };
+      document.head.appendChild(s);
+    });
+  }
+  return sheetjsLoading;
+}
+// Excel for prizes: per category a Merit sheet (with phone numbers for
+// contacting winners), an Item analysis sheet and a "No result" sheet.
+async function exportResultsExcel(levels){
+  try{
+    const XLSX = await loadSheetJS();
+    const wb = XLSX.utils.book_new();
+    let sheets = 0;
+    levels.forEach(level=>{
+      const R = computeCategoryResults(cdGroup, level, cdSubs, cdSettings);
+      if(!R.papers.length) return;
+      const merit = [["Rank","Tied","Name","Form B","School","City","District","Phone","Round 1","Round 2",`Round 3 (of ${R.r3Max})`,"Final score","Tie-break points","Status","Entered by"],
+        ...R.rows.map(r=>[r.rank??"", r.tied?"tie":"", r.name, r.formB, r.school, r.city, r.district, r.phone, r.r1??"", r.r2??"", r.r3, r.final, Math.round(r.hard*100)/100, r.excluded?"Excluded":"", r.enteredBy])];
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(merit), `${level} Merit`);
+      const items = [["#","Question","Chapter","Difficulty","Attempts","Correct","p-value","Discrimination","Quality"],
+        ...R.items.map((it,i)=>[i+1, it.q.titleEn||"", it.q.unit||"", it.q.difficulty||"", it.attempts, it.correct, it.p==null?"":Math.round(it.p*100)/100, it.d==null?"":Math.round(it.d*100)/100, it.p!=null?qualityLabel(it.p,it.d).l:""])];
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(items), `${level} Item analysis`);
+      const absent = [["Name","Form B","School","City","District","Phone"], ...R.absent.map(s=>[s.name||"", s.formB, s.school||"", s.city||"", s.district||"", s.phone||""])];
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(absent), `${level} No result`);
+      sheets++;
+    });
+    if(!sheets){ toast("Nothing to export"); return; }
+    XLSX.writeFile(wb, `${roundSlug(cdGroup)}_${levels.length===1?levels[0].toLowerCase():"all"}_results.xlsx`);
+    logActivity("results_exported", `Downloaded results Excel for "${cdGroup}" (${levels.join(", ")})`, null);
+  }catch(err){ console.error(err); toast(err.message||"Couldn't build the Excel file"); }
+}
+
+/* ---------- Response sheet: print + phone-camera scan (Dec 2026) ----------
+   Real request: "response sheet which should be scanned — bubbles for mcqs
+   and blanks for numeric and expression entries, single sheet... invigilator
+   takes image with mobile and uploads... OCR to extract responses and ask
+   invigilator are your extracted correct, if wrong change it and confirm".
+   One layout function (millimetres on a 190×270mm sheet) drives BOTH the
+   printed sheet and the scanner, so they can't drift apart. Four solid black
+   corner squares let the scanner find the sheet in a tilted/perspective
+   photo; it then "flattens" the photo (homography) and measures how dark
+   each bubble is. Handwritten boxes are cropped and read with Tesseract.js
+   as a SUGGESTION only. Nothing is ever saved from a scan directly: the
+   values fill the normal entry grid, uncertain rows are highlighted, and
+   the invigilator must still confirm in the review step. The photo itself
+   is never uploaded or stored. */
+const RS = {W:190, H:270, marker:7, top:56, bottom:262};
+const RS_MARKER_CENTERS = [
+  {x:RS.marker/2, y:RS.marker/2}, {x:RS.W-RS.marker/2, y:RS.marker/2},
+  {x:RS.marker/2, y:RS.H-RS.marker/2}, {x:RS.W-RS.marker/2, y:RS.H-RS.marker/2},
+];
+function responseSheetLayout(c){
+  const qs = paperQuestions(c);
+  const n = qs.length || 1;
+  const cols = n<=40 ? 2 : 3;
+  const gap = 6, left = 6, usable = RS.W-12;
+  const colW = (usable-(cols-1)*gap)/cols;
+  const perCol = Math.ceil(n/cols);
+  const rowH = Math.min(10, (RS.bottom-RS.top)/perCol);
+  const items = qs.map((q,i)=>{
+    const col = Math.floor(i/perCol), row = i%perCol;
+    const x = left+col*(colW+gap), y = RS.top+row*rowH, cy = y+rowH/2;
+    if(isMcq(q)){
+      const nOpt = getQuestionOptions(q).length;
+      const d = Math.min(5.2, rowH-1.6);
+      const spacing = Math.min(8, (colW-12)/nOpt);
+      return {q, i, x, y, rowH, type:"mcq", bubbles: Array.from({length:nOpt}, (_,k)=>({label:String.fromCharCode(65+k), cx:x+12+spacing*k+spacing/2, cy, r:d/2}))};
+    }
+    const parts = answerPartsOf(q);
+    const bx = x+10, bw = colW-11, pw = bw/parts.length;
+    return {q, i, x, y, rowH, type:"typed", boxes: parts.map((p,k)=>({x:bx+k*pw+0.6, y:y+0.8, w:pw-1.2, h:rowH-1.6, label: answerTypeOf(q)==="numeric_multi" ? (p.label||String(k+1)) : ""}))};
+  });
+  return {cols, colW, rowH, items};
+}
+function responseSheetHtml(c){
+  const L = responseSheetLayout(c);
+  const mm = v=>`${Math.round(v*100)/100}mm`;
+  const box = (x,y,w,h,extra="")=>`position:absolute; left:${mm(x)}; top:${mm(y)}; width:${mm(w)}; height:${mm(h)}; ${extra}`;
+  return `
+    <div class="rs-sheet">
+      ${RS_MARKER_CENTERS.map(m=>`<div style="${box(m.x-RS.marker/2, m.y-RS.marker/2, RS.marker, RS.marker, "background:#000;")}"></div>`).join("")}
+      <div style="${box(12, 2, RS.W-24, 9, "text-align:center; font-weight:700; font-size:13pt;")}">Response sheet — ${escapeHtml(c.headerText||c.name)}</div>
+      <div style="${box(12, 10, RS.W-24, 5, "text-align:center; font-size:9pt;")}">${escapeHtml(c.contestLevel ? `${c.contestLevel} · Day ${c.day} · Slot ${c.slot}` : "")} · ${paperQuestions(c).length} questions</div>
+      <div style="${box(10, 17, 112, 7, "font-size:10pt; border-bottom:0.3mm solid #000;")}">Name:</div>
+      <div style="${box(126, 17, 54, 7, "font-size:10pt; border-bottom:0.3mm solid #000;")}">Roll no:</div>
+      <div style="${box(10, 26, 26, 7, "font-size:10pt;")}">Form B:</div>
+      ${Array.from({length:13}, (_,k)=>`<div style="${box(30+k*6.5, 25.5, 5.5, 7, "border:0.3mm solid #000;")}"></div>`).join("")}
+      <div style="${box(118, 26, 62, 7, "font-size:10pt; border-bottom:0.3mm solid #000;")}">School:</div>
+      <div style="${box(10, 35, RS.W-20, 18, "font-size:8pt; line-height:1.3; border:0.3mm solid #999; border-radius:1.5mm; padding:1mm 2mm; box-sizing:border-box; overflow:hidden;")}">
+        <b>How to answer:</b> fill ONE bubble completely with a dark pen or pencil ( ● not ✓ or ✗ ). For number or expression answers, write clearly inside the box. Don't write near the black corner squares, and don't fold the sheet.
+        <div dir="rtl" style="font-family:'Noto Nastaliq Urdu',serif; font-size:7pt; line-height:2.1; margin-top:0.5mm;">ہر سوال کا صرف ایک دائرہ گہرے قلم یا پنسل سے مکمل بھریں۔ عدد یا اظہار والا جواب خانے کے اندر صاف لکھیں۔</div>
+      </div>
+      ${L.items.map(it=>`
+        <div style="${box(it.x, it.y, 9, it.rowH, `font-size:${Math.min(10, it.rowH*1.6)}pt; font-weight:700; display:flex; align-items:center;`)}">${it.i+1}</div>
+        ${it.type==="mcq"
+          ? it.bubbles.map(b=>`<div style="${box(b.cx-b.r, b.cy-b.r, b.r*2, b.r*2, `border:0.3mm solid #444; border-radius:50%; box-sizing:border-box; display:flex; align-items:center; justify-content:center; font-size:${Math.max(5, b.r*2.6)}pt; color:#aaa;`)}">${b.label}</div>`).join("")
+          : it.boxes.map(b=>`<div style="${box(b.x, b.y, b.w, b.h, "border:0.35mm solid #222; box-sizing:border-box; font-size:6pt; color:#888; padding:0 0.6mm;")}">${escapeHtml(b.label)}</div>`).join("")}`).join("")}
+    </div>`;
+}
+function renderResponseSheetPrint(c){
+  if(!c) return;
+  if(!isContestPhysical(c)){ toast("Mark this paper as held physically first"); return; }
+  const root = document.getElementById("modal-root");
+  root.innerHTML = `
+    <div class="print-overlay" id="print-overlay">
+      <div class="print-toolbar">
+        <button class="btn ghost small" id="close-print">Close</button>
+        <button class="btn primary small" id="do-print">Print / Save as PDF</button>
+        <span class="hint" style="margin-left:12px;">Print one copy and photocopy it for every student. Print at 100% / "actual size" on A4.</span>
+      </div>
+      <div class="print-page rs-page">${responseSheetHtml(c)}</div>
+    </div>`;
+  document.getElementById("close-print").addEventListener("click", closeModal);
+  document.getElementById("do-print").addEventListener("click", ()=>window.print());
+}
+
+/* --- scanner: image maths, all in the browser --- */
+function otsuThreshold(gray){
+  const hist = new Array(256).fill(0);
+  for(let i=0;i<gray.length;i++) hist[gray[i]]++;
+  const total = gray.length;
+  let sum = 0; for(let t=0;t<256;t++) sum += t*hist[t];
+  let sumB = 0, wB = 0, best = 0, thr = 127;
+  for(let t=0;t<256;t++){
+    wB += hist[t]; if(!wB) continue;
+    const wF = total-wB; if(!wF) break;
+    sumB += t*hist[t];
+    const mB = sumB/wB, mF = (sum-sumB)/wF;
+    const between = wB*wF*(mB-mF)*(mB-mF);
+    if(between>best){ best = between; thr = t; }
+  }
+  return thr;
+}
+// The four corner squares: in each corner region, the solid, roughly
+// square dark blob nearest that corner (not a table edge, not text).
+function findSheetMarkers(gray, W, H){
+  const thr = Math.min(otsuThreshold(gray), 110);
+  const minSide = Math.min(W,H)*0.012, maxSide = Math.min(W,H)*0.12;
+  const rw = Math.round(W*0.38), rh = Math.round(H*0.38);
+  const regions = [[0,0],[W-rw,0],[0,H-rh],[W-rw,H-rh]];
+  const cornerPts = [[0,0],[W,0],[0,H],[W,H]];
+  const seen = new Uint8Array(W*H);
+  const found = [];
+  for(let ri=0; ri<4; ri++){
+    const [x0,y0] = regions[ri];
+    const cands = [];
+    for(let y=y0; y<y0+rh; y++){
+      for(let x=x0; x<x0+rw; x++){
+        const p = y*W+x;
+        if(seen[p] || gray[p]>thr) continue;
+        let area=0, sx=0, sy=0, minX=x, maxX=x, minY=y, maxY=y, touches=false;
+        const stack = [p]; seen[p] = 1;
+        while(stack.length){
+          const q = stack.pop(); const qx = q%W, qy = (q-qx)/W;
+          area++; sx+=qx; sy+=qy;
+          if(qx<minX)minX=qx; if(qx>maxX)maxX=qx; if(qy<minY)minY=qy; if(qy>maxY)maxY=qy;
+          if(qx<=x0||qx>=x0+rw-1||qy<=y0||qy>=y0+rh-1) touches = true;
+          if(area>maxSide*maxSide*2) { touches = true; }
+          const nb = [q-1,q+1,q-W,q+W];
+          for(const r of nb){
+            if(r<0||r>=W*H) continue;
+            const rx = r%W, ry = (r-rx)/W;
+            if(rx<x0||rx>=x0+rw||ry<y0||ry>=y0+rh) continue;
+            if(!seen[r] && gray[r]<=thr){ seen[r]=1; stack.push(r); }
+          }
+        }
+        const bw = maxX-minX+1, bh = maxY-minY+1;
+        if(touches || bw<minSide || bh<minSide || bw>maxSide || bh>maxSide) continue;
+        const aspect = bw/bh, fill = area/(bw*bh);
+        if(aspect<0.6 || aspect>1.67 || fill<0.72) continue;
+        cands.push({x:sx/area, y:sy/area, area});
+      }
+    }
+    if(!cands.length) return null;
+    const biggest = Math.max(...cands.map(c=>c.area));
+    const [cx,cy] = cornerPts[ri];
+    const pick = cands.filter(c=>c.area>=biggest*0.6).sort((a,b)=>Math.hypot(a.x-cx,a.y-cy)-Math.hypot(b.x-cx,b.y-cy))[0];
+    found.push(pick);
+  }
+  return found;
+}
+// 3×3 homography mapping src points to dst points (4 pairs), by solving
+// the standard 8×8 linear system with Gaussian elimination.
+function homography(src, dst){
+  const A = [], b = [];
+  for(let i=0;i<4;i++){
+    const {x,y} = src[i], {x:u,y:v} = dst[i];
+    A.push([x,y,1,0,0,0,-u*x,-u*y]); b.push(u);
+    A.push([0,0,0,x,y,1,-v*x,-v*y]); b.push(v);
+  }
+  for(let c=0;c<8;c++){
+    let piv = c; for(let r=c+1;r<8;r++) if(Math.abs(A[r][c])>Math.abs(A[piv][c])) piv = r;
+    [A[c],A[piv]] = [A[piv],A[c]]; [b[c],b[piv]] = [b[piv],b[c]];
+    if(Math.abs(A[c][c])<1e-12) return null;
+    for(let r=0;r<8;r++){
+      if(r===c) continue;
+      const f = A[r][c]/A[c][c];
+      for(let k=c;k<8;k++) A[r][k] -= f*A[c][k];
+      b[r] -= f*b[c];
+    }
+  }
+  const h = b.map((v,i)=>v/A[i][i]);
+  return [h[0],h[1],h[2],h[3],h[4],h[5],h[6],h[7],1];
+}
+function applyH(Hm, x, y){
+  const w = Hm[6]*x+Hm[7]*y+Hm[8];
+  return {x:(Hm[0]*x+Hm[1]*y+Hm[2])/w, y:(Hm[3]*x+Hm[4]*y+Hm[5])/w};
+}
+// Flattened sheet: PX pixels per millimetre, bilinear sampling.
+function warpSheet(gray, W, H, Hm, PX){
+  const ow = Math.round(RS.W*PX), oh = Math.round(RS.H*PX);
+  const out = new Uint8ClampedArray(ow*oh);
+  for(let v=0; v<oh; v++){
+    for(let u=0; u<ow; u++){
+      const p = applyH(Hm, u/PX, v/PX);
+      const x = p.x, y = p.y;
+      if(x<0||y<0||x>=W-1||y>=H-1){ out[v*ow+u] = 255; continue; }
+      const x0 = x|0, y0 = y|0, fx = x-x0, fy = y-y0, i = y0*W+x0;
+      out[v*ow+u] = (gray[i]*(1-fx)+gray[i+1]*fx)*(1-fy) + (gray[i+W]*(1-fx)+gray[i+W+1]*fx)*fy;
+    }
+  }
+  return {data:out, w:ow, h:oh, PX};
+}
+function paperWhiteOf(warped){
+  const hist = new Array(256).fill(0);
+  for(let i=0;i<warped.data.length;i+=7) hist[warped.data[i]]++;
+  const n = hist.reduce((a,b)=>a+b,0);
+  let acc = 0;
+  for(let t=255;t>=0;t--){ acc += hist[t]; if(acc>=n*0.25) return Math.max(t, 120); }
+  return 230;
+}
+// How dark a bubble's inside is compared with the paper RIGHT AROUND it (a
+// ring just outside the bubble, median), not the whole sheet -- so a shadow
+// across part of the photo darkens both and cancels out. `white` (whole-
+// sheet paper level) is only a floor for the local reference.
+function diskDarkness(warped, cx, cy, r, white, ringIn, ringOut){
+  const {data, w, PX} = warped;
+  const X = cx*PX, Y = cy*PX, R = r*PX, R1 = (ringIn??r)*PX, R2 = (ringOut??r)*PX;
+  let sum = 0, n = 0;
+  const ring = [];
+  for(let y=Math.floor(Y-R2); y<=Math.ceil(Y+R2); y++){
+    for(let x=Math.floor(X-R2); x<=Math.ceil(X+R2); x++){
+      const d2 = (x-X)*(x-X)+(y-Y)*(y-Y);
+      const v = data[y*w+x]; if(v===undefined) continue;
+      if(d2<=R*R){ sum += v; n++; }
+      else if(ringOut && d2>=R1*R1 && d2<=R2*R2) ring.push(v);
+    }
+  }
+  let ref = white;
+  if(ring.length){ ring.sort((a,b)=>a-b); ref = Math.max(ring[Math.floor(ring.length*0.5)], white*0.45); }
+  return n ? Math.max(0, 1-(sum/n)/ref) : 0;
+}
+// Bubble decision for one question. Measured on a rendered, tilted test
+// sheet: a filled bubble reads ~0.9 darkness, an empty one (outline + grey
+// letter, sampled inside the outline) ~0.05, a light grey scribble ~0.2 --
+// so 0.12+ is "some mark", 0.33+ "filled", and anything in between is
+// flagged for the invigilator rather than guessed.
+const RS_FILLED = 0.33, RS_FAINT = 0.12, RS_MARGIN = 0.15;
+function readBubbles(darks){
+  const order = darks.map((d,k)=>({d,k})).sort((a,b)=>b.d-a.d);
+  const top = order[0], second = order[1] || {d:0};
+  if(top.d < RS_FAINT) return {k:-1, flag:null};
+  if(top.d < RS_FILLED) return {k:-1, flag:"faint mark — check"};
+  if(second.d >= RS_FILLED && top.d-second.d < RS_MARGIN) return {k:top.k, flag:"two bubbles filled — check"};
+  if(second.d >= RS_FILLED) return {k:top.k, flag:"second mark — check"};
+  return {k:top.k, flag:null};
+}
+function cropToCanvas(warped, b, white){
+  const {data, w, PX} = warped;
+  const inset = 0.9;
+  const x0 = Math.round((b.x+inset)*PX), y0 = Math.round((b.y+inset)*PX);
+  const cw = Math.max(1, Math.round((b.w-2*inset)*PX)), ch = Math.max(1, Math.round((b.h-2*inset)*PX));
+  const cv = document.createElement("canvas"); cv.width = cw; cv.height = ch;
+  const ctx = cv.getContext("2d");
+  const im = ctx.createImageData(cw, ch);
+  let ink = 0;
+  for(let y=0;y<ch;y++) for(let x=0;x<cw;x++){
+    const v = data[(y0+y)*w+(x0+x)] ?? 255;
+    const o = (y*cw+x)*4;
+    im.data[o]=im.data[o+1]=im.data[o+2]=v; im.data[o+3]=255;
+    if(v < white*0.6) ink++;
+  }
+  ctx.putImageData(im, 0, 0);
+  return {canvas:cv, inkFraction: ink/(cw*ch)};
+}
+let tesseractWorker = null, tesseractLoading = null;
+function loadTesseract(){
+  if(tesseractWorker) return Promise.resolve(tesseractWorker);
+  if(!tesseractLoading){
+    tesseractLoading = new Promise((resolve, reject)=>{
+      const go = async ()=>{ try{ tesseractWorker = await window.Tesseract.createWorker("eng"); resolve(tesseractWorker); }catch(e){ tesseractLoading = null; reject(e); } };
+      if(window.Tesseract) return go();
+      const s = document.createElement("script");
+      s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+      s.onload = go;
+      s.onerror = ()=>{ tesseractLoading = null; reject(new Error("Couldn't load handwriting reader")); };
+      document.head.appendChild(s);
+    });
+  }
+  return tesseractLoading;
+}
+// Time limits so a phone on a weak connection never hangs on a scan: the
+// handwriting reader (~10MB on first use) gets 45s to load and 12s per box;
+// past that the scan finishes with bubbles only and boxes to type in.
+const withTimeout = (p, ms)=>Promise.race([p, new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")), ms))]);
+async function ocrBox(canvas, kind){
+  const worker = await withTimeout(loadTesseract(), 45000);
+  const big = document.createElement("canvas");
+  big.width = canvas.width*2+40; big.height = canvas.height*2+40;
+  const g = big.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0,0,big.width,big.height);
+  g.imageSmoothingEnabled = true; g.drawImage(canvas, 20, 20, canvas.width*2, canvas.height*2);
+  await worker.setParameters({
+    tessedit_char_whitelist: kind==="expression" ? "0123456789+-*/^()=.xyzabcnmkpqrt " : "0123456789-./",
+    tessedit_pageseg_mode: "7",
+  });
+  const {data} = await withTimeout(worker.recognize(big), 12000);
+  return (data.text||"").replace(/\s+/g, kind==="expression" ? "" : "").trim();
+}
+async function scanResponseSheet(c, file){
+  const status = document.getElementById("re-scan-status");
+  if(!status) return;
+  status.innerHTML = `<div class="callout">Reading the sheet… keep this page open.</div>`;
+  try{
+    const bmp = await createImageBitmap(file, {imageOrientation:"from-image"}).catch(()=>createImageBitmap(file));
+    const scale = Math.min(1, 2000/Math.max(bmp.width, bmp.height));
+    const W = Math.round(bmp.width*scale), H = Math.round(bmp.height*scale);
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+    const ctx = cv.getContext("2d", {willReadFrequently:true});
+    ctx.drawImage(bmp, 0, 0, W, H);
+    const px = ctx.getImageData(0, 0, W, H).data;
+    const gray = new Uint8ClampedArray(W*H);
+    for(let i=0, p=0; p<gray.length; i+=4, p++) gray[p] = (px[i]*299+px[i+1]*587+px[i+2]*114)/1000;
+    const res = await readResponseSheetPixels(c, gray, W, H, true);
+    applyScanResult(c, res);
+  }catch(err){
+    console.error(err);
+    status.innerHTML = `<div class="callout warn">${err.message==="NO_MARKERS"
+      ? "Couldn't find the four black corner squares. Retake the photo: the whole sheet in the frame, flat on a table, good light, no shadow over the corners, phone held straight above it."
+      : "Couldn't read this photo ("+escapeHtml(err.message||"error")+"). Try again, or enter the answers by hand."}</div>`;
+  }
+}
+// Pure pixel → answers step (no DOM), kept separate so it can be tested on
+// a rendered sheet image. withOcr=false skips the handwriting reader.
+async function readResponseSheetPixels(c, gray, W, H, withOcr){
+  const corners = findSheetMarkers(gray, W, H);
+  if(!corners) throw new Error("NO_MARKERS");
+  const Hm = homography(RS_MARKER_CENTERS, corners);
+  if(!Hm) throw new Error("NO_MARKERS");
+  const warped = warpSheet(gray, W, H, Hm, 6);
+  const white = paperWhiteOf(warped);
+  const layout = responseSheetLayout(c);
+  const values = [], flags = {}, crops = {}, marks = [];
+  let ocrAvailable = !!withOcr;
+  for(const it of layout.items){
+    if(it.type==="mcq"){
+      const darks = it.bubbles.map(b=>diskDarkness(warped, b.cx, b.cy, b.r*0.55, white, b.r*1.12, b.r*1.45));
+      const r = readBubbles(darks);
+      values[it.i] = r.k>=0 ? it.bubbles[r.k].label : "";
+      if(r.flag) flags[it.i] = r.flag;
+      marks.push({it, k:r.k, darks});
+    } else {
+      const kind = answerTypeOf(it.q);
+      const texts = [], imgs = [];
+      let anyInk = false, read = false;
+      for(const b of it.boxes){
+        const {canvas, inkFraction} = cropToCanvas(warped, b, white);
+        imgs.push(canvas.toDataURL("image/png"));
+        if(inkFraction < 0.006){ texts.push(""); continue; }
+        anyInk = true;
+        let t = "";
+        if(ocrAvailable){
+          try{ t = await ocrBox(canvas, kind); if(t) read = true; }
+          catch(e){ console.warn("OCR unavailable", e); ocrAvailable = false; }
+        }
+        texts.push(t);
+      }
+      values[it.i] = kind==="numeric_multi" ? texts : (texts[0]||"");
+      crops[it.i] = imgs;
+      if(anyInk) flags[it.i] = read ? "handwriting read automatically — check" : "handwriting — type what you see";
+    }
+  }
+  return {values, flags, crops, warped, layout, marks};
+}
+function scanOverlayDataUrl(res){
+  const {warped, marks, layout, flags} = res;
+  const S = 3/warped.PX;
+  const cv = document.createElement("canvas");
+  cv.width = Math.round(warped.w*S); cv.height = Math.round(warped.h*S);
+  const tmp = document.createElement("canvas"); tmp.width = warped.w; tmp.height = warped.h;
+  const tctx = tmp.getContext("2d"); const im = tctx.createImageData(warped.w, warped.h);
+  for(let i=0;i<warped.data.length;i++){ const o=i*4; im.data[o]=im.data[o+1]=im.data[o+2]=warped.data[i]; im.data[o+3]=255; }
+  tctx.putImageData(im, 0, 0);
+  const ctx = cv.getContext("2d");
+  ctx.drawImage(tmp, 0, 0, cv.width, cv.height);
+  const k = 3;
+  marks.forEach(({it, k:sel})=>{
+    if(sel>=0){ const b = it.bubbles[sel]; ctx.strokeStyle = "#1f9d55"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(b.cx*k, b.cy*k, b.r*k+2, 0, Math.PI*2); ctx.stroke(); }
+  });
+  layout.items.forEach(it=>{ if(flags[it.i]){ ctx.strokeStyle = "#e08a00"; ctx.lineWidth = 2; ctx.strokeRect(it.x*k, it.y*k, (layout.colW)*k, it.rowH*k); } });
+  return cv.toDataURL("image/jpeg", 0.8);
+}
+function applyScanResult(c, res){
+  const qs = paperQuestions(c);
+  reDraft = qs.map((q,i)=>{
+    const v = res.values[i];
+    if(answerTypeOf(q)==="numeric_multi") return Array.isArray(v) ? v : answerPartsOf(q).map(()=>"");
+    return v ?? "";
+  });
+  reScan = {flags:{...res.flags}, crops:res.crops, overlay: scanOverlayDataUrl(res), read: qs.length};
+  reCursor = 0;
+  renderReEntry(c);
+}
+function renderReScanStatus(){
+  const status = document.getElementById("re-scan-status");
+  if(!status || !reScan) return;
+  const n = Object.keys(reScan.flags||{}).length;
+  status.innerHTML = `
+    <div class="callout ${n?"warn":""}" style="display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap;">
+      <img src="${reScan.overlay}" alt="Scanned sheet with detected answers circled" class="re-overlay" id="re-overlay-img" title="Click to enlarge" />
+      <div style="flex:1; min-width:200px;">
+        <b>Scanned ${reScan.read} answers.</b> Green circles show the bubbles read as filled.
+        ${n ? `<br><b>${n} row(s) highlighted in orange need checking</b> against the paper (two marks, faint marks, and every handwritten answer). Fix any mistakes below, then Review &amp; save.` : `<br>Nothing looked uncertain — still glance over the answers before saving.`}
+        <br><span class="hint">The photo is used only on this device to read answers; it isn't uploaded or stored.</span>
+      </div>
+    </div>`;
+  document.getElementById("re-overlay-img")?.addEventListener("click", ()=>{
+    const w = window.open(""); if(w){ w.document.title = "Scanned sheet"; w.document.body.style.margin = "0"; const img = w.document.createElement("img"); img.src = reScan.overlay; img.style.maxWidth = "100%"; w.document.body.appendChild(img); }
+  });
+}
+
 function openContestForm(existing){
   const isEdit = !!existing;
   const root = document.getElementById("modal-root");
@@ -5914,9 +7193,15 @@ function openContestForm(existing){
 }
 
 function renderPrintView(contestId, opts){
-  const shuffled = opts?.shuffled !== false;
   const c = contests.find(x=>x.id===contestId);
   if(!c){ toast("Contest not found"); return; }
+  // A physical paper is marked by invigilators entering the letter each
+  // student circled, checked against the SAVED option order -- so it must
+  // never print shuffled, or "B" on paper and "B" in the key would be
+  // different options.
+  const physical = isContestPhysical(c);
+  const shuffled = !physical && opts?.shuffled !== false;
+  const showWorking = opts?.working !== false;
   const qs = (c.questionIds||[]).map(id=>questions.find(q=>q.id===id)).filter(Boolean);
   // Each question's option order for THIS print run — shuffled per printout
   // (SOP-independent anti-copying measure) or the stored order, toggleable.
@@ -5931,7 +7216,10 @@ function renderPrintView(contestId, opts){
         <button class="btn ghost small" id="close-print">Close</button>
         <button class="btn primary small" id="do-print">Print / Save as PDF</button>
         <label style="display:flex; align-items:center; gap:5px; font-size:12.5px; margin-left:14px;"><input type="checkbox" id="toggle-borders" checked/> Question box borders</label>
-        <label style="display:flex; align-items:center; gap:5px; font-size:12.5px; margin-left:14px;"><input type="checkbox" id="toggle-shuffle" ${shuffled?"checked":""}/> Shuffle option order</label>
+        ${physical
+          ? `<span class="hint" style="margin-left:14px;">🏫 Physical paper — options print in the saved order so entered answers match the key</span><button class="btn small" id="print-response-sheet" style="margin-left:10px;">🖨 Response sheet</button>`
+          : `<label style="display:flex; align-items:center; gap:5px; font-size:12.5px; margin-left:14px;"><input type="checkbox" id="toggle-shuffle" ${shuffled?"checked":""}/> Shuffle option order</label>`}
+        <label style="display:flex; align-items:center; gap:5px; font-size:12.5px; margin-left:14px;"><input type="checkbox" id="toggle-working" ${showWorking?"checked":""}/> Working space</label>
       </div>
       <div class="print-page">
         <div class="print-header">
@@ -5966,6 +7254,7 @@ function renderPrintView(contestId, opts){
           ${isMcq(q) ? `<div class="print-options-grid ${optionsLayoutClass(q.optionsLayout)}">
             ${printOptions[i].map((o,oi)=>`<div class="print-opt-item"><span class="k">${String.fromCharCode(65+oi)}.</span> ${optionImgTag(o, "Option image")}${renderRichText(escapeHtml(o.text))}</div>`).join("")}
           </div>` : answerAreaHtml(q)}
+          ${showWorking ? workingSpaceHtml(q) : ""}
         </div>`).join("")}
         <div class="answer-key">
           <h2>Answer Key — ${escapeHtml(c.name)}</h2>
@@ -5984,8 +7273,12 @@ function renderPrintView(contestId, opts){
   document.getElementById("toggle-borders").addEventListener("change", e=>{
     document.querySelectorAll("#print-overlay .question-container").forEach(el=>el.classList.toggle("no-borders", !e.target.checked));
   });
-  document.getElementById("toggle-shuffle").addEventListener("change", e=>{
-    renderPrintView(contestId, {shuffled: e.target.checked});
+  document.getElementById("toggle-shuffle")?.addEventListener("change", e=>{
+    renderPrintView(contestId, {shuffled: e.target.checked, working: showWorking});
+  });
+  document.getElementById("print-response-sheet")?.addEventListener("click", ()=>renderResponseSheetPrint(c));
+  document.getElementById("toggle-working").addEventListener("change", e=>{
+    renderPrintView(contestId, {shuffled, working: e.target.checked});
   });
   if(window.MathJax?.typesetPromise) window.MathJax.typesetPromise([document.getElementById("print-overlay")]).catch(console.error);
 }
@@ -7229,6 +8522,17 @@ function isContestArchived(c){
 function activeContests(){
   return contests.filter(c=>!isContestArchived(c));
 }
+// "Held physically" (Dec 2026): same shape as archiving -- a session's flag
+// covers all its papers, a hand-built paper carries its own. Physical
+// papers print unshuffled (see renderPrintView()), show up in Response
+// Entry for invigilators, and feed the Contest Dashboard.
+function isContestPhysical(c){
+  if(c.physical) return true;
+  return !!(c.sessionId && contestSessions.find(s=>s.id===c.sessionId)?.physical);
+}
+function physicalContests(){
+  return activeContests().filter(isContestPhysical);
+}
 function uploadProgressStats(){
   const byLevel = {};
   LEVELS.forEach(l=>{ byLevel[l] = {total:0, uploaded:0}; });
@@ -7976,7 +9280,7 @@ async function loadItemAnalysis(box){
 }
 
 function renderItemAnalysis(body){
-  const withResults = contests.filter(c=>c.contestLevel && c.day!=null && c.slot!=null && c.resultsImportedAt);
+  const withResults = contests.filter(c=>c.contestLevel && c.day!=null && c.slot!=null && (c.resultsImportedAt || isContestPhysical(c)));
   body.innerHTML = `
     <div class="level-block">
       <b style="font-size:12.5px;">Pick the paper(s)</b>
@@ -8159,7 +9463,7 @@ function promptFlagDialog(label){
 async function renderStudentPerformance(body){
   await loadIntegrityThresholds();
   if(!ppStudLiveThresholds) ppStudLiveThresholds = {...integrityThresholds};
-  const withResults = contests.filter(c=>c.contestLevel && c.day!=null && c.slot!=null && c.resultsImportedAt);
+  const withResults = contests.filter(c=>c.contestLevel && c.day!=null && c.slot!=null && (c.resultsImportedAt || isContestPhysical(c)));
   body.innerHTML = `
     <div class="level-block">
       <b style="font-size:12.5px;">Pick the sitting(s) to analyze</b>
@@ -9112,7 +10416,7 @@ function renderAdmin(){
       </div>
       <div class="field" style="margin:0; min-width:120px;">
         <label>Role</label>
-        <select id="new-teacher-role"><option value="teacher">Teacher</option><option value="qb_lead">QB Lead</option><option value="admin">Admin</option><option value="external_reviewer">External Reviewer</option><option value="uploader">Uploader</option><option value="automation">Automation (service account)</option><option value="student_reviewer">Student Reviewer (reviews students only)</option></select>
+        <select id="new-teacher-role"><option value="teacher">Teacher</option><option value="qb_lead">QB Lead</option><option value="admin">Admin</option><option value="external_reviewer">External Reviewer</option><option value="uploader">Uploader</option><option value="automation">Automation (service account)</option><option value="student_reviewer">Student Reviewer (reviews students only)</option><option value="invigilator">Invigilator (enters paper responses only)</option><option value="contest_manager">Contest Manager (contests &amp; results, no authoring)</option></select>
       </div>
       <button class="btn primary" id="add-teacher-btn">Create account</button>
     </div>
@@ -9365,7 +10669,7 @@ function renderActivityLog(){
       </div>`).join("")}</div>`;
 }
 
-const ROLE_LABEL = {teacher:"Teacher", qb_lead:"QB Lead", admin:"Admin", external_reviewer:"External Reviewer", uploader:"Uploader", automation:"Automation", student_reviewer:"Student Reviewer"};
+const ROLE_LABEL = {teacher:"Teacher", qb_lead:"QB Lead", admin:"Admin", external_reviewer:"External Reviewer", uploader:"Uploader", automation:"Automation", student_reviewer:"Student Reviewer", invigilator:"Invigilator", contest_manager:"Contest Manager"};
 
 function renderTeachersTable(list){
   allTeachers = list;

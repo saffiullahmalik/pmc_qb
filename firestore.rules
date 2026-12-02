@@ -47,6 +47,23 @@ service cloud.firestore {
         get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role in ["qb_lead", "admin"];
     }
 
+    // Physical rounds (Dec 2026). A contest manager runs contests and
+    // results (build/print/upload papers, import student lists and results,
+    // enter responses, the Contest Dashboard) but never authors questions,
+    // so isContentTeacher() deliberately does NOT include this role. An
+    // invigilator only enters paper responses (see examSubmissions below).
+    function isContestManager() {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role == "contest_manager";
+    }
+    function isInvigilator() {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role == "invigilator";
+    }
+    function canManageContests() {
+      return isAdmin() || isContestManager();
+    }
+
     // Two ways to be a student reviewer: the `isStudentReviewer` boolean
     // (Oct 2026) for a teacher/qb_lead/admin who ALSO reviews students --
     // one person, two jobs, via a flag independent of `role` rather than
@@ -71,7 +88,7 @@ service cloud.firestore {
       allow read: if isTeacher();
       allow create, update: if isAdmin() &&
         email == email.lower() &&
-        request.resource.data.role in ["teacher", "qb_lead", "admin", "external_reviewer", "uploader", "automation", "student_reviewer"];
+        request.resource.data.role in ["teacher", "qb_lead", "admin", "external_reviewer", "uploader", "automation", "student_reviewer", "invigilator", "contest_manager"];
       allow delete: if isAdmin();
     }
 
@@ -84,8 +101,8 @@ service cloud.firestore {
       function isUploadOnlyChange() {
         return request.resource.data.diff(resource.data).affectedKeys().hasOnly(["uploadStatus", "quilgoComplete"]);
       }
-      allow create: if isContentTeacher();
-      allow update: if isContentTeacher() || (isTeacher() && isUploadOnlyChange());
+      allow create: if isContentTeacher() || isContestManager();
+      allow update: if isContentTeacher() || isContestManager() || (isTeacher() && isUploadOnlyChange());
       allow delete: if isAdmin();
     }
 
@@ -96,7 +113,7 @@ service cloud.firestore {
     // contest can build an automatic session too.
     match /contestSessions/{sessionId} {
       allow read: if isTeacher();
-      allow create, update: if isContentTeacher();
+      allow create, update: if isContentTeacher() || isContestManager();
       allow delete: if isAdmin();
     }
 
@@ -124,7 +141,23 @@ service cloud.firestore {
     // limits" form) and any other future global settings docs.
     match /settings/{id} {
       allow read: if isTeacher();
-      allow write: if isAdmin();
+      allow write: if isAdmin() || (isContestManager() && id == "integrityThresholds");
+    }
+
+    // Master student list for physical rounds (Dec 2026), keyed by Form B.
+    // Invigilators read it to find students; only admins and contest
+    // managers import or change it.
+    match /students/{formB} {
+      // Phone numbers live here, so only the roles that need the list read it.
+      allow read: if canManageContests() || isInvigilator();
+      allow write: if canManageContests();
+    }
+
+    // Per-round result settings for the Contest Dashboard (merit basis,
+    // weights, tie-break mode).
+    match /resultSettings/{id} {
+      allow read: if isTeacher();
+      allow write: if canManageContests();
     }
 
     // Append-only audit trail (Admin tab's Activity Log). Any signed-in
@@ -147,18 +180,24 @@ service cloud.firestore {
     // collection uses).
     match /studentRoster/{id} {
       allow read: if isTeacher();
-      allow write: if isAdmin();
+      allow write: if canManageContests();
     }
 
     match /examSubmissions/{id} {
       allow read: if isTeacher();
-      allow create, delete: if isAdmin();
-      // Admin can edit anything (re-running an import, correcting a
-      // mismatch); a student reviewer -- who didn't import this data and
-      // shouldn't be able to touch scores/answers -- can only touch the
-      // three review-outcome fields a Flag/Clear action writes.
-      allow update: if isAdmin() || (isStudentReviewer() &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["integrityFlags", "meritStatus", "reviewStatus"]));
+      allow delete: if canManageContests();
+      // An invigilator may only create/overwrite MANUALLY ENTERED paper
+      // responses (source "manual_entry") -- never a Quilgo-imported result.
+      allow create: if canManageContests() ||
+        (isInvigilator() && request.resource.data.source == "manual_entry");
+      // Admin/contest manager can edit anything (re-running an import,
+      // correcting a mismatch); a student reviewer -- who didn't import this
+      // data and shouldn't be able to touch scores/answers -- can only touch
+      // the three review-outcome fields a Flag/Clear action writes.
+      allow update: if canManageContests() ||
+        (isInvigilator() && resource.data.source == "manual_entry" && request.resource.data.source == "manual_entry") ||
+        (isStudentReviewer() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["integrityFlags", "meritStatus", "reviewStatus"]));
     }
 
     // Admin-created batches assigning specific students to a specific
@@ -167,7 +206,7 @@ service cloud.firestore {
     // reviewer's own client can filter to "assigned to me".
     match /reviewAssignments/{id} {
       allow read: if isTeacher();
-      allow write: if isAdmin();
+      allow write: if canManageContests();
     }
 
     match /questions/{questionId} {
@@ -218,7 +257,7 @@ service cloud.firestore {
 
       match /stats/{statId} {
         allow read: if isTeacher();
-        allow write: if isAdmin();
+        allow write: if canManageContests();
       }
     }
   }
