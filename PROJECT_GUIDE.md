@@ -41,6 +41,17 @@ There's no public sign-up — an admin creates every login from **Admin → Mana
 
 1. **Draft** — a teacher writes it: English + Urdu prompt, a figure or a shared equation if needed, 2–8 options, difficulty, chapter, skill(s) tested, and a required solution (with an optional image attached to it too, e.g. a worked diagram — separate from the question's own figure, and never shown to students, only wherever the solution itself is shown: peer review, the drawer, and the printed Solution Manual). Instead of starting from a blank form, any question (including a locked one) can be cloned with the **⧉ Duplicate** button on its card or in its drawer — it opens the editor pre-filled with a copy of that question's content as a brand-new Draft (title gets a "(Copy)" tag), ready to tweak into a harder/easier variant or a new question for a new round, without touching the original.
 
+   **⚡ IQ generator** (next to "+ New Question") makes shape-and-number puzzles for gifted 10–14 year-olds in batches of 5 or 10, rising in difficulty from the level you start at to the level you end at:
+   - **Shape equations**: each shape stands for a number ("3 triangles = 27", "square ÷ triangle = 4", "circle + square = 71 and circle − square = 19"), and the student works out a final expression.
+   - **Balance scales**: shapes and kg weights on balanced scales, ending with a weight, "how many triangles balance one circle?", or "how many fit in a bag that holds at most 119 kg?".
+   - **Mix**: some of each.
+
+   Every question gets fresh random values: no shape ever has a fixed number, and you can set the range yourself. Shapes are drawn large, outlined and black-and-white for clear printing. You can choose which operations (+ − × ÷) and which shapes to use.
+   - **Level 1**: two shapes, + and −.
+   - **Level 5**: four shapes, two clues to solve together, products and quotients, and a final step that needs order of operations.
+
+   Each question shows its difficulty and why, the answer, wrong options built from common mistakes, and a step-by-step solution. Every clue is always needed and the answer is always a whole number. "↻ New values" re-rolls one question and "✕ Remove" drops it. Saving creates normal drafts (tagged IQ / logic puzzle) that go through peer review like any question, and once locked, an "IQ and logic puzzles" section on a paper picks them up.
+
    **Working space.** Also in step 2, an optional "Working space on printed paper" (none / small / medium / large) adds a blank box for rough work under the question on printed papers only. It never appears in the Quilgo image.
 
    **Answer type.** In step 2 the author picks how students answer:
