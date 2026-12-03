@@ -1,25 +1,29 @@
-# Publishes the portal to Firebase Hosting (https://pmc-qb.web.app) on every
-# push to main. GitHub Pages is NOT affected by this file: it keeps serving
-# the repo exactly as before, so if anything here fails, the GitHub site
-# still works.
+# Publishes the portal to Firebase Hosting (https://pmc-qb.web.app, the site
+# everyone uses) AND publishes firestore.rules -- but ONLY when you ask for it.
+#
+# Two-step flow:
+#   1. `git push`  -> updates GitHub Pages only (saffiullahmalik.github.io/pmc_qb),
+#                     the testing copy. Firebase is NOT touched.
+#   2. When happy:  `git push origin main:production`
+#                     -> this workflow runs and puts the same code on Firebase,
+#                        then publishes firestore.rules.
+#      (Or: GitHub -> Actions -> "Deploy to Firebase" -> "Run workflow".)
+#
+# Note: both sites share ONE Firestore database, so rules always apply to both
+# the moment they're published. Rules are published only in step 2.
 #
 # Safety:
-# - Only these files are ever published: index.html, backup-viewer.html,
-#   sundarstem_logo.png. They are copied into _site/ below; firebase.json
-#   publishes _site/ only. Nothing else in the repo (and nothing that was
-#   never committed, like student CSVs) can go online through this.
-# - Until the FIREBASE_SERVICE_ACCOUNT_PMC_QB secret exists (created by
-#   `firebase init hosting:github`), every step is skipped and the run
-#   stays green.
-# - Firestore rules are only published when the repository variable
-#   DEPLOY_FIRESTORE_RULES is set to "true" (Settings -> Secrets and
-#   variables -> Actions -> Variables). Off by default, because rules
-#   affect the live database used by BOTH sites.
+# - Only index.html, backup-viewer.html and sundarstem_logo.png are ever
+#   published (copied into _site/; firebase.json publishes _site/ only).
+# - The website is published BEFORE the rules, so if the rules step fails
+#   (e.g. missing permission) the site is already updated and nothing breaks.
+# - Until the FIREBASE_SERVICE_ACCOUNT_PMC_QB secret exists, every step is
+#   skipped and the run stays green.
 name: Deploy to Firebase
 
 on:
   push:
-    branches: [main]
+    branches: [production]
   workflow_dispatch:
 
 concurrency:
@@ -31,7 +35,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       HAS_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PMC_QB != '' }}
-      DEPLOY_RULES: ${{ vars.DEPLOY_FIRESTORE_RULES == 'true' }}
     steps:
       - name: Firebase not set up yet
         if: env.HAS_KEY != 'true'
@@ -65,9 +68,5 @@ jobs:
         run: npx --yes firebase-tools@13 deploy --only hosting --project pmc-qb --non-interactive
 
       - name: Publish Firestore rules
-        if: env.HAS_KEY == 'true' && env.DEPLOY_RULES == 'true'
+        if: env.HAS_KEY == 'true'
         run: npx --yes firebase-tools@13 deploy --only firestore:rules --project pmc-qb --non-interactive
-
-      - name: Rules not published (switched off)
-        if: env.HAS_KEY == 'true' && env.DEPLOY_RULES != 'true'
-        run: echo "::notice::Firestore rules were not published (repository variable DEPLOY_FIRESTORE_RULES is not 'true'). Paste firestore.rules into the Firebase console as before."
