@@ -1,0 +1,12 @@
+{
+  "name": "pmc-qb",
+  "private": true,
+  "description": "PMC Question Bank. No build step; these scripts only publish to Firebase.",
+  "scripts": {
+    "check": "git diff --quiet HEAD -- index.html backup-viewer.html sundarstem_logo.png firestore.rules firebase.json || (echo '\n✖ You have uncommitted changes. Commit (and test on GitHub Pages) first, then deploy.\n' && exit 1)",
+    "build": "rm -rf _site && mkdir _site && cp index.html backup-viewer.html sundarstem_logo.png _site/",
+    "deploy": "npm run check && npm run build && firebase deploy --only hosting,firestore:rules --project pmc-qb",
+    "deploy:site": "npm run check && npm run build && firebase deploy --only hosting --project pmc-qb",
+    "deploy:rules": "npm run check && firebase deploy --only firestore:rules --project pmc-qb"
+  }
+}
