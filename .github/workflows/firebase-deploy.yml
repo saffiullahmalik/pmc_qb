@@ -1,0 +1,73 @@
+# Publishes the portal to Firebase Hosting (https://pmc-qb.web.app) on every
+# push to main. GitHub Pages is NOT affected by this file: it keeps serving
+# the repo exactly as before, so if anything here fails, the GitHub site
+# still works.
+#
+# Safety:
+# - Only these files are ever published: index.html, backup-viewer.html,
+#   sundarstem_logo.png. They are copied into _site/ below; firebase.json
+#   publishes _site/ only. Nothing else in the repo (and nothing that was
+#   never committed, like student CSVs) can go online through this.
+# - Until the FIREBASE_SERVICE_ACCOUNT_PMC_QB secret exists (created by
+#   `firebase init hosting:github`), every step is skipped and the run
+#   stays green.
+# - Firestore rules are only published when the repository variable
+#   DEPLOY_FIRESTORE_RULES is set to "true" (Settings -> Secrets and
+#   variables -> Actions -> Variables). Off by default, because rules
+#   affect the live database used by BOTH sites.
+name: Deploy to Firebase
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: firebase-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      HAS_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PMC_QB != '' }}
+      DEPLOY_RULES: ${{ vars.DEPLOY_FIRESTORE_RULES == 'true' }}
+    steps:
+      - name: Firebase not set up yet
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::Skipping Firebase deploy. Run 'firebase init hosting:github' once to create the FIREBASE_SERVICE_ACCOUNT_PMC_QB secret. GitHub Pages is unaffected."
+
+      - uses: actions/checkout@v4
+        if: env.HAS_KEY == 'true'
+
+      - uses: actions/setup-node@v4
+        if: env.HAS_KEY == 'true'
+        with:
+          node-version: 20
+
+      - name: Collect the files to publish
+        if: env.HAS_KEY == 'true'
+        run: |
+          mkdir -p _site
+          cp index.html backup-viewer.html sundarstem_logo.png _site/
+          ls -la _site
+
+      - name: Sign in to Firebase
+        if: env.HAS_KEY == 'true'
+        env:
+          KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PMC_QB }}
+        run: |
+          printf '%s' "$KEY" > "$RUNNER_TEMP/firebase-key.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-key.json" >> "$GITHUB_ENV"
+
+      - name: Publish website to Firebase Hosting
+        if: env.HAS_KEY == 'true'
+        run: npx --yes firebase-tools@13 deploy --only hosting --project pmc-qb --non-interactive
+
+      - name: Publish Firestore rules
+        if: env.HAS_KEY == 'true' && env.DEPLOY_RULES == 'true'
+        run: npx --yes firebase-tools@13 deploy --only firestore:rules --project pmc-qb --non-interactive
+
+      - name: Rules not published (switched off)
+        if: env.HAS_KEY == 'true' && env.DEPLOY_RULES != 'true'
+        run: echo "::notice::Firestore rules were not published (repository variable DEPLOY_FIRESTORE_RULES is not 'true'). Paste firestore.rules into the Firebase console as before."

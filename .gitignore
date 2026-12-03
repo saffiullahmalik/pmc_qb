@@ -1,1 +1,8 @@
 .claude/
+# Built only by the Firebase deploy workflow
+_site/
+.firebase/
+# Real student data -- never commit or publish
+*.csv
+pmc-qb-backup-*.json
+PMC_4_5_6_7_Complete_Upload_Instructions.md
