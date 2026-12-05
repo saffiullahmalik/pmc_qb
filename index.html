@@ -1694,11 +1694,21 @@ document.getElementById("mobile-tabbar").addEventListener("click", e=>{
 });
 
 /* ---------------- data ---------------- */
+const LOADING_GATED_TABS = ["responses","dashboard","postproc","reviewstudents"];
+let sessionsLoadedOnce = false;
 function startDataSubscriptions(){
+  sessionsLoadedOnce = false;
   const qy = query(collection(db,"questions"), orderBy("createdAt","desc"), limit(5000));
   unsubQuestions = onSnapshot(qy, snap=>{
     questions = snap.docs.map(d=>({id:d.id, ...d.data()}));
+    const firstQ = !dataReady.questions;
     dataReady.questions = true;
+    // Response Entry / Contest Dashboard show "Loading…" until questions AND
+    // contests are in, so they need one redraw when each first arrives (not
+    // on every later change -- that would wipe an entry being typed). Real
+    // bug fixed Dec 2026: an invigilator lands straight on Response Entry
+    // and was stuck on "Loading…" forever.
+    if(firstQ && LOADING_GATED_TABS.includes(currentTab)) renderTab();
     // renderWorkload()'s progress cards also read `questions` (countByStatus)
     // to show live draft/in-review/locked counts per assigned chapter.
     if(currentTab==="bank" || currentTab==="activity" || currentTab==="contests" || currentTab==="quilgo" || currentTab==="archive" || currentTab==="workload") renderTab();
@@ -1710,12 +1720,17 @@ function startDataSubscriptions(){
   const cy = query(collection(db,"contests"), orderBy("createdAt","desc"), limit(200));
   unsubContests = onSnapshot(cy, snap=>{
     contests = snap.docs.map(d=>({id:d.id, ...d.data()}));
+    const firstC = !dataReady.contests;
     dataReady.contests = true;
+    if(firstC && LOADING_GATED_TABS.includes(currentTab)) renderTab();
     if(currentTab==="contests" || currentTab==="quilgo" || currentTab==="archive") renderTab();
   }, err=>{ console.error(err); toast("Couldn't load contests ("+err.code+")"); });
   const csy = query(collection(db,"contestSessions"), orderBy("createdAt","desc"), limit(100));
   unsubContestSessions = onSnapshot(csy, snap=>{
     contestSessions = snap.docs.map(d=>({id:d.id, ...d.data()}));
+    // A paper can be "physical" via its session, so the first sessions
+    // snapshot can change which papers Response Entry offers.
+    if(!sessionsLoadedOnce){ sessionsLoadedOnce = true; if(LOADING_GATED_TABS.includes(currentTab) && dataReady.questions && dataReady.contests) renderTab(); }
     // Upload reads activeContests(), which depends on each session's
     // archived flag, so it needs refreshing too.
     if(currentTab==="contests" || currentTab==="quilgo" || currentTab==="archive") renderTab();
