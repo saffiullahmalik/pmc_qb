@@ -200,6 +200,18 @@ service cloud.firestore {
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(["integrityFlags", "meritStatus", "reviewStatus"]));
     }
 
+    // Scanned response sheets kept as proof (Dec 2026): the flattened sheet
+    // and the original photo for a manually entered paper result, same id
+    // as its examSubmissions doc. Invigilators write them when saving a
+    // scanned entry and can look at them again; admins/contest managers
+    // view them from the Contest Dashboard. Holds student work, so other
+    // roles can't read it.
+    match /scanProofs/{id} {
+      allow read: if canManageContests() || isInvigilator();
+      allow create, update: if canManageContests() || isInvigilator();
+      allow delete: if canManageContests();
+    }
+
     // Admin-created batches assigning specific students to a specific
     // student reviewer for integrity review (balanced-random, same shape
     // as pickReviewer() for peer review). Read by isTeacher() so a

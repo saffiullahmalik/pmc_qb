@@ -463,6 +463,12 @@
   .re-opt.re-blank.sel{ background:var(--surface-2); color:var(--ink); border-color:var(--ink-dim); }
   .re-flag{ font-size:11.5px; color:var(--gold); font-weight:600; }
   .re-crop{ height:30px; max-width:160px; border:1px solid var(--border); border-radius:4px; background:#fff; }
+  .cam-ov{ position:fixed; inset:0; z-index:300; background:#000; display:flex; flex-direction:column; }
+  .cam-stage{ position:relative; flex:1; min-height:0; }
+  .cam-stage video, .cam-stage canvas{ position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+  .cam-bar{ padding:10px 14px calc(10px + env(safe-area-inset-bottom)); background:#111; color:#fff; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .cam-msg{ flex:1; min-width:200px; font-size:14px; }
+  .cam-btns{ display:flex; gap:8px; flex-wrap:wrap; }
   .re-overlay{ width:120px; border:1px solid var(--border); border-radius:4px; cursor:zoom-in; background:#fff; }
   .re-review-grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(78px,1fr)); gap:4px 10px; font-size:13px; margin-top:6px; }
   .rs-page{ display:flex; justify-content:center; }
@@ -6219,9 +6225,10 @@ function renderReEntry(c){
       </div>
       ${existing ? `<div class="callout ${lockedQuilgo?"warn":""}" style="margin-top:8px;">${lockedQuilgo
         ? `This student's result for this paper came from a Quilgo import. ${canManageContests?"Saving here will replace it.":"It can't be changed here — ask an admin."}`
-        : `Already entered by <b>${escapeHtml(existing.updatedByName||existing.enteredByName||"—")}</b> on ${fmtDate(existing.updatedAt||existing.enteredAt)} (score ${existing.score??0}/${existing.totalQuestions??qs.length}). Their answers are loaded below — saving again replaces them (the change is recorded).`}</div>` : ""}
+        : `Already entered by <b>${escapeHtml(existing.updatedByName||existing.enteredByName||"—")}</b> on ${fmtDate(existing.updatedAt||existing.enteredAt)} (score ${existing.score??0}/${existing.totalQuestions??qs.length}). Their answers are loaded below — saving again replaces them (the change is recorded).${existing.hasScan?` <button class="btn small" id="re-view-scan" style="margin-left:6px;">📄 View saved scan</button>`:""}`}</div>` : ""}
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:10px 0 6px;">
-        <label class="btn primary" style="cursor:pointer;">📷 Scan response sheet<input type="file" accept="image/*" capture="environment" id="re-scan-file" hidden /></label>
+        <button class="btn primary" id="re-scan-live">📷 Scan with camera</button>
+        <label class="btn" style="cursor:pointer;">🖼 Upload photo<input type="file" accept="image/*" id="re-scan-file" hidden /></label>
         <span class="hint">or tap the answers below. Keyboard: click a row, type letters straight through (A, B, C…); 0 or space = left blank; ↑/↓ move.</span>
       </div>
       <div id="re-scan-status"></div>
@@ -6240,6 +6247,8 @@ function renderReEntry(c){
   document.getElementById("re-cancel").addEventListener("click", back);
   document.getElementById("re-review").addEventListener("click", ()=>openReReview(c));
   document.getElementById("re-scan-file").addEventListener("change", e=>{ const f = e.target.files[0]; e.target.value = ""; if(f) scanResponseSheet(c, f); });
+  document.getElementById("re-scan-live").addEventListener("click", ()=>openLiveScanner(c));
+  document.getElementById("re-view-scan")?.addEventListener("click", ()=>openScanProof(c.id, s.formB));
   grid.querySelectorAll("[data-re-set]").forEach(b=>b.addEventListener("click", ()=>{
     const [i, v] = b.dataset.reSet.split("|");
     setReValue(c, +i, v, true);
@@ -6391,7 +6400,16 @@ async function saveReEntry(c, graded){
     updatedBy: by, updatedByName: byName, updatedAt: now,
     importedAt: existing?.importedAt || now, importedBy: existing?.importedBy || by,
     entryHistory: [...(existing?.entryHistory||[]).slice(-9), {by, byName, at:now, score}],
+    hasScan: !!existing?.hasScan, scanAt: existing?.scanAt || null,
   };
+  const proof = reScan?.proof;
+  if(proof?.sheet){
+    try{
+      await setDoc(doc(db,"scanProofs",`${c.id}_${s.formB}`), {contestId:c.id, formB:s.formB, name:body.name, sheet:proof.sheet, photo:proof.photo||"",
+        scannedBy:by, scannedByName:byName, scannedAt:now, score, totalQuestions:total});
+      body.hasScan = true; body.scanAt = now;
+    }catch(err){ console.error(err); toast("The scanned copy couldn't be stored ("+(err.code||err.message)+") — the answers will still be saved"); }
+  }
   try{
     await setDoc(doc(db,"examSubmissions",`${c.id}_${s.formB}`), body);
     reSubsByFormB.set(s.formB, {id:`${c.id}_${s.formB}`, ...body});
@@ -6451,6 +6469,7 @@ function computeCategoryResults(group, level, subsAll, settings){
   subs.forEach(s=>{
     const r = byF.get(s.formB) || {formB:s.formB, name:s.name||"", school:s.school||"", city:s.city||"", district:s.district||"", testCity:s.testCity||"", r3:0, hard:0, dsum:0, excluded:false, enteredBy:new Set()};
     r.r3 += s.score||0;
+    if(s.hasScan) (r.scans = r.scans||[]).push(s.contestId);
     if(s.meritStatus==="excluded") r.excluded = true;
     r.enteredBy.add(s.source==="manual_entry" ? (s.updatedByName||s.enteredByName||"—") : "Quilgo import");
     (s.answers||[]).forEach(a=>{
@@ -6609,7 +6628,7 @@ function renderDashboardBody(){
     </div>` : ""}
     ${R.rows.length===0 ? emptyState("No results yet for this category. Enter responses in Response Entry or import Quilgo results in Post Processing.") : `
     <div class="table-wrap"><table class="data">
-      <thead><tr><th>Rank</th><th>Name</th><th>Form B</th><th>School</th><th>City</th><th>District</th><th>Test city</th><th>Already in VSS</th><th>R1</th><th>R2</th><th>R3 /${R.r3Max}</th><th>Final</th><th title="Sum of (1 − p) over questions answered correctly">Tie-break pts</th><th>Entered by</th></tr></thead>
+      <thead><tr><th>Rank</th><th>Name</th><th>Form B</th><th>School</th><th>City</th><th>District</th><th>Test city</th><th>Already in VSS</th><th>R1</th><th>R2</th><th>R3 /${R.r3Max}</th><th>Final</th><th title="Sum of (1 − p) over questions answered correctly">Tie-break pts</th><th>Entered by</th><th>Scan</th></tr></thead>
       <tbody>${shown.map(r=>`<tr style="${r.excluded||r.notCounted?"opacity:.55;":""}">
         <td class="mono">${r.excluded?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Excluded</span>`:r.notCounted?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Not counted</span>`:`${r.rank}${r.tied?" =":""}`}</td>
         <td>${escapeHtml(r.name||"—")}</td><td class="mono">${escapeHtml(r.formB)}</td><td>${escapeHtml(r.school||"")}</td><td>${escapeHtml(r.city||"")}</td><td>${escapeHtml(r.district||"")}</td><td>${escapeHtml(r.testCity||"")}</td>
@@ -6617,6 +6636,7 @@ function renderDashboardBody(){
             <option value="" ${!r.decision?"selected":""}>⚑ Decide…</option><option value="count" ${r.decision==="count"?"selected":""}>Count</option><option value="exclude" ${r.decision==="exclude"?"selected":""}>Don't count</option></select>`
           : (r.decision==="count"?"Counted":r.decision==="exclude"?"Not counted":"⚑ Pending")) : ""}</td>
         <td class="mono">${fmt(r.r1)}</td><td class="mono">${fmt(r.r2)}</td><td class="mono">${r.r3}</td><td class="mono"><b>${fmt(r.final)}</b></td><td class="mono">${fmt(r.hard)}</td><td class="hint">${escapeHtml(r.enteredBy)}</td>
+        <td>${(r.scans||[]).map(cid=>{ const p = R.papers.find(x=>x.id===cid); return `<button class="btn small" data-scan-proof="${escapeHtml(cid)}|${escapeHtml(r.formB)}" title="View the scanned sheet">📄${R.papers.length>1&&p?` D${p.day}S${p.slot}`:""}</button>`; }).join(" ")}</td>
       </tr>`).join("")}</tbody>
     </table></div>
     ${filtered.length>100 && !cdShowAll ? `<button class="btn small" id="cd-show-all" style="margin-top:6px;">Show all ${filtered.length}</button>` : ""}`}
@@ -6663,6 +6683,7 @@ function renderDashboardBody(){
   document.getElementById("cd-city")?.addEventListener("change", e=>{ cdCityFilter = e.target.value; cdShowAll = false; renderDashboardBody(); });
   document.getElementById("cd-vss-only")?.addEventListener("change", e=>{ cdVssOnly = e.target.checked; cdShowAll = false; renderDashboardBody(); });
   document.getElementById("cd-vss-only-btn")?.addEventListener("click", ()=>{ cdVssOnly = true; cdShowAll = false; renderDashboardBody(); });
+  body.querySelectorAll("[data-scan-proof]").forEach(b=>b.addEventListener("click", ()=>{ const [cid, f] = b.dataset.scanProof.split("|"); openScanProof(cid, f); }));
   body.querySelectorAll("[data-vss-decision]").forEach(sel=>sel.addEventListener("change", async ()=>{
     const formB = sel.dataset.vssDecision, v = sel.value;
     sel.disabled = true;
@@ -7018,6 +7039,7 @@ async function deleteDemoData(){
     const studentIds = (await getDocs(query(collection(db,"students"), where("demo","==",true)))).docs.map(d=>d.id);
     const refs = [
       ...[...subIds].map(id=>doc(db,"examSubmissions",id)),
+      ...[...subIds].map(id=>doc(db,"scanProofs",id)),
       ...studentIds.map(id=>doc(db,"students",id)),
       doc(db,"resultSettings",roundSlug(DEMO_GROUP)),
       ...demoTeachers.map(t=>doc(db,"teachers",t.email||t.id)),
@@ -7048,8 +7070,8 @@ async function exportResultsExcel(levels){
     levels.forEach(level=>{
       const R = computeCategoryResults(cdGroup, level, cdSubs, cdSettings);
       if(!R.papers.length) return;
-      const merit = [["Rank","Tied","Name","Form B","School","City","District","Test city","Phone","Already in VSS","VSS decision","Round 1","Round 2",`Round 3 (of ${R.r3Max})`,"Final score","Tie-break points","Status","Entered by"],
-        ...R.rows.map(r=>[r.rank??"", r.tied?"tie":"", r.name, r.formB, r.school, r.city, r.district, r.testCity||"", r.phone, r.vssFlag?"Yes":"", r.vssFlag?(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending"):"", r.r1??"", r.r2??"", r.r3, r.final, Math.round(r.hard*100)/100, r.excluded?"Excluded":r.notCounted?"Not counted (VSS)":"", r.enteredBy])];
+      const merit = [["Rank","Tied","Name","Form B","School","City","District","Test city","Phone","Already in VSS","VSS decision","Round 1","Round 2",`Round 3 (of ${R.r3Max})`,"Final score","Tie-break points","Status","Entered by","Scanned copy"],
+        ...R.rows.map(r=>[r.rank??"", r.tied?"tie":"", r.name, r.formB, r.school, r.city, r.district, r.testCity||"", r.phone, r.vssFlag?"Yes":"", r.vssFlag?(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending"):"", r.r1??"", r.r2??"", r.r3, r.final, Math.round(r.hard*100)/100, r.excluded?"Excluded":r.notCounted?"Not counted (VSS)":"", r.enteredBy, (r.scans||[]).length?"Yes":""])];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(merit), `${level} Merit`);
       const items = [["#","Section","Question","Chapter","Difficulty","Attempts","Correct","p-value","Discrimination","Quality"],
         ...R.items.map((it,i)=>[i+1, it.section||"", it.q.titleEn||"", it.q.unit||"", it.q.difficulty||"", it.attempts, it.correct, it.p==null?"":Math.round(it.p*100)/100, it.d==null?"":Math.round(it.d*100)/100, it.p!=null?qualityLabel(it.p,it.d).l:""])];
@@ -7377,53 +7399,602 @@ async function ocrBox(canvas, kind){
   const {data} = await withTimeout(worker.recognize(big), 12000);
   return (data.text||"").replace(/\s+/g, kind==="expression" ? "" : "").trim();
 }
+/* --- robust sheet finder (Dec 2026 rewrite) ---
+   Real report: two scanned copies read poorly and real photos often gave
+   "Couldn't find the four black corner squares". The old finder looked only
+   inside fixed corner zones (38% of the photo), used one global threshold,
+   and required a bounding-box fill of 72%, so a rotated sheet (a square
+   turned 25° fills only ~64% of its box), a sheet smaller than the frame,
+   or a shadow over a corner all failed. Now:
+   1. a local (adaptive) threshold, so shadows and uneven light don't matter;
+   2. every solid dark blob in the WHOLE photo is a candidate, scored by how
+      square/solid it is (best fill over 12 rotation angles, so turning
+      doesn't matter);
+   3. the four markers are chosen as the best-fitting SET: a convex
+      quadrilateral with the sheet's proportions (183×263 mm between marker
+      centres, perspective allowed), four similar blob sizes, and blobs the
+      right size for that sheet (filled bubbles are too small, a pen or a
+      phone on the table doesn't fit the shape);
+   4. each marker centre is refined at full resolution;
+   5. which way up the sheet is (0° / 90° / 180° / 270°) is decided by
+      checking where the printed header (instruction box, Form B boxes)
+      actually is, so an upside-down or sideways photo still reads. */
+function downscaleGray(gray, W, H, maxSide){
+  const s = Math.min(1, maxSide/Math.max(W,H));
+  if(s>=1) return {g:gray, w:W, h:H, s:1};
+  const w = Math.max(1, Math.round(W*s)), h = Math.max(1, Math.round(H*s));
+  const g = new Uint8ClampedArray(w*h);
+  const fx = W/w, fy = H/h;
+  for(let y=0; y<h; y++){
+    const y0 = Math.floor(y*fy), y1 = Math.max(y0+1, Math.floor((y+1)*fy));
+    for(let x=0; x<w; x++){
+      const x0 = Math.floor(x*fx), x1 = Math.max(x0+1, Math.floor((x+1)*fx));
+      let sum = 0, n = 0;
+      for(let yy=y0; yy<y1; yy++){ const row = yy*W; for(let xx=x0; xx<x1; xx++){ sum += gray[row+xx]; n++; } }
+      g[y*w+x] = sum/n;
+    }
+  }
+  return {g, w, h, s: w/W};
+}
+function sheetMarkerCandidates(g, w, h){
+  const W1 = w+1;
+  const I = new Float64Array(W1*(h+1));
+  for(let y=0; y<h; y++){ let row = 0; for(let x=0; x<w; x++){ row += g[y*w+x]; I[(y+1)*W1+x+1] = I[y*W1+x+1]+row; } }
+  const r = Math.max(8, Math.round(Math.min(w,h)/14));
+  const dark = new Uint8Array(w*h);
+  for(let y=0; y<h; y++){
+    const y0 = Math.max(0,y-r), y1 = Math.min(h,y+r+1);
+    for(let x=0; x<w; x++){
+      const x0 = Math.max(0,x-r), x1 = Math.min(w,x+r+1);
+      const mean = (I[y1*W1+x1]-I[y0*W1+x1]-I[y1*W1+x0]+I[y0*W1+x0])/((y1-y0)*(x1-x0));
+      const v = g[y*w+x];
+      if((v < mean*0.75 && v < 175) || v < 50) dark[y*w+x] = 1;
+    }
+  }
+  const lab = new Int32Array(w*h), stack = new Int32Array(w*h);
+  const maxArea = Math.pow(Math.min(w,h)*0.11, 2)*1.6;
+  const out = [];
+  let id = 0;
+  for(let p0=0; p0<w*h; p0++){
+    if(!dark[p0] || lab[p0]) continue;
+    id++;
+    let sp = 0; stack[sp++] = p0; lab[p0] = id;
+    let a=0, sx=0, sy=0, sxx=0, syy=0, sxy=0, minX=w, maxX=0, minY=h, maxY=0, touch=false;
+    while(sp){
+      const q = stack[--sp]; const x = q%w, y = (q-x)/w;
+      a++; sx+=x; sy+=y; sxx+=x*x; syy+=y*y; sxy+=x*y;
+      if(x<minX)minX=x; if(x>maxX)maxX=x; if(y<minY)minY=y; if(y>maxY)maxY=y;
+      if(x===0||y===0||x===w-1||y===h-1) touch = true;
+      if(x>0 && dark[q-1] && !lab[q-1]){ lab[q-1]=id; stack[sp++]=q-1; }
+      if(x<w-1 && dark[q+1] && !lab[q+1]){ lab[q+1]=id; stack[sp++]=q+1; }
+      if(y>0 && dark[q-w] && !lab[q-w]){ lab[q-w]=id; stack[sp++]=q-w; }
+      if(y<h-1 && dark[q+w] && !lab[q+w]){ lab[q+w]=id; stack[sp++]=q+w; }
+    }
+    if(touch || a<20 || a>maxArea || maxX-minX<3 || maxY-minY<3) continue;
+    const mx = sx/a, my = sy/a;
+    const cxx = sxx/a-mx*mx, cyy = syy/a-my*my, cxy = sxy/a-mx*my;
+    const tr = cxx+cyy, det = cxx*cyy-cxy*cxy, disc = Math.sqrt(Math.max(0, tr*tr/4-det));
+    const l1 = tr/2+disc, l2 = tr/2-disc;
+    if(l2<=0 || l1/l2>4) continue;
+    const solidity = a/(12*Math.sqrt(l1*l2));     // 1.0 for a solid square, ~1.05 for a solid disc
+    if(solidity<0.75 || solidity>1.3) continue;
+    // Best fill of a rotated bounding box (12 angles): ~1.0 for a square at
+    // any angle, ~0.79 for a disc (a filled bubble) -- used in scoring.
+    const pts = [];
+    for(let y=minY; y<=maxY; y++) for(let x=minX; x<=maxX; x++) if(lab[y*w+x]===id) pts.push(x-mx, y-my);
+    let fill = 0;
+    for(let k=0; k<12; k++){
+      const t = k*Math.PI/24, c = Math.cos(t), s = Math.sin(t);
+      let u0=1e9,u1=-1e9,v0=1e9,v1=-1e9;
+      for(let i=0;i<pts.length;i+=2){ const u = pts[i]*c+pts[i+1]*s, v = -pts[i]*s+pts[i+1]*c; if(u<u0)u0=u; if(u>u1)u1=u; if(v<v0)v0=v; if(v>v1)v1=v; }
+      fill = Math.max(fill, a/((u1-u0+1)*(v1-v0+1)));
+    }
+    if(fill<0.68) continue;
+    out.push({x:mx, y:my, area:a, fill});
+  }
+  return out;
+}
+const RS_MARKER_ASPECT = (270-7)/(190-7);   // marker centre distances, long/short
+function bestMarkerQuad(cands, w, h){
+  const C = cands.slice().sort((a,b)=>b.area*b.fill-a.area*a.fill).slice(0,18);
+  const top = [];
+  const n = C.length;
+  for(let a=0;a<n;a++) for(let b=a+1;b<n;b++) for(let c=b+1;c<n;c++) for(let d=c+1;d<n;d++){
+    const P = [C[a],C[b],C[c],C[d]];
+    const areas = P.map(p=>p.area), maxA = Math.max(...areas), minA = Math.min(...areas);
+    if(maxA>minA*7) continue;
+    const mx = (P[0].x+P[1].x+P[2].x+P[3].x)/4, my = (P[0].y+P[1].y+P[2].y+P[3].y)/4;
+    const Q = P.slice().sort((p,q)=>Math.atan2(p.y-my,p.x-mx)-Math.atan2(q.y-my,q.x-mx));   // clockwise on screen (y down)
+    let convex = true, area2 = 0;
+    for(let i=0;i<4;i++){
+      const p = Q[i], q = Q[(i+1)%4], r = Q[(i+2)%4];
+      if((q.x-p.x)*(r.y-q.y)-(q.y-p.y)*(r.x-q.x) <= 0) convex = false;
+      area2 += p.x*q.y-q.x*p.y;
+    }
+    if(!convex || area2/2 < 0.03*w*h) continue;
+    const side = i=>Math.hypot(Q[(i+1)%4].x-Q[i].x, Q[(i+1)%4].y-Q[i].y);
+    const s = [0,1,2,3].map(side);
+    if(Math.max(s[0],s[2])>2.6*Math.min(s[0],s[2]) || Math.max(s[1],s[3])>2.6*Math.min(s[1],s[3])) continue;
+    const pA = (s[0]+s[2])/2, pB = (s[1]+s[3])/2;
+    const shortSide = Math.min(pA,pB), aspect = Math.max(pA,pB)/shortSide;
+    if(aspect<1.05 || aspect>2.4) continue;
+    // Each square's size against the sheet's scale AT THAT CORNER (the two
+    // sides meeting there): under perspective the near squares look bigger
+    // than the far ones, but each still matches its own corner's scale.
+    const ratios = Q.map((p,i)=>p.area/(s[(i+3)%4]*s[i]*49/(183*263)));
+    const rMax = Math.max(...ratios), rMin = Math.min(...ratios);
+    const sizeRatio = Math.exp(ratios.reduce((t,v)=>t+Math.log(v),0)/4);
+    if(sizeRatio<0.2 || sizeRatio>5) continue;
+    const meanA = areas.reduce((t,v)=>t+v,0)/4;
+    const meanFill = P.reduce((t,p)=>t+p.fill,0)/4;
+    // The real corner squares enclose everything else on the sheet (filled
+    // bubbles, the header), so other solid blobs should lie INSIDE the quad;
+    // a quad that uses a bubble as a "corner" leaves many of them outside.
+    let inside = 0, others = 0;
+    for(const p of cands){
+      if(P.includes(p)) continue;
+      others++;
+      let inQ = true;
+      for(let i=0;i<4 && inQ;i++){ const u = Q[i], v = Q[(i+1)%4]; if((v.x-u.x)*(p.y-u.y)-(v.y-u.y)*(p.x-u.x) < 0) inQ = false; }
+      if(inQ) inside++;
+    }
+    const insideFrac = others ? inside/others : 1;
+    const score = -2.5*Math.abs(Math.log(aspect/RS_MARKER_ASPECT)) - 1.5*Math.log(rMax/rMin) - 0.8*Math.abs(Math.log(sizeRatio))
+      + 6*(meanFill-0.8) + 0.3*Math.log(area2/2/(w*h)) + 3*insideFrac;
+    top.push({pts:Q, score, insideFrac, shortStarts: pA<=pB ? [0,2] : [1,3], markerSide: Math.sqrt(meanA)});
+  }
+  top.sort((a,b)=>b.score-a.score);
+  return top.slice(0,6);
+}
+// Marker centre at full resolution: the dark blob around the rough point.
+function refineMarker(gray, W, H, p, side){
+  const R = Math.max(4, Math.round(side*1.15));
+  const x0 = Math.max(0, Math.round(p.x)-R), x1 = Math.min(W-1, Math.round(p.x)+R);
+  const y0 = Math.max(0, Math.round(p.y)-R), y1 = Math.min(H-1, Math.round(p.y)+R);
+  const vals = [];
+  for(let y=y0;y<=y1;y+=2) for(let x=x0;x<=x1;x+=2) vals.push(gray[y*W+x]);
+  if(vals.length<9) return p;
+  vals.sort((a,b)=>a-b);
+  const thr = (vals[Math.floor(vals.length*0.05)]+vals[Math.floor(vals.length*0.95)])/2;
+  // start from the darkest pixel near the rough centre
+  let start = -1, bestV = 256;
+  const r0 = Math.max(2, side*0.35);
+  for(let y=Math.round(p.y-r0); y<=Math.round(p.y+r0); y++) for(let x=Math.round(p.x-r0); x<=Math.round(p.x+r0); x++){
+    if(x<x0||x>x1||y<y0||y>y1) continue;
+    const v = gray[y*W+x]; if(v<bestV){ bestV = v; start = y*W+x; }
+  }
+  if(start<0 || bestV>thr) return p;
+  const seen = new Set([start]), st = [start];
+  let sx=0, sy=0, n=0, touch=false;
+  while(st.length){
+    const q = st.pop(); const x = q%W, y = (q-x)/W;
+    sx+=x; sy+=y; n++;
+    if(x<=x0||x>=x1||y<=y0||y>=y1){ touch = true; continue; }
+    for(const r of [q-1,q+1,q-W,q+W]) if(!seen.has(r) && gray[r]<=thr){ seen.add(r); st.push(r); }
+    if(n>R*R*4){ touch = true; break; }
+  }
+  return (touch || n<6) ? p : {x:sx/n, y:sy/n};
+}
+// Which way up: printed header lines (instruction box border, Form B boxes)
+// should show strong local contrast where the layout says they are.
+function sheetOrientationScore(gray, W, H, Hm){
+  const pts = [];
+  for(let x=14; x<=176; x+=6){ pts.push([x,35]); pts.push([x,53]); }
+  for(let y=38; y<=50; y+=4){ pts.push([10,y]); pts.push([180,y]); }
+  for(let k=0;k<13;k++){ pts.push([30+k*6.5, 29]); pts.push([35.5+k*6.5, 29]); }
+  const sample = (x,y)=>{ const p = applyH(Hm, x, y); const xi = Math.round(p.x), yi = Math.round(p.y); return (xi<0||yi<0||xi>=W||yi>=H) ? null : gray[yi*W+xi]; };
+  let total = 0, n = 0;
+  for(const [x,y] of pts){
+    let mn = 255, mx = 0, ok = false;
+    for(let dy=-0.8; dy<=0.81; dy+=0.4) for(let dx=-0.8; dx<=0.81; dx+=0.4){ const v = sample(x+dx,y+dy); if(v==null) continue; ok = true; if(v<mn) mn = v; }
+    for(let dy=-2; dy<=2.01; dy+=1) for(let dx=-2; dx<=2.01; dx+=1){ const v = sample(x+dx,y+dy); if(v!=null && v>mx) mx = v; }
+    if(!ok || mx<=0) continue;
+    total += (mx-mn)/mx; n++;
+  }
+  return n ? total/n : 0;
+}
+// Finds the sheet. Returns {corners:[TL,TR,BL,BR] in photo pixels, Hm (mm →
+// photo), quad (rough corner points, for the live camera outline)} or null.
+// opts.fast skips refinement and orientation (live preview only).
+function detectSheetCorners(gray, W, H, opts){
+  const o = opts||{};
+  const {g, w, h, s} = downscaleGray(gray, W, H, o.maxSide||900);
+  const quads = bestMarkerQuad(sheetMarkerCandidates(g, w, h), w, h);
+  if(!quads.length) return null;
+  // Each geometric guess (best first) must be CONFIRMED (sheetMarkersOk:
+  // four solid dark squares with plain paper around them, which survives
+  // blur). A sheet with a corner outside the photo has no valid guess, so
+  // it's refused instead of read wrongly. The printed header then decides
+  // which of the two ways up it is.
+  const sols = [];
+  for(const quad of (o.fast ? quads.slice(0,2) : quads)){
+    let pts = quad.pts.map(p=>({x:p.x/s, y:p.y/s}));
+    if(!o.fast) pts = pts.map(p=>refineMarker(gray, W, H, p, quad.markerSide/s));
+    let best = null; const both = [];
+    for(const st of quad.shortStarts){
+      const o4 = [0,1,2,3].map(k=>pts[(st+k)%4]);
+      const corners = [o4[0], o4[1], o4[3], o4[2]];
+      const Hm = homography(RS_MARKER_CENTERS, corners);
+      if(!Hm) continue;
+      const sc = o.fast ? 0 : sheetOrientationScore(gray, W, H, Hm);
+      both.push({corners, Hm, sc});
+      if(!best || sc>best.sc) best = {corners, Hm, sc};
+    }
+    if(!best || !sheetMarkersOk(gray, W, H, best.Hm)) continue;
+    if(!o.all) return {corners: best.corners, Hm: best.Hm, quad: pts, score: quad.score, header: best.sc};
+    sols.push(...both.sort((a,b)=>b.sc-a.sc).map(x=>({...x, quad: pts, insideFrac: quad.insideFrac})));
+  }
+  return o.all ? sols : null;
+}
+// Each corner square, seen through the homography: its inside must be much
+// darker than the paper just beyond it (towards the sheet's middle). A
+// filled bubble or a letter mistaken for a corner fails this.
+function sheetMarkersOk(gray, W, H, Hm){
+  const at = (x,y)=>{ const p = applyH(Hm, x, y); const xi = Math.round(p.x), yi = Math.round(p.y); return (xi<0||yi<0||xi>=W||yi>=H) ? null : gray[yi*W+xi]; };
+  for(const m of RS_MARKER_CENTERS){
+    const left = m.x<RS.W/2, top = m.y<RS.H/2;
+    const X = u=>left ? u : RS.W-u, Y = v=>top ? v : RS.H-v;
+    let inSum = 0, inN = 0; const ring = [];
+    for(let v=1; v<=6.01; v+=0.6) for(let u=1; u<=6.01; u+=0.6){ const g = at(X(u),Y(v)); if(g!=null){ inSum += g; inN++; } }
+    for(let a=0; a<=10.01; a+=0.5){
+      for(const b of [8.4, 9.2, 10]){ const g1 = at(X(b),Y(a)); if(g1!=null) ring.push(g1); const g2 = at(X(a),Y(b)); if(g2!=null) ring.push(g2); }
+    }
+    if(inN<50 || ring.length<40) return false;
+    ring.sort((p,q)=>p-q);
+    const paper = ring[Math.floor(ring.length*0.6)];
+    if(paper<40 || (inSum/inN)/paper > 0.6) return false;
+  }
+  return true;
+}
+// Small per-row correction after flattening: paper curl, lens distortion and
+// a slightly-off marker centre can shift a row by a millimetre or so, enough
+// to read the wrong bubble. Each multiple-choice row is nudged (±1.5 mm) to
+// where its printed bubble outlines actually are.
+function ringInk(warped, cx, cy, r){
+  const {data, w, PX} = warped;
+  let sum = 0, n = 0;
+  for(let k=0;k<20;k++){
+    const t = k*Math.PI/10;
+    const x = Math.round((cx+r*Math.cos(t))*PX), y = Math.round((cy+r*Math.sin(t))*PX);
+    const v = data[y*w+x]; if(v===undefined) continue;
+    sum += v; n++;
+  }
+  return n ? 255-sum/n : 0;
+}
+function bestRowOffset(warped, it){
+  let best = {dx:0, dy:0, sc:-Infinity};
+  for(let dy=-1.5; dy<=1.501; dy+=0.25) for(let dx=-1.5; dx<=1.501; dx+=0.25){
+    let sc = 0;
+    for(const b of it.bubbles) sc += ringInk(warped, b.cx+dx, b.cy+dy, b.r);
+    sc -= (Math.abs(dx)+Math.abs(dy))*1.5*it.bubbles.length;
+    if(sc>best.sc) best = {dx, dy, sc};
+  }
+  return best;
+}
+// Scanned-copy viewer (Contest Dashboard merit list, and Response Entry for
+// an entry that was scanned): the flattened sheet with what was saved drawn
+// over it -- green = saved answer marked correct, red = marked wrong, dashed
+// blue = the correct bubble -- plus the original photo and the answer table.
+async function openScanProof(contestId, formB){
+  const c = contests.find(x=>x.id===contestId);
+  const root = document.getElementById("modal-root");
+  root.innerHTML = `<div class="overlay" id="sp-ov"><div class="drawer wide"><div class="drawer-head"><h2 style="margin:0; font-size:16px;">Scanned copy</h2><button class="btn small ghost" id="sp-close">Close</button></div><div id="sp-body">${loadingState("Loading the scanned copy…")}</div></div></div>`;
+  document.getElementById("sp-close").addEventListener("click", closeModal);
+  document.getElementById("sp-ov").addEventListener("click", e=>{ if(e.target.id==="sp-ov") closeModal(); });
+  const id = `${contestId}_${formB}`;
+  let proof, sub;
+  try{
+    const [ps, ss] = await Promise.all([getDoc(doc(db,"scanProofs",id)), getDoc(doc(db,"examSubmissions",id))]);
+    proof = ps.exists() ? ps.data() : null; sub = ss.exists() ? ss.data() : null;
+  }catch(err){
+    console.error(err);
+    const b = document.getElementById("sp-body"); if(b) b.innerHTML = `<div class="callout warn">Couldn't load (${escapeHtml(err.code||err.message)}).</div>`;
+    return;
+  }
+  const body = document.getElementById("sp-body");
+  if(!body) return;
+  if(!proof){ body.innerHTML = `<div class="callout">No scanned copy is stored for this student on this paper (the answers were typed in, or saved before scanned copies were kept).</div>`; return; }
+  const qs = c ? paperQuestions(c) : [];
+  const ansBy = new Map((sub?.answers||[]).map(a=>[a.questionId, a]));
+  const changed = sub && proof.scannedAt && sub.updatedAt && sub.updatedAt > proof.scannedAt && (sub.score!==proof.score);
+  body.innerHTML = `
+    <div class="hint" style="margin-bottom:8px;"><b>${escapeHtml(sub?.name||proof.name||"—")}</b> · <span class="mono">${escapeHtml(formB)}</span> · ${escapeHtml(c ? contestPaperLabel(c) : contestId)}<br>
+      Scanned by ${escapeHtml(proof.scannedByName||proof.scannedBy||"—")} on ${fmtDate(proof.scannedAt)} · score when scanned ${proof.score??"—"}/${proof.totalQuestions??"—"}${sub?` · saved score now <b>${sub.score??0}/${sub.totalQuestions??qs.length}</b> (last saved by ${escapeHtml(sub.updatedByName||"—")})`:""}</div>
+    ${changed ? `<div class="callout warn" style="margin-bottom:8px;">The answers were changed after this scan. Compare the marks below with the sheet.</div>` : ""}
+    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
+      <button class="btn small primary" data-sp-view="sheet">Sheet with saved answers</button>
+      ${proof.photo ? `<button class="btn small" data-sp-view="photo">Original photo</button>` : ""}
+      <button class="btn small" id="sp-dl">⬇ Download</button>
+    </div>
+    <div style="overflow:auto; max-height:62vh; border:1px solid var(--border); border-radius:6px; background:#fff;"><canvas id="sp-canvas" style="width:100%; display:block;"></canvas><img id="sp-photo" alt="Original photo" style="width:100%; display:none;" /></div>
+    <p class="hint" style="margin:6px 0;">Green circle = saved answer, marked correct · red = saved answer, marked wrong · dashed blue = the correct bubble. Typed answers are written next to their box (green = correct, red = wrong).</p>
+    ${c ? `<details class="records-details"><summary class="section-label" style="cursor:pointer; display:inline-block;">Answers saved (${qs.length})</summary>
+      <div class="table-wrap"><table class="data"><thead><tr><th>Q</th><th>Saved answer</th><th>Correct answer</th><th>Result</th></tr></thead><tbody>
+      ${qs.map((q,i)=>{ const a = ansBy.get(q.id); return `<tr><td class="mono">${i+1}</td><td class="mono">${escapeHtml(a?.chosenLabel||"—")}</td><td class="mono">${escapeHtml(answerKeyText(q))}</td><td>${a?.result==="Correct"?"✓":a?.chosenLabel?"✗":"blank"}</td></tr>`; }).join("")}
+      </tbody></table></div></details>` : ""}`;
+  const cv = document.getElementById("sp-canvas"), photoImg = document.getElementById("sp-photo");
+  const img = new Image();
+  img.onload = ()=>{
+    cv.width = img.width; cv.height = img.height;
+    const g = cv.getContext("2d");
+    g.drawImage(img, 0, 0);
+    if(!c) return;
+    const k = img.width/RS.W;
+    responseSheetLayout(c).items.forEach(it=>{
+      const a = ansBy.get(it.q.id);
+      if(it.type==="mcq"){
+        const ci = getQuestionOptions(it.q).findIndex(o=>o.id===getCorrectOptionId(it.q));
+        const cb = it.bubbles[ci];
+        if(cb){ g.setLineDash([4,3]); g.strokeStyle = "#1d6fd8"; g.lineWidth = 1.5; g.beginPath(); g.arc(cb.cx*k, cb.cy*k, cb.r*k+4, 0, Math.PI*2); g.stroke(); g.setLineDash([]); }
+        const sb = a?.chosenLabel ? it.bubbles.find(b=>b.label===a.chosenLabel) : null;
+        if(sb){ g.strokeStyle = a.result==="Correct" ? "#1f9d55" : "#d33"; g.lineWidth = 3; g.beginPath(); g.arc(sb.cx*k, sb.cy*k, sb.r*k+2, 0, Math.PI*2); g.stroke(); }
+      } else if(a?.chosenLabel){
+        const b = it.boxes[it.boxes.length-1];
+        g.fillStyle = a.result==="Correct" ? "#1f9d55" : "#d33";
+        g.font = `bold ${Math.max(10, it.rowH*k*0.45)}px sans-serif`;
+        g.fillText(a.chosenLabel, (b.x+b.w)*k - g.measureText(a.chosenLabel).width - 4, (b.y+b.h)*k - 4);
+      }
+    });
+  };
+  img.src = proof.sheet;
+  if(proof.photo) photoImg.src = proof.photo;
+  let view = "sheet";
+  body.querySelectorAll("[data-sp-view]").forEach(b=>b.addEventListener("click", ()=>{
+    view = b.dataset.spView;
+    body.querySelectorAll("[data-sp-view]").forEach(x=>x.classList.toggle("primary", x===b));
+    cv.style.display = view==="sheet" ? "block" : "none";
+    photoImg.style.display = view==="photo" ? "block" : "none";
+  }));
+  document.getElementById("sp-dl").addEventListener("click", ()=>{
+    const a = document.createElement("a");
+    a.href = view==="sheet" ? cv.toDataURL("image/jpeg", 0.85) : proof.photo;
+    a.download = `scan_${formB}_${(c?paperZipBase(c):contestId)}_${view}.jpg`;
+    a.click();
+  });
+}
+function canvasToGray(cv){
+  const W = cv.width, H = cv.height;
+  const px = cv.getContext("2d", {willReadFrequently:true}).getImageData(0, 0, W, H).data;
+  const gray = new Uint8ClampedArray(W*H);
+  for(let i=0, p=0; p<gray.length; i+=4, p++) gray[p] = (px[i]*299+px[i+1]*587+px[i+2]*114)/1000;
+  return gray;
+}
+function scaledCanvas(src, maxSide){
+  const sw = src.videoWidth || src.width, sh = src.videoHeight || src.height;
+  const k = Math.min(1, maxSide/Math.max(sw, sh));
+  const cv = document.createElement("canvas"); cv.width = Math.round(sw*k); cv.height = Math.round(sh*k);
+  cv.getContext("2d", {willReadFrequently:true}).drawImage(src, 0, 0, cv.width, cv.height);
+  return cv;
+}
+// Proof kept with the entry (Dec 2026 request: "we also need that scanned
+// copy to verify and keep it as proof"): the flattened sheet (4 px/mm,
+// greyscale) and the original photo (≤1280 px), as JPEGs small enough to
+// fit one Firestore document together (Spark plan: no Storage bucket).
+function makeScanProof(res, photoCanvas){
+  const {warped} = res;
+  const t = document.createElement("canvas"); t.width = warped.w; t.height = warped.h;
+  const tctx = t.getContext("2d"); const im = tctx.createImageData(warped.w, warped.h);
+  for(let i=0;i<warped.data.length;i++){ const o = i*4; im.data[o]=im.data[o+1]=im.data[o+2]=warped.data[i]; im.data[o+3]=255; }
+  tctx.putImageData(im, 0, 0);
+  const sheetCv = document.createElement("canvas");
+  sheetCv.width = Math.round(RS.W*4); sheetCv.height = Math.round(RS.H*4);
+  sheetCv.getContext("2d").drawImage(t, 0, 0, sheetCv.width, sheetCv.height);
+  const photoCv = scaledCanvas(photoCanvas, 1280);
+  let qs = 0.72, qp = 0.6, sheet, photo;
+  for(let k=0; k<6; k++){
+    sheet = sheetCv.toDataURL("image/jpeg", qs);
+    photo = photoCv.toDataURL("image/jpeg", qp);
+    if(sheet.length+photo.length < 900000) break;
+    qs = Math.max(0.35, qs-0.08); qp = Math.max(0.3, qp-0.1);
+  }
+  if(sheet.length+photo.length >= 900000) photo = "";
+  return {sheet, photo};
+}
+async function scanFromCanvas(c, cv){
+  const work = scaledCanvas(cv, 2000);
+  const res = await readResponseSheetPixels(c, canvasToGray(work), work.width, work.height, true);
+  res.proof = makeScanProof(res, cv);
+  return res;
+}
+const SCAN_HELP = "Couldn't find the sheet. Make sure all four black corner squares are inside the photo (step back a little), the sheet lies flat, and the light is even. Angle and rotation don't matter.";
 async function scanResponseSheet(c, file){
   const status = document.getElementById("re-scan-status");
   if(!status) return;
   status.innerHTML = `<div class="callout">Reading the sheet… keep this page open.</div>`;
   try{
     const bmp = await createImageBitmap(file, {imageOrientation:"from-image"}).catch(()=>createImageBitmap(file));
-    const scale = Math.min(1, 2000/Math.max(bmp.width, bmp.height));
-    const W = Math.round(bmp.width*scale), H = Math.round(bmp.height*scale);
-    const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
-    const ctx = cv.getContext("2d", {willReadFrequently:true});
-    ctx.drawImage(bmp, 0, 0, W, H);
-    const px = ctx.getImageData(0, 0, W, H).data;
-    const gray = new Uint8ClampedArray(W*H);
-    for(let i=0, p=0; p<gray.length; i+=4, p++) gray[p] = (px[i]*299+px[i+1]*587+px[i+2]*114)/1000;
-    const res = await readResponseSheetPixels(c, gray, W, H, true);
-    applyScanResult(c, res);
+    const cv = scaledCanvas(bmp, 2600);
+    applyScanResult(c, await scanFromCanvas(c, cv));
   }catch(err){
     console.error(err);
-    status.innerHTML = `<div class="callout warn">${err.message==="NO_MARKERS"
-      ? "Couldn't find the four black corner squares. Retake the photo: the whole sheet in the frame, flat on a table, good light, no shadow over the corners, phone held straight above it."
+    status.innerHTML = `<div class="callout warn">${err.message==="NO_MARKERS" ? SCAN_HELP
       : "Couldn't read this photo ("+escapeHtml(err.message||"error")+"). Try again, or enter the answers by hand."}</div>`;
   }
 }
+/* Live camera (Dec 2026 request: "when camera is open, when it can see the
+   sheet corners it should lock automatically, no need to click"). Each
+   ~180 ms a small copy of the video frame is searched for the sheet
+   (detectSheetCorners fast mode, ~15 ms); its outline is drawn over the
+   video. Once the outline has held still for 4 frames in a row (~0.7 s) a
+   full-resolution frame is read with the complete checks. If that read is
+   refused (blur, a corner just out of view), it keeps looking. */
+function openLiveScanner(c){
+  if(!navigator.mediaDevices?.getUserMedia){ toast("This browser can't open the camera here — use Upload photo"); return; }
+  const root = document.getElementById("confirm-root");
+  root.innerHTML = `
+    <div class="cam-ov" id="cam-ov">
+      <div class="cam-stage" id="cam-stage"><video id="cam-video" playsinline muted autoplay></video><canvas id="cam-draw"></canvas></div>
+      <div class="cam-bar">
+        <div id="cam-msg" class="cam-msg">Starting the camera…</div>
+        <div class="cam-btns">
+          <button class="btn small" id="cam-close">Close</button>
+          <button class="btn small" id="cam-shot">Capture now</button>
+          <label class="btn small" style="cursor:pointer;">Upload photo<input type="file" accept="image/*" id="cam-file" hidden /></label>
+        </div>
+      </div>
+    </div>`;
+  const video = document.getElementById("cam-video"), draw = document.getElementById("cam-draw"), stage = document.getElementById("cam-stage");
+  const msg = t=>{ const m = document.getElementById("cam-msg"); if(m) m.textContent = t; };
+  const st = {stream:null, stopped:false, busy:false, stable:0, last:null, timer:null, misses:0};
+  const close = ()=>{
+    st.stopped = true; clearTimeout(st.timer);
+    st.stream?.getTracks().forEach(t=>t.stop());
+    if(document.getElementById("cam-ov")) root.innerHTML = "";
+  };
+  document.getElementById("cam-close").addEventListener("click", close);
+  document.getElementById("cam-file").addEventListener("change", e=>{ const f = e.target.files[0]; if(!f) return; close(); scanResponseSheet(c, f); });
+  const small = document.createElement("canvas");
+  const drawOutline = (pts, sw, color, progress)=>{
+    const dpr = window.devicePixelRatio||1, cw = stage.clientWidth, ch = stage.clientHeight;
+    if(draw.width!==Math.round(cw*dpr)){ draw.width = Math.round(cw*dpr); draw.height = Math.round(ch*dpr); }
+    const g = draw.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,cw,ch);
+    if(!pts || !video.videoWidth) return;
+    const k = Math.min(cw/video.videoWidth, ch/video.videoHeight), ox = (cw-video.videoWidth*k)/2, oy = (ch-video.videoHeight*k)/2;
+    const P = pts.map(p=>({x: ox+p.x/sw*k, y: oy+p.y/sw*k}));
+    g.lineWidth = 4; g.strokeStyle = color; g.fillStyle = color.replace("1)", "0.18)");
+    g.beginPath(); P.forEach((p,i)=>i?g.lineTo(p.x,p.y):g.moveTo(p.x,p.y)); g.closePath(); g.fill(); g.stroke();
+    P.forEach(p=>{ g.beginPath(); g.arc(p.x, p.y, 9, 0, Math.PI*2); g.stroke(); });
+    if(progress>0){ const cx = P.reduce((t,p)=>t+p.x,0)/4, cy = P.reduce((t,p)=>t+p.y,0)/4;
+      g.lineWidth = 7; g.strokeStyle = "rgba(255,255,255,0.95)"; g.beginPath(); g.arc(cx, cy, 30, -Math.PI/2, -Math.PI/2+Math.PI*2*progress); g.stroke(); }
+  };
+  const capture = async (manual)=>{
+    if(st.busy || st.stopped) return;
+    st.busy = true;
+    msg(manual ? "Reading this frame…" : "Got it — reading the sheet…");
+    try{
+      const full = scaledCanvas(video, 3000);
+      const res = await scanFromCanvas(c, full);
+      if(st.stopped) return;
+      try{ navigator.vibrate?.(60); }catch(_){}
+      close();
+      applyScanResult(c, res);
+    }catch(err){
+      console.warn(err);
+      st.busy = false; st.stable = 0;
+      msg(err.message==="NO_MARKERS" ? "Almost — hold the phone steady with all four corner squares in view…" : "Couldn't read that frame — trying again…");
+    }
+  };
+  document.getElementById("cam-shot").addEventListener("click", ()=>capture(true));
+  const tick = ()=>{
+    if(st.stopped) return;
+    st.timer = setTimeout(tick, 180);
+    if(st.busy || !video.videoWidth) return;
+    const sw = Math.min(1, 640/Math.max(video.videoWidth, video.videoHeight));
+    small.width = Math.round(video.videoWidth*sw); small.height = Math.round(video.videoHeight*sw);
+    small.getContext("2d", {willReadFrequently:true}).drawImage(video, 0, 0, small.width, small.height);
+    let det = null;
+    try{ det = detectSheetCorners(canvasToGray(small), small.width, small.height, {fast:true, maxSide:640}); }catch(e){ console.warn(e); }
+    if(!det){
+      st.stable = 0; st.last = null; st.misses++;
+      drawOutline(null, sw);
+      if(st.misses>3) msg("Point the camera at the whole sheet — all four black corner squares must be visible.");
+      return;
+    }
+    st.misses = 0;
+    const diag = Math.hypot(small.width, small.height);
+    const moved = st.last ? Math.max(...det.quad.map((p,i)=>Math.hypot(p.x-st.last[i].x, p.y-st.last[i].y)))/diag : 1;
+    st.stable = moved<0.02 ? st.stable+1 : 1;
+    st.last = det.quad;
+    const need = 4;
+    drawOutline(det.quad, sw, st.stable>=need ? "rgba(31,157,85,1)" : "rgba(255,196,0,1)", Math.min(1, st.stable/need));
+    if(st.stable>=need) capture(false);
+    else msg("Sheet found — hold still…");
+  };
+  navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}, width:{ideal:2560}, height:{ideal:1440}}, audio:false})
+    .then(stream=>{
+      if(st.stopped){ stream.getTracks().forEach(t=>t.stop()); return; }
+      st.stream = stream; video.srcObject = stream;
+      return video.play().then(()=>{ msg("Point the camera at the sheet. It captures by itself."); tick(); });
+    })
+    .catch(err=>{
+      console.error(err);
+      msg(err.name==="NotAllowedError" ? "Camera permission was refused. Allow the camera for this site in your browser settings, or use Upload photo." : "Couldn't open the camera ("+(err.name||err.message)+"). Use Upload photo instead.");
+    });
+}
 // Pure pixel → answers step (no DOM), kept separate so it can be tested on
 // a rendered sheet image. withOcr=false skips the handwriting reader.
+// How well THIS paper's layout fits a candidate flattening: in what share of
+// multiple-choice rows do the printed bubble outlines sit where expected
+// (much darker rings there than half a bubble or half a row away)? A wrong
+// corner guess, or the sheet the wrong way up, scores low.
+function layoutFit(warped, layout){
+  const rows = layout.items.filter(it=>it.type==="mcq");
+  if(!rows.length) return null;
+  const step = Math.max(1, Math.floor(rows.length/24));
+  // Blur-proof: a bubble (outline + faint letter, or a fill) makes its whole
+  // disc darker on average than the blank paper in the gaps between
+  // bubbles, however blurred the photo is.
+  const {data, w, PX} = warped;
+  const disc = (cx, cy, r)=>{ let s = 0, n = 0; const R = r*PX, X = cx*PX, Y = cy*PX;
+    for(let y=Math.floor(Y-R); y<=Math.ceil(Y+R); y++) for(let x=Math.floor(X-R); x<=Math.ceil(X+R); x++){ if((x-X)*(x-X)+(y-Y)*(y-Y)>R*R) continue; const v = data[y*w+x]; if(v!==undefined){ s += v; n++; } }
+    return n ? s/n : 255; };
+  let good = 0, tot = 0;
+  for(let k=0; k<rows.length; k+=step){
+    const it = rows[k], B = it.bubbles;
+    if(B.length<2) continue;
+    const o = bestRowOffset(warped, it);
+    const bub = B.reduce((t,b)=>t+disc(b.cx+o.dx, b.cy+o.dy, b.r*1.05), 0)/B.length;
+    let gap = 0;
+    for(let j=0; j<B.length-1; j++) gap += disc((B[j].cx+B[j+1].cx)/2+o.dx, B[j].cy+o.dy, Math.max(0.4, ((B[j+1].cx-B[j].cx)-2*B[j].r)*0.3));
+    gap /= B.length-1;
+    tot++;
+    if(gap>0 && (gap-bub)/gap > 0.05) good++;
+  }
+  return tot ? good/tot : null;
+}
+const RS_FIT_MIN = 0.7;
+// Every confirmed way of reading the photo, best first (used by the
+// scanner and by the live camera before it locks).
+function sheetSolutions(c, gray, W, H){
+  const sols = detectSheetCorners(gray, W, H, {all:true}) || [];
+  const old = findSheetMarkers(gray, W, H);
+  const oldH = old ? homography(RS_MARKER_CENTERS, old) : null;
+  if(oldH && sheetMarkersOk(gray, W, H, oldH)) sols.push({corners: old, Hm: oldH, sc: 0});
+  const layout = responseSheetLayout(c);
+  let best = null;
+  for(const sol of sols){
+    const fit = layoutFit(warpSheet(gray, W, H, sol.Hm, 3), layout);
+    const f = fit==null ? (sol.sc>=0.3 ? 1 : 0) : fit;   // no bubble rows: fall back on the header check
+    if(!best || f>best.fit+1e-9 || (Math.abs(f-best.fit)<1e-9 && sol.sc>best.sc)) best = {...sol, fit: f};
+    if(f>=0.95) break;
+  }
+  return best && best.fit>=RS_FIT_MIN ? best : null;
+}
 async function readResponseSheetPixels(c, gray, W, H, withOcr){
-  const corners = findSheetMarkers(gray, W, H);
-  if(!corners) throw new Error("NO_MARKERS");
-  const Hm = homography(RS_MARKER_CENTERS, corners);
-  if(!Hm) throw new Error("NO_MARKERS");
+  const sol = sheetSolutions(c, gray, W, H);
+  if(!sol) throw new Error("NO_MARKERS");
+  const Hm = sol.Hm, corners = sol.corners;
   const warped = warpSheet(gray, W, H, Hm, 6);
   const white = paperWhiteOf(warped);
   const layout = responseSheetLayout(c);
   const values = [], flags = {}, crops = {}, marks = [];
   let ocrAvailable = !!withOcr;
+  // Per-row nudge (see bestRowOffset); typed-answer rows borrow the median
+  // nudge of the multiple-choice rows in their column.
+  const offsets = new Map(), byCol = {};
+  layout.items.forEach(it=>{
+    if(it.type!=="mcq") return;
+    const o = bestRowOffset(warped, it);
+    offsets.set(it, o);
+    const col = Math.round(it.x); (byCol[col] = byCol[col]||[]).push(o);
+  });
+  const med = a=>{ const s = a.slice().sort((x,y)=>x-y); return s.length ? s[Math.floor(s.length/2)] : 0; };
   for(const it of layout.items){
     if(it.type==="mcq"){
-      const darks = it.bubbles.map(b=>diskDarkness(warped, b.cx, b.cy, b.r*0.55, white, b.r*1.12, b.r*1.45));
+      const o = offsets.get(it) || {dx:0, dy:0};
+      const darks = it.bubbles.map(b=>diskDarkness(warped, b.cx+o.dx, b.cy+o.dy, b.r*0.55, white, b.r*1.12, b.r*1.45));
       const r = readBubbles(darks);
       values[it.i] = r.k>=0 ? it.bubbles[r.k].label : "";
       if(r.flag) flags[it.i] = r.flag;
-      marks.push({it, k:r.k, darks});
+      marks.push({it, k:r.k, darks, dx:o.dx, dy:o.dy});
     } else {
       const kind = answerTypeOf(it.q);
       const texts = [], imgs = [];
       let anyInk = false, read = false;
-      for(const b of it.boxes){
+      const colOffs = byCol[Math.round(it.x)] || [];
+      const dx = med(colOffs.map(o=>o.dx)), dy = med(colOffs.map(o=>o.dy));
+      for(const b0 of it.boxes){
+        const b = {...b0, x:b0.x+dx, y:b0.y+dy};
         const {canvas, inkFraction} = cropToCanvas(warped, b, white);
         imgs.push(canvas.toDataURL("image/png"));
         if(inkFraction < 0.006){ texts.push(""); continue; }
@@ -7440,7 +8011,7 @@ async function readResponseSheetPixels(c, gray, W, H, withOcr){
       if(anyInk) flags[it.i] = read ? "handwriting read automatically — check" : "handwriting — type what you see";
     }
   }
-  return {values, flags, crops, warped, layout, marks};
+  return {values, flags, crops, warped, layout, marks, corners};
 }
 function scanOverlayDataUrl(res){
   const {warped, marks, layout, flags} = res;
@@ -7454,8 +8025,8 @@ function scanOverlayDataUrl(res){
   const ctx = cv.getContext("2d");
   ctx.drawImage(tmp, 0, 0, cv.width, cv.height);
   const k = 3;
-  marks.forEach(({it, k:sel})=>{
-    if(sel>=0){ const b = it.bubbles[sel]; ctx.strokeStyle = "#1f9d55"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(b.cx*k, b.cy*k, b.r*k+2, 0, Math.PI*2); ctx.stroke(); }
+  marks.forEach(({it, k:sel, dx, dy})=>{
+    if(sel>=0){ const b = it.bubbles[sel]; ctx.strokeStyle = "#1f9d55"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc((b.cx+(dx||0))*k, (b.cy+(dy||0))*k, b.r*k+2, 0, Math.PI*2); ctx.stroke(); }
   });
   layout.items.forEach(it=>{ if(flags[it.i]){ ctx.strokeStyle = "#e08a00"; ctx.lineWidth = 2; ctx.strokeRect(it.x*k, it.y*k, (layout.colW)*k, it.rowH*k); } });
   return cv.toDataURL("image/jpeg", 0.8);
@@ -7467,7 +8038,7 @@ function applyScanResult(c, res){
     if(answerTypeOf(q)==="numeric_multi") return Array.isArray(v) ? v : answerPartsOf(q).map(()=>"");
     return v ?? "";
   });
-  reScan = {flags:{...res.flags}, crops:res.crops, overlay: scanOverlayDataUrl(res), read: qs.length};
+  reScan = {flags:{...res.flags}, crops:res.crops, overlay: scanOverlayDataUrl(res), read: qs.length, proof: res.proof||null};
   reCursor = 0;
   renderReEntry(c);
 }
@@ -7481,7 +8052,7 @@ function renderReScanStatus(){
       <div style="flex:1; min-width:200px;">
         <b>Scanned ${reScan.read} answers.</b> Green circles show the bubbles read as filled.
         ${n ? `<br><b>${n} row(s) highlighted in orange need checking</b> against the paper (two marks, faint marks, and every handwritten answer). Fix any mistakes below, then Review &amp; save.` : `<br>Nothing looked uncertain — still glance over the answers before saving.`}
-        <br><span class="hint">The photo is used only on this device to read answers; it isn't uploaded or stored.</span>
+        <br><span class="hint">When you save, the flattened sheet and the photo are kept with the answers as proof (admins can view them in the Contest Dashboard).</span>
       </div>
     </div>`;
   document.getElementById("re-overlay-img")?.addEventListener("click", ()=>{
