@@ -5960,6 +5960,27 @@ function normalizeCategory(v){
   const m = String(v??"").match(/([4-7])/);
   return m ? `PMC-${m[1]}` : "";
 }
+function isYesCell(v){ return /^(y|yes|true|1|flag|flagged|vss|x|✓|✔|haan|han|ہاں)$/i.test(String(v??"").trim()); }
+// Blank student-list template. Form B cells are formatted as Text so Excel
+// keeps all 13 digits instead of turning them into 3.52E+12.
+async function downloadStudentTemplate(){
+  try{
+    const XLSX = await loadSheetJS();
+    const head = ["Form B","Name","School","Phone","City","District","Test City","Category","Already in VSS","Round 1","Round 2"];
+    const ws = XLSX.utils.aoa_to_sheet([head,
+      ["3520112345671","Ali Raza","Govt Boys School","03001234567","Lahore","Lahore","Lahore","PMC-5","No","24","27"],
+      ["3520298765432","Fatima Noor","City Girls School","03111234567","Kasur","Kasur","Lahore","PMC-4","Yes","19","22"]]);
+    for(let r=1; r<=1000; r++){
+      const a = XLSX.utils.encode_cell({r, c:0});
+      ws[a] = ws[a] ? {...ws[a], t:"s", z:"@"} : {t:"s", v:"", z:"@"};
+    }
+    ws["!ref"] = XLSX.utils.encode_range({s:{r:0,c:0}, e:{r:1000, c:head.length-1}});
+    ws["!cols"] = head.map((h,i)=>({wch: i===0?16:Math.max(10, h.length+2)}));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Students");
+    XLSX.writeFile(wb, "student_list_template.xlsx");
+  }catch(err){ console.error(err); toast(err.message||"Couldn't build the template"); }
+}
 function parseScoreCell(v){
   const t = String(v??"").replace(/[^0-9.\-]/g,"");
   if(t==="" || t==="-" || t===".") return null;
@@ -6067,7 +6088,7 @@ async function renderReBody(c){
     </div>
     ${(studentsCache||[]).length===0 ? `<div class="callout warn" style="margin-top:10px;">The student list is empty. An admin or contest manager imports it in Contest Dashboard → Student list. You can still enter a student by Form B below.</div>` : ""}
     <div id="re-pick" ${reStudent?"hidden":""}>
-      <div class="field" style="margin-top:12px;"><label>Find student</label><input type="search" id="re-search" placeholder="Type a name, Form B, city, district or school" autocomplete="off" /></div>
+      <div class="field" style="margin-top:12px;"><label>Find student</label><input type="search" id="re-search" placeholder="Type a name, Form B, city, test city, district or school" autocomplete="off" /></div>
       <div id="re-results"></div>
       <button class="btn small ghost" id="re-adhoc" style="margin-top:8px;">Student not on the list? Enter by Form B</button>
     </div>
@@ -6086,7 +6107,7 @@ function renderReResults(c){
   const pool = studentsForLevel(c.contestLevel);
   const searchSet = qv ? (studentsCache||[]) : pool.filter(s=>!reSubsByFormB.has(s.formB));
   const matches = (qv
-    ? searchSet.filter(s=>[s.name,s.city,s.district,s.school].some(v=>String(v||"").toLowerCase().includes(qv)) || (digits.length>=3 && String(s.formB).includes(digits)))
+    ? searchSet.filter(s=>[s.name,s.city,s.district,s.school,s.testCity].some(v=>String(v||"").toLowerCase().includes(qv)) || (digits.length>=3 && String(s.formB).includes(digits)))
     : searchSet).slice(0,25);
   box.innerHTML = `
     ${!qv && matches.length ? `<div class="hint" style="margin:4px 0;">Not entered yet${searchSet.length>25?" (first 25)":""}:</div>` : ""}
@@ -6096,7 +6117,7 @@ function renderReResults(c){
       const otherCat = s.category && c.contestLevel && s.category!==c.contestLevel;
       return `<button type="button" class="progress-card" data-re-pick="${escapeHtml(s.formB)}" style="display:flex; width:100%; text-align:left; gap:10px; align-items:center; cursor:pointer; margin-bottom:6px;">
         <div style="flex:1; min-width:0;"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span>
-          <div class="hint">${escapeHtml([s.school,s.city,s.district].filter(Boolean).join(" · "))}${otherCat?` · <span style="color:var(--red);">listed for ${escapeHtml(s.category)}</span>`:""}</div></div>
+          <div class="hint">${escapeHtml([s.school,s.city,s.district,s.testCity?`Test city: ${s.testCity}`:""].filter(Boolean).join(" · "))}${otherCat?` · <span style="color:var(--red);">listed for ${escapeHtml(s.category)}</span>`:""}</div></div>
         ${sub ? `<span class="pill status-uploaded">Entered · ${sub.score??0}/${sub.totalQuestions??"?"}</span>` : `<span class="pill">Not entered</span>`}
       </button>`;
     }).join("")}`;
@@ -6178,7 +6199,7 @@ function renderReEntry(c){
     <div class="progress-card" style="margin-top:12px;">
       <div class="row" style="flex-wrap:wrap; gap:8px;">
         <div><b style="font-size:15px;">${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span>
-          <div class="hint">${escapeHtml([s.school,s.city,s.district].filter(Boolean).join(" · "))}${s.adHoc?" · not on the list":""}</div></div>
+          <div class="hint">${escapeHtml([s.school,s.city,s.district,s.testCity?`Test city: ${s.testCity}`:""].filter(Boolean).join(" · "))}${s.adHoc?" · not on the list":""}</div></div>
         <button class="btn small" id="re-change">Change student</button>
       </div>
       ${existing ? `<div class="callout ${lockedQuilgo?"warn":""}" style="margin-top:8px;">${lockedQuilgo
@@ -6344,7 +6365,7 @@ async function saveReEntry(c, graded){
   const now = new Date().toISOString();
   const by = currentUser.email, byName = currentUser.displayName || currentUser.email;
   const body = {
-    formB: s.formB, name: s.name||"", school: s.school||"", district: s.district||"", city: s.city||"",
+    formB: s.formB, name: s.name||"", school: s.school||"", district: s.district||"", city: s.city||"", testCity: s.testCity||"",
     contestId: c.id, contestLevel: c.contestLevel||"", day: c.day??null, slot: c.slot??null,
     score, totalQuestions: total, scorePercentage: total ? Math.round(score/total*1000)/10 : 0,
     completelyFilled: answers.every(a=>a.chosenLabel!==""),
@@ -6370,6 +6391,7 @@ async function saveReEntry(c, graded){
 
 /* ---------- Contest Dashboard tab ---------- */
 let cdGroup = "", cdLevel = "", cdSubs = null, cdSubsFor = null, cdSettings = null, cdShowAll = false, cdLoading = false;
+let cdCityFilter = "", cdVssOnly = false;
 const DEFAULT_RESULT_SETTINGS = {basis:"r3", w1:20, w2:30, w3:50, r1Max:null, r2Max:null, tieBreak:"hardest"};
 function roundSlug(g){ return String(g).toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_+|_+$/g,"").slice(0,120) || "round"; }
 // p-value and discrimination per question from a set of submissions, same
@@ -6412,7 +6434,7 @@ function computeCategoryResults(group, level, subsAll, settings){
   const studentMap = new Map((studentsCache||[]).map(s=>[s.formB, s]));
   const byF = new Map();
   subs.forEach(s=>{
-    const r = byF.get(s.formB) || {formB:s.formB, name:s.name||"", school:s.school||"", city:s.city||"", district:s.district||"", r3:0, hard:0, dsum:0, excluded:false, enteredBy:new Set()};
+    const r = byF.get(s.formB) || {formB:s.formB, name:s.name||"", school:s.school||"", city:s.city||"", district:s.district||"", testCity:s.testCity||"", r3:0, hard:0, dsum:0, excluded:false, enteredBy:new Set()};
     r.r3 += s.score||0;
     if(s.meritStatus==="excluded") r.excluded = true;
     r.enteredBy.add(s.source==="manual_entry" ? (s.updatedByName||s.enteredByName||"—") : "Quilgo import");
@@ -6431,21 +6453,25 @@ function computeCategoryResults(group, level, subsAll, settings){
     if(st.basis==="total") final = (r1||0)+(r2||0)+r.r3;
     else if(st.basis==="weighted") final = (pct(r1, st.r1Max)*(st.w1||0) + pct(r2, st.r2Max)*(st.w2||0) + pct(r.r3, r3Max)*(st.w3||0))/100;
     else final = r.r3;
-    return {...r, enteredBy:[...r.enteredBy].join(", "), name: sd?.name||r.name, school: sd?.school||r.school, city: sd?.city||r.city, district: sd?.district||r.district, phone: sd?.phone||"", r1, r2, final: Math.round(final*100)/100};
+    // "Already in VSS" students count only if an admin decides so; until
+    // then they're ranked provisionally and marked as needing a decision.
+    const vssFlag = !!sd?.vssFlag, decision = sd?.meritDecision || "";
+    return {...r, enteredBy:[...r.enteredBy].join(", "), name: sd?.name||r.name, school: sd?.school||r.school, city: sd?.city||r.city, district: sd?.district||r.district, testCity: sd?.testCity||r.testCity||"", phone: sd?.phone||"", vssFlag, decision, notCounted: decision==="exclude", r1, r2, final: Math.round(final*100)/100};
   });
   const key = r=>[Math.round(r.final*1000), st.tieBreak==="hardest" ? Math.round(r.hard*10000) : 0, st.tieBreak==="hardest" ? Math.round(r.dsum*10000) : 0];
   const cmp = (a,b)=>{ const ka=key(a), kb=key(b); for(let i=0;i<3;i++){ if(ka[i]!==kb[i]) return kb[i]-ka[i]; } return 0; };
-  const ranked = rows.filter(r=>!r.excluded).sort((a,b)=>cmp(a,b) || a.name.localeCompare(b.name));
+  const ranked = rows.filter(r=>!r.excluded && !r.notCounted).sort((a,b)=>cmp(a,b) || a.name.localeCompare(b.name));
   ranked.forEach((r,i)=>{ r.rank = (i>0 && cmp(ranked[i-1], r)===0) ? ranked[i-1].rank : i+1; });
   const tied = new Set();
   ranked.forEach((r,i)=>{ if(i>0 && ranked[i-1].rank===r.rank){ tied.add(r.formB); tied.add(ranked[i-1].formB); } });
   ranked.forEach(r=>{ r.tied = tied.has(r.formB); });
-  const excluded = rows.filter(r=>r.excluded).map(r=>({...r, rank:null}));
+  const excluded = rows.filter(r=>r.excluded || r.notCounted).map(r=>({...r, rank:null}));
   const listed = studentsForLevel(level);
   const absent = listed.filter(s=>!byF.has(s.formB));
   const seenQ = new Set(), items = [];
   papers.forEach(c=>{ const heads = paperSectionHeads(c); paperQuestions(c).forEach((q,qi)=>{ if(seenQ.has(q.id)) return; seenQ.add(q.id); const h = sectionForIndex(c, qi, heads); items.push({q, section: h ? `${h.letter}${h.title?` — ${h.title}`:""}` : "", ...(stats.get(q.id)||{attempts:0,correct:0,p:null,d:null})}); }); });
-  return {settings:st, papers, r3Max, rows:[...ranked, ...excluded], absent, items, listedCount: listed.length, enteredCount: byF.size};
+  const vssPending = rows.filter(r=>r.vssFlag && !r.decision).length;
+  return {settings:st, papers, r3Max, rows:[...ranked, ...excluded], absent, items, listedCount: listed.length, enteredCount: byF.size, vssPending, vssTotal: rows.filter(r=>r.vssFlag).length};
 }
 function renderContestDashboard(){
   const main = document.getElementById("main");
@@ -6460,6 +6486,7 @@ function renderContestDashboard(){
   main.innerHTML = `
     <div class="pagehead"><h1>Contest Dashboard</h1>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn" id="cd-upload-students">⬆ Upload student list</button>
         <button class="btn" id="cd-refresh">↻ Refresh</button>
         <button class="btn" id="cd-xlsx-one" ${cdLevel?"":"disabled"}>⬇ Excel — ${escapeHtml(cdLevel||"category")}</button>
         <button class="btn primary" id="cd-xlsx-all" ${levels.length?"":"disabled"}>⬇ Excel — all categories</button>
@@ -6472,11 +6499,23 @@ function renderContestDashboard(){
       <div style="display:flex; gap:6px; flex-wrap:wrap;">${levels.map(l=>`<button class="btn small ${l===cdLevel?"primary":""}" data-cd-level="${l}">${l}</button>`).join("")}</div>
     </div>
     <details class="records-details" id="cd-students-details" style="margin-top:10px;">
-      <summary class="section-label" style="cursor:pointer; display:inline-block;">Student list <span class="hint" style="text-transform:none; letter-spacing:normal; font-weight:400;" id="cd-students-count"></span></summary>
+      <summary class="section-label" style="cursor:pointer; display:inline-block;">Student list — upload or update <span class="hint" style="text-transform:none; letter-spacing:normal; font-weight:400;" id="cd-students-count"></span></summary>
       <div id="cd-students"></div>
     </details>
-    <div id="cd-body"></div>`}`;
+    <div id="cd-body"></div>`}
+    ${isAdminUser ? `<details class="records-details" id="cd-demo-details" style="margin-top:18px;">
+      <summary class="section-label" style="cursor:pointer; display:inline-block;">Demo / practice setup <span class="hint" style="text-transform:none; letter-spacing:normal; font-weight:400;">(admin only)</span></summary>
+      <div id="cd-demo"></div>
+    </details>` : ""}`;
   document.getElementById("cd-refresh").addEventListener("click", ()=>{ studentsCache = null; cdSubsFor = null; renderContestDashboard(); });
+  document.getElementById("cd-upload-students").addEventListener("click", ()=>{
+    const det = document.getElementById("cd-students-details");
+    if(!det){ toast("Create a contest first — the student list sits under the round picker"); return; }
+    det.open = true;
+    det.scrollIntoView({behavior:"smooth", block:"start"});
+    setTimeout(()=>document.getElementById("cd-students-file")?.click(), 350);
+  });
+  if(isAdminUser) renderDemoSection();
   document.getElementById("cd-group")?.addEventListener("change", e=>{ cdGroup = e.target.value; cdSubsFor = null; cdShowAll = false; renderContestDashboard(); });
   main.querySelectorAll("[data-cd-level]").forEach(b=>b.addEventListener("click", ()=>{ cdLevel = b.dataset.cdLevel; cdShowAll = false; renderContestDashboard(); }));
   document.getElementById("cd-xlsx-one").addEventListener("click", ()=>exportResultsExcel([cdLevel]));
@@ -6511,7 +6550,10 @@ function renderDashboardBody(){
   if(!body || !cdLevel) return;
   const R = computeCategoryResults(cdGroup, cdLevel, cdSubs, cdSettings);
   const st = R.settings;
-  const shown = cdShowAll ? R.rows : R.rows.slice(0,100);
+  const testCities = Array.from(new Set(R.rows.map(r=>r.testCity).filter(Boolean))).sort();
+  if(cdCityFilter && !testCities.includes(cdCityFilter)) cdCityFilter = "";
+  const filtered = R.rows.filter(r=>(!cdCityFilter || r.testCity===cdCityFilter) && (!cdVssOnly || r.vssFlag));
+  const shown = cdShowAll ? filtered : filtered.slice(0,100);
   const fmt = v=>v==null ? "—" : (Math.round(v*100)/100);
   const byEntrant = {};
   (cdSubs||[]).filter(s=>R.papers.some(p=>p.id===s.contestId)).forEach(s=>{ const k = s.source==="manual_entry" ? (s.updatedByName||s.enteredByName||"—") : "Quilgo import"; byEntrant[k] = (byEntrant[k]||0)+1; });
@@ -6544,20 +6586,29 @@ function renderDashboardBody(){
       <p class="hint" style="margin:6px 0 0;">Changes apply instantly here; "Save settings" keeps them for everyone. Tie-break: students with equal final scores are ordered by "hardness points" — for each question they got right, 1 minus its p-value (questions fewer students solved count more) — then by the discrimination of those questions. Weighted % turns each round into a percentage of its maximum (leave a maximum blank to use raw marks).</p>
     </div>
     <div class="section-label">Merit list — ${escapeHtml(cdLevel)} <span class="hint" style="text-transform:none; letter-spacing:normal; font-weight:400;">${R.rows.length} students${R.rows.some(r=>r.tied)?" · = marks a tie still unbroken":""}</span></div>
+    ${R.vssPending ? `<div class="callout warn" style="margin-bottom:8px;">⚑ <b>${R.vssPending}</b> student(s) flagged as already in VSS need your decision. They are ranked provisionally until you choose <b>Count</b> or <b>Don't count</b> in the "Already in VSS" column. <button class="btn small" id="cd-vss-only-btn" style="margin-left:6px;">Show only flagged</button></div>` : ""}
+    ${R.rows.length ? `<div class="filters" style="align-items:flex-end; margin-bottom:6px;">
+      ${testCities.length ? `<div class="field" style="margin:0;"><label>Test city</label><select id="cd-city"><option value="">All test cities</option>${testCities.map(c=>`<option ${c===cdCityFilter?"selected":""}>${escapeHtml(c)}</option>`).join("")}</select></div>` : ""}
+      ${R.vssTotal ? `<label style="display:flex; gap:6px; align-items:center; font-size:13px;"><input type="checkbox" id="cd-vss-only" ${cdVssOnly?"checked":""} /> Only students already in VSS (${R.vssTotal})</label>` : ""}
+      ${cdCityFilter||cdVssOnly ? `<span class="hint">Showing ${filtered.length} of ${R.rows.length} — ranks are for the whole category.</span>` : ""}
+    </div>` : ""}
     ${R.rows.length===0 ? emptyState("No results yet for this category. Enter responses in Response Entry or import Quilgo results in Post Processing.") : `
     <div class="table-wrap"><table class="data">
-      <thead><tr><th>Rank</th><th>Name</th><th>Form B</th><th>School</th><th>City</th><th>District</th><th>R1</th><th>R2</th><th>R3 /${R.r3Max}</th><th>Final</th><th title="Sum of (1 − p) over questions answered correctly">Tie-break pts</th><th>Entered by</th></tr></thead>
-      <tbody>${shown.map(r=>`<tr style="${r.excluded?"opacity:.5;":""}">
-        <td class="mono">${r.excluded?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Excluded</span>`:`${r.rank}${r.tied?" =":""}`}</td>
-        <td>${escapeHtml(r.name||"—")}</td><td class="mono">${escapeHtml(r.formB)}</td><td>${escapeHtml(r.school||"")}</td><td>${escapeHtml(r.city||"")}</td><td>${escapeHtml(r.district||"")}</td>
+      <thead><tr><th>Rank</th><th>Name</th><th>Form B</th><th>School</th><th>City</th><th>District</th><th>Test city</th><th>Already in VSS</th><th>R1</th><th>R2</th><th>R3 /${R.r3Max}</th><th>Final</th><th title="Sum of (1 − p) over questions answered correctly">Tie-break pts</th><th>Entered by</th></tr></thead>
+      <tbody>${shown.map(r=>`<tr style="${r.excluded||r.notCounted?"opacity:.55;":""}">
+        <td class="mono">${r.excluded?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Excluded</span>`:r.notCounted?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Not counted</span>`:`${r.rank}${r.tied?" =":""}`}</td>
+        <td>${escapeHtml(r.name||"—")}</td><td class="mono">${escapeHtml(r.formB)}</td><td>${escapeHtml(r.school||"")}</td><td>${escapeHtml(r.city||"")}</td><td>${escapeHtml(r.district||"")}</td><td>${escapeHtml(r.testCity||"")}</td>
+        <td>${r.vssFlag ? (canManageContests ? `<select class="small" data-vss-decision="${escapeHtml(r.formB)}" style="font-size:12px; ${r.decision?"":"border-color:var(--gold);"}">
+            <option value="" ${!r.decision?"selected":""}>⚑ Decide…</option><option value="count" ${r.decision==="count"?"selected":""}>Count</option><option value="exclude" ${r.decision==="exclude"?"selected":""}>Don't count</option></select>`
+          : (r.decision==="count"?"Counted":r.decision==="exclude"?"Not counted":"⚑ Pending")) : ""}</td>
         <td class="mono">${fmt(r.r1)}</td><td class="mono">${fmt(r.r2)}</td><td class="mono">${r.r3}</td><td class="mono"><b>${fmt(r.final)}</b></td><td class="mono">${fmt(r.hard)}</td><td class="hint">${escapeHtml(r.enteredBy)}</td>
       </tr>`).join("")}</tbody>
     </table></div>
-    ${R.rows.length>100 && !cdShowAll ? `<button class="btn small" id="cd-show-all" style="margin-top:6px;">Show all ${R.rows.length}</button>` : ""}`}
+    ${filtered.length>100 && !cdShowAll ? `<button class="btn small" id="cd-show-all" style="margin-top:6px;">Show all ${filtered.length}</button>` : ""}`}
     <details class="records-details" style="margin-top:12px;">
       <summary class="section-label" style="cursor:pointer; display:inline-block;">On the list, no result yet (${R.absent.length})</summary>
-      ${R.absent.length===0 ? `<p class="hint">Everyone on the list has a result.</p>` : `<div class="table-wrap"><table class="data"><thead><tr><th>Name</th><th>Form B</th><th>School</th><th>City</th><th>District</th><th>Phone</th></tr></thead><tbody>
-        ${R.absent.map(s=>`<tr><td>${escapeHtml(s.name||"")}</td><td class="mono">${escapeHtml(s.formB)}</td><td>${escapeHtml(s.school||"")}</td><td>${escapeHtml(s.city||"")}</td><td>${escapeHtml(s.district||"")}</td><td class="mono">${escapeHtml(s.phone||"")}</td></tr>`).join("")}
+      ${R.absent.length===0 ? `<p class="hint">Everyone on the list has a result.</p>` : `<div class="table-wrap"><table class="data"><thead><tr><th>Name</th><th>Form B</th><th>School</th><th>City</th><th>District</th><th>Test city</th><th>Phone</th></tr></thead><tbody>
+        ${R.absent.map(s=>`<tr><td>${escapeHtml(s.name||"")}</td><td class="mono">${escapeHtml(s.formB)}</td><td>${escapeHtml(s.school||"")}</td><td>${escapeHtml(s.city||"")}</td><td>${escapeHtml(s.district||"")}</td><td>${escapeHtml(s.testCity||"")}</td><td class="mono">${escapeHtml(s.phone||"")}</td></tr>`).join("")}
       </tbody></table></div>`}
     </details>
     <details class="records-details">
@@ -6594,6 +6645,20 @@ function renderDashboardBody(){
     }catch(err){ console.error(err); toast("Couldn't save ("+err.code+")"); }
   });
   document.getElementById("cd-show-all")?.addEventListener("click", ()=>{ cdShowAll = true; renderDashboardBody(); });
+  document.getElementById("cd-city")?.addEventListener("change", e=>{ cdCityFilter = e.target.value; cdShowAll = false; renderDashboardBody(); });
+  document.getElementById("cd-vss-only")?.addEventListener("change", e=>{ cdVssOnly = e.target.checked; cdShowAll = false; renderDashboardBody(); });
+  document.getElementById("cd-vss-only-btn")?.addEventListener("click", ()=>{ cdVssOnly = true; cdShowAll = false; renderDashboardBody(); });
+  body.querySelectorAll("[data-vss-decision]").forEach(sel=>sel.addEventListener("change", async ()=>{
+    const formB = sel.dataset.vssDecision, v = sel.value;
+    sel.disabled = true;
+    try{
+      await updateDoc(doc(db,"students",formB), v ? {meritDecision:v, meritDecisionBy:currentUser.email, meritDecisionAt:new Date().toISOString()} : {meritDecision:deleteField()});
+      const st = (studentsCache||[]).find(x=>x.formB===formB);
+      if(st){ if(v) st.meritDecision = v; else delete st.meritDecision; }
+      logActivity("merit_decision", `VSS student ${formB}: ${v==="count"?"counted in merit":v==="exclude"?"not counted in merit":"decision cleared"}`, formB);
+      renderDashboardBody();
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); sel.disabled = false; }
+  }));
 }
 // Student list import (CSV or Excel). Columns are found by header name, so
 // order doesn't matter; Form B is the key (digits only). Re-importing
@@ -6606,11 +6671,18 @@ function renderStudentListSection(){
   const byCat = {};
   all.forEach(s=>{ const k = s.category||"No category"; byCat[k] = (byCat[k]||0)+1; });
   if(count) count.textContent = `(${all.length} students)`;
+  const det = document.getElementById("cd-students-details");
+  if(det && all.length===0) det.open = true;
+  const vss = all.filter(s=>s.vssFlag).length;
   box.innerHTML = `
-    <p class="hint">${Object.entries(byCat).map(([k,n])=>`${escapeHtml(k)}: ${n}`).join(" · ") || "No students imported yet."}</p>
-    <p class="desc" style="margin-top:4px;">Upload a CSV or Excel file with one row per student. Recognised columns (any order): <b>Form B</b> (required, unique), Name, School, Phone, City, District, Category (PMC-4…7), Round 1 score, Round 2 score. Importing again updates students already on the list.</p>
-    <input type="file" id="cd-students-file" accept=".csv,.xlsx,.xls" />
+    <p class="hint">${Object.entries(byCat).map(([k,n])=>`${escapeHtml(k)}: ${n}`).join(" · ") || "No students imported yet."}${vss?` · ⚑ ${vss} flagged as already in VSS`:""}</p>
+    <p class="desc" style="margin-top:4px;">Upload an Excel or CSV file with one row per student. Columns (any order, first row = headings): <b>Form B</b> (required, 13 digits, unique), Name, School, Phone, City, District, <b>Test City</b> (where the student sits the test), <b>Category</b> (PMC-4…7), <b>Already in VSS</b> (Yes / No — flagged students need your decision before they count in merit), Round 1, Round 2. Importing again updates students already on the list.</p>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:6px;">
+      <button class="btn small" id="cd-students-template">⬇ Download blank template (Excel)</button>
+      <label class="btn small primary" style="cursor:pointer;">⬆ Choose file to upload<input type="file" id="cd-students-file" accept=".csv,.xlsx,.xls" style="display:none;" /></label>
+    </div>
     <div id="cd-students-preview"></div>`;
+  document.getElementById("cd-students-template").addEventListener("click", downloadStudentTemplate);
   document.getElementById("cd-students-file").addEventListener("change", async e=>{
     const f = e.target.files[0]; if(!f) return;
     try{ previewStudentImport(await readTableFile(f)); }
@@ -6635,6 +6707,8 @@ function previewStudentImport({header, rows}){
     phone: findColIndex(header, ["Phone","Mobile","Contact","Phone Number","Mobile Number","Contact Number","WhatsApp"]),
     city: findColIndex(header, ["City","Town"]),
     district: findColIndex(header, ["District"]),
+    testCity: findColIndex(header, ["Test City","Test Centre","Test Center","Exam City","Exam Centre","Exam Center","Centre","Center","Test Venue","Venue"]),
+    vss: findColIndex(header, ["Already in VSS","Already VSS","In VSS","VSS","VSS Student","Existing VSS Student","Part of VSS","Already part of VSS","VSS Flag","Flagged","Flag"]),
     category: findColIndex(header, ["Category","PMC","Level","Contest","Class","Grade"]),
     r1: findColIndex(header, ["Round 1","Round 1 Score","R1","Round1","Round 1 Marks","R1 Score"]),
     r2: findColIndex(header, ["Round 2","Round 2 Score","R2","Round2","Round 2 Marks","R2 Score"]),
@@ -6643,7 +6717,7 @@ function previewStudentImport({header, rows}){
   if(col.formB<0){ box.innerHTML = `<div class="callout warn">No "Form B" column found. Columns in the file: ${escapeHtml(header.join(", "))}</div>`; return; }
   const get = (r,k)=>col[k]>=0 ? String(r[col[k]]??"").trim() : "";
   const recs = new Map();
-  let noFormB = 0, odd = 0, dupes = 0, noCat = 0;
+  let noFormB = 0, odd = 0, dupes = 0, noCat = 0, flagged = 0;
   rows.forEach(r=>{
     const formB = normalizeFormB(get(r,"formB"));
     if(!formB){ noFormB++; return; }
@@ -6652,22 +6726,25 @@ function previewStudentImport({header, rows}){
     const category = normalizeCategory(get(r,"category"));
     if(col.category>=0 && !category) noCat++;
     const rec = {formB, name:get(r,"name"), school:get(r,"school"), phone:get(r,"phone"), city:get(r,"city"), district:get(r,"district")};
+    if(col.testCity>=0) rec.testCity = get(r,"testCity");
+    if(col.vss>=0){ rec.vssFlag = isYesCell(get(r,"vss")); if(rec.vssFlag) flagged++; }
     if(col.category>=0) rec.category = category;
     if(col.r1>=0) rec.round1Score = parseScoreCell(get(r,"r1"));
     if(col.r2>=0) rec.round2Score = parseScoreCell(get(r,"r2"));
     recs.set(formB, rec);
   });
   const list = [...recs.values()];
-  const found = Object.entries(col).filter(([,i])=>i>=0).map(([k])=>({formB:"Form B",name:"Name",school:"School",phone:"Phone",city:"City",district:"District",category:"Category",r1:"Round 1",r2:"Round 2"}[k]));
+  const found = Object.entries(col).filter(([,i])=>i>=0).map(([k])=>({formB:"Form B",name:"Name",school:"School",phone:"Phone",city:"City",district:"District",testCity:"Test City",vss:"Already in VSS",category:"Category",r1:"Round 1",r2:"Round 2"}[k]));
   box.innerHTML = `
     <div class="callout" style="margin-top:8px;">Found columns: <b>${escapeHtml(found.join(", "))}</b>. <b>${list.length}</b> students ready to import.
       ${noFormB?`<br>⚠ ${noFormB} row(s) have no Form B and will be skipped.`:""}
       ${dupes?`<br>⚠ ${dupes} duplicate Form B row(s) — the last one wins.`:""}
       ${odd?`<br>⚠ ${odd} Form B number(s) are not 13 digits — check them.`:""}
       ${noCat?`<br>⚠ ${noCat} row(s) have a Category that isn't PMC-4/5/6/7.`:""}
-      ${col.category<0?`<br>No Category column: every student will be offered for every paper.`:""}</div>
-    <div class="table-wrap"><table class="data"><thead><tr><th>Form B</th><th>Name</th><th>School</th><th>City</th><th>District</th><th>Category</th><th>R1</th><th>R2</th></tr></thead><tbody>
-      ${list.slice(0,8).map(s=>`<tr><td class="mono">${escapeHtml(s.formB)}</td><td>${escapeHtml(s.name)}</td><td>${escapeHtml(s.school)}</td><td>${escapeHtml(s.city)}</td><td>${escapeHtml(s.district)}</td><td>${escapeHtml(s.category||"")}</td><td class="mono">${s.round1Score??""}</td><td class="mono">${s.round2Score??""}</td></tr>`).join("")}
+      ${col.category<0?`<br>No Category column: every student will be offered for every paper.`:""}
+      ${flagged?`<br>⚑ ${flagged} student(s) flagged as already in VSS — decide for each in the merit list whether they count.`:""}</div>
+    <div class="table-wrap"><table class="data"><thead><tr><th>Form B</th><th>Name</th><th>School</th><th>City</th><th>District</th><th>Test city</th><th>Category</th><th>In VSS</th><th>R1</th><th>R2</th></tr></thead><tbody>
+      ${list.slice(0,8).map(s=>`<tr><td class="mono">${escapeHtml(s.formB)}</td><td>${escapeHtml(s.name)}</td><td>${escapeHtml(s.school)}</td><td>${escapeHtml(s.city)}</td><td>${escapeHtml(s.district)}</td><td>${escapeHtml(s.testCity||"")}</td><td>${escapeHtml(s.category||"")}</td><td>${s.vssFlag?"⚑ Yes":""}</td><td class="mono">${s.round1Score??""}</td><td class="mono">${s.round2Score??""}</td></tr>`).join("")}
     </tbody></table></div>
     <button class="btn primary" id="cd-students-import" ${list.length?"":"disabled"}>Import ${list.length} students</button>`;
   document.getElementById("cd-students-import").addEventListener("click", async e=>{
@@ -6703,6 +6780,251 @@ function loadSheetJS(){
 }
 // Excel for prizes: per category a Merit sheet (with phone numbers for
 // contacting winners), an Item analysis sheet and a "No result" sheet.
+/* ---------- Demo / practice setup (Dec 2026) ----------
+   Real request: "make some demo account and demo contest to check the whole
+   process — how the response sheet will be entered, how the dashboard will
+   work, test dashboard performance, a contest with different sections".
+   One click builds, all marked `demo:true` so one click removes them again:
+   - a physical "DEMO Practice Round" paper per chosen PMC category, made from
+     EXISTING bank questions (multiple choice, number/expression answers, IQ)
+     with the three standard sections — no new questions are written, and
+     the questions' `usedIn` tags are NOT touched;
+   - N fake students per category (Form B starting 99999, so they can never
+     clash with a real 13-digit Form B), with test cities, ~8% flagged
+     "already in VSS", and Round 1/2 scores;
+   - simulated responses for ~85% of them (an ability model, so item
+     analysis and tie-breaks look realistic); the other ~15% are left for
+     you to enter by hand or by scanning in Response Entry;
+   - optionally two demo logins: an invigilator and a contest manager.
+   Removing demo data deletes the demo papers, every result on them (also
+   ones typed in while testing), the demo students, the demo round's merit
+   settings and the demo logins' access. The logins themselves stay in
+   Firebase Authentication (deleting a login needs the Firebase console). */
+const DEMO_GROUP = "DEMO Practice Round";
+const DEMO_FIRST = ["Ali","Ahmed","Hassan","Usman","Bilal","Hamza","Zain","Saad","Omar","Ibrahim","Ayesha","Fatima","Zainab","Maryam","Hira","Amna","Sana","Iqra","Noor","Khadija","Abdullah","Talha","Rayan","Areeba","Mahnoor","Hafsa","Danish","Arham","Eman","Minahil"];
+const DEMO_LAST = ["Khan","Ahmed","Raza","Malik","Hussain","Shah","Iqbal","Butt","Chaudhry","Qureshi","Siddiqui","Javed","Akhtar","Aslam","Rehman","Farooq","Nawaz","Mirza","Sheikh","Abbasi"];
+const DEMO_CITIES = [["Lahore","Lahore"],["Kasur","Kasur"],["Karachi","Karachi"],["Islamabad","Islamabad"],["Rawalpindi","Rawalpindi"],["Multan","Multan"],["Faisalabad","Faisalabad"],["Peshawar","Peshawar"],["Quetta","Quetta"],["Sialkot","Sialkot"]];
+const DEMO_TEST_CITIES = ["Lahore","Karachi","Islamabad","Multan"];
+const DEMO_SCHOOLS = ["Govt Model School","City Public School","Allied School","Beaconhouse","The Educators","Govt High School No. 1","Dar-e-Arqam School","Punjab Group School"];
+function demoPick(a){ return a[Math.floor(Math.random()*a.length)]; }
+function demoGauss(){ let u=0, v=0; while(!u) u=Math.random(); while(!v) v=Math.random(); return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v); }
+function demoQuestionsFor(level){
+  const eligible = q=>q.status==="finalized" || q.status==="uploaded" || (q.status==="in_review" && q.peerReview?.outcome==="agree");
+  const typeOk = q=>isMcq(q) ? getQuestionOptions(q).length>=2 && !!getCorrectOptionId(q) : answerPartsOf(q).every(p=>(p.accepted||[]).length);
+  const pick = (test, n)=>{
+    // This level's contest-ready questions first, then this level's others,
+    // then (for scarce kinds like number answers) any level.
+    const tiers = [q=>(q.level||[]).includes(level) && eligible(q), q=>(q.level||[]).includes(level), ()=>true];
+    const out = [];
+    for(const t of tiers){
+      shuffleArray(questions.filter(q=>test(q) && typeOk(q) && t(q) && !out.includes(q))).forEach(q=>{ if(out.length<n) out.push(q); });
+      if(out.length>=n) break;
+    }
+    return out;
+  };
+  const mcq = pick(q=>isMcq(q) && q.qType!=="iq_puzzle", 12);
+  const typed = pick(q=>!isMcq(q) && q.qType!=="iq_puzzle", 4);
+  const iq = pick(q=>q.qType==="iq_puzzle", 4);
+  return {mcq, typed, iq, all:[...mcq, ...typed, ...iq]};
+}
+function demoAnswerFor(q, theta, qb){
+  const p = 1/(1+Math.exp(-1.6*(theta-qb)));
+  if(isMcq(q)){
+    const opts = getQuestionOptions(q), ci = opts.findIndex(o=>o.id===getCorrectOptionId(q));
+    if(Math.random()<p) return String.fromCharCode(65+ci);
+    if(Math.random()<0.2) return "";
+    const wrong = opts.map((_,i)=>i).filter(i=>i!==ci);
+    return String.fromCharCode(65+demoPick(wrong));
+  }
+  const parts = answerPartsOf(q);
+  if(Math.random()<p) return parts.map(pt=>pt.accepted[0]);
+  if(Math.random()<0.3) return parts.map(()=>"");
+  return parts.map(pt=>{ const n = Number(pt.accepted[0]); return isFinite(n) ? String(n+1+Math.floor(Math.random()*5)) : "0"; });
+}
+function renderDemoSection(){
+  const box = document.getElementById("cd-demo");
+  if(!box) return;
+  const demoPapers = contests.filter(c=>c.demo);
+  const demoTeachers = allTeachers.filter(t=>t.demo);
+  box.innerHTML = `
+    <p class="desc" style="margin-top:4px;">Builds a complete practice round you can safely play with, then remove in one click. Everything it makes is marked as demo. No real student, paper or question is changed.</p>
+    ${demoPapers.length ? `<div class="callout" style="margin-bottom:8px;">Demo data exists: <b>${demoPapers.length}</b> demo paper(s) (${escapeHtml(demoPapers.map(c=>c.contestLevel).join(", "))})${demoTeachers.length?`, demo logins: ${escapeHtml(demoTeachers.map(t=>t.email||t.id).join(", "))}`:""}. Pick <b>${escapeHtml(DEMO_GROUP)}</b> in the Round picker above to see its dashboard.</div>` : ""}
+    <div class="filters" style="align-items:flex-end;">
+      <div class="field" style="margin:0;"><label>Categories</label>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">${LEVELS.map((l,i)=>`<label style="display:flex; gap:4px; align-items:center; font-size:13px;"><input type="checkbox" data-demo-level="${l}" ${i<2?"checked":""} /> ${l}</label>`).join("")}</div></div>
+      <div class="field" style="margin:0;"><label>Students per category</label><select id="demo-n">
+        <option value="40" selected>40 (quick look)</option><option value="200">200</option><option value="500">500 (performance test)</option></select></div>
+    </div>
+    <label style="display:flex; gap:6px; align-items:center; font-size:13px; margin-top:10px;"><input type="checkbox" id="demo-accounts" checked /> Also create demo logins (an invigilator and a contest manager) to try those roles</label>
+    <div id="demo-acc-fields" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:8px; margin-top:6px;">
+      <div class="field" style="margin:0;"><label>Invigilator email</label><input type="email" id="demo-inv-email" value="demo.invigilator@example.com" /></div>
+      <div class="field" style="margin:0;"><label>Contest manager email</label><input type="email" id="demo-mgr-email" value="demo.manager@example.com" /></div>
+      <div class="field" style="margin:0;"><label>Password for both (min 6)</label><input type="text" id="demo-pass" autocomplete="off" placeholder="e.g. demo2026" /></div>
+    </div>
+    <p class="hint" style="margin:6px 0 0;">Each student and each result is one write; the 500 option uses about 2,000 writes per category (the free plan allows 20,000 a day). Sign in with a demo login in a private/incognito window so you stay signed in here.</p>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+      <button class="btn primary" id="demo-build">⚡ Build demo round</button>
+      <button class="btn" style="color:var(--red);" id="demo-delete" ${demoPapers.length||demoTeachers.length?"":"disabled"}>Remove all demo data</button>
+    </div>
+    <div id="demo-status" class="hint" style="margin-top:8px;"></div>`;
+  document.getElementById("demo-accounts").addEventListener("change", e=>{ document.getElementById("demo-acc-fields").hidden = !e.target.checked; });
+  document.getElementById("demo-build").addEventListener("click", buildDemoData);
+  document.getElementById("demo-delete").addEventListener("click", deleteDemoData);
+}
+async function createDemoLogin(email, password, role, name){
+  const secondaryApp = initializeApp(window.FIREBASE_CONFIG, "Secondary-demo-"+role+"-"+Date.now());
+  const secondaryAuth = getAuth(secondaryApp);
+  let note = "created";
+  try{
+    try{
+      const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
+      await updateProfile(cred.user, {displayName:name}).catch(()=>{});
+    }catch(err){
+      if(err.code!=="auth/email-already-in-use") throw err;
+      note = "login already existed — its old password still applies";
+    }
+    await setDoc(doc(db,"teachers",email), {role, name, demo:true, addedBy: currentUser.email, addedAt: new Date().toISOString()});
+    return note;
+  }finally{
+    await signOut(secondaryAuth).catch(()=>{});
+    await deleteApp(secondaryApp).catch(()=>{});
+  }
+}
+async function buildDemoData(){
+  const levels = [...document.querySelectorAll("[data-demo-level]:checked")].map(x=>x.dataset.demoLevel);
+  const n = parseInt(document.getElementById("demo-n").value,10)||40;
+  const wantAcc = document.getElementById("demo-accounts").checked;
+  const invEmail = document.getElementById("demo-inv-email").value.trim().toLowerCase();
+  const mgrEmail = document.getElementById("demo-mgr-email").value.trim().toLowerCase();
+  const pass = document.getElementById("demo-pass").value;
+  const status = document.getElementById("demo-status");
+  const btn = document.getElementById("demo-build");
+  if(!levels.length){ toast("Tick at least one category"); return; }
+  if(wantAcc){
+    const ok = e=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+    if(!ok(invEmail) || !ok(mgrEmail) || invEmail===mgrEmail){ toast("Enter two different valid emails for the demo logins"); return; }
+    if(pass.length<6){ toast("Demo password must be at least 6 characters"); return; }
+    const clash = [invEmail, mgrEmail].find(e=>allTeachers.some(t=>(t.email||t.id)===e && !t.demo));
+    if(clash){ toast(`${clash} is a real account — pick another email`); return; }
+  }
+  if(contests.some(c=>c.demo) && !(await confirmDialog("Demo data already exists. Build another set on top? (Remove the old one first for a clean start.)"))) return;
+  btn.disabled = true;
+  const say = t=>{ status.textContent = t; };
+  const notes = [];
+  try{
+    const now = new Date().toISOString();
+    const byName = currentUser.displayName || currentUser.email;
+    const entrants = ["Demo invigilator 1","Demo invigilator 2","Demo invigilator 3"];
+    let totalStudents = 0, totalResults = 0;
+    for(const level of levels){
+      say(`${level}: choosing questions…`);
+      const pick = demoQuestionsFor(level);
+      if(!pick.all.length){ notes.push(`${level}: skipped — no usable questions in the bank`); continue; }
+      if(!pick.typed.length) notes.push(`${level}: no number/expression-answer questions exist yet, so Section B is empty — set "Answer type" to Single number on a question to try it`);
+      if(!pick.iq.length) notes.push(`${level}: no IQ questions found, so Section C is empty`);
+      const cRef = doc(collection(db,"contests"));
+      const name = `${DEMO_GROUP} — ${level}`;
+      const contestDoc = {name, headerText:name, contestLevel:level, day:1, slot:1, durationMinutes:60, totalMarks:pick.all.length,
+        questionIds: pick.all.map(q=>q.id), sections: SECTION_PRESET.map(x=>({...x})), physical:true, demo:true,
+        createdBy: currentUser.email, createdByName: byName, createdAt: now};
+      await setDoc(cRef, contestDoc);
+      // Same numbering every screen uses (sections reorder the paper).
+      const c = {id:cRef.id, ...contestDoc};
+      const qs = paperQuestions(c).length===pick.all.length ? paperQuestions(c) : pick.all;
+      const qb = new Map(qs.map(q=>[q.id, ({medium:-0.8, hard:0, very_hard:0.9}[q.difficulty] ?? 0) + (Math.random()-0.5)*0.8]));
+      const digit = level.replace(/\D/g,"") || "0";
+      const students = [], subs = [];
+      for(let i=1; i<=n; i++){
+        const theta = demoGauss();
+        const [city, district] = demoPick(DEMO_CITIES);
+        const formB = `99999${digit}${String(i).padStart(7,"0")}`;
+        const clamp = v=>Math.max(0, Math.min(30, Math.round(v)));
+        const st = {formB, name:`${demoPick(DEMO_FIRST)} ${demoPick(DEMO_LAST)}`, school:`${demoPick(DEMO_SCHOOLS)} ${city}`,
+          phone:`03${Math.floor(100000000+Math.random()*899999999)}`, city, district, testCity: demoPick(DEMO_TEST_CITIES),
+          category:level, vssFlag: Math.random()<0.08, round1Score: clamp(15+6*theta+demoGauss()*3), round2Score: clamp(15+6*theta+demoGauss()*3),
+          demo:true, updatedAt:now};
+        students.push(st);
+        if(Math.random()<0.85){
+          const answers = qs.map(q=>({questionId:q.id, ...gradeResponse(q, demoAnswerFor(q, theta, qb.get(q.id)))}));
+          const score = answers.reduce((t,a)=>t+(a.score||0),0);
+          const who = demoPick(entrants);
+          subs.push({id:`${c.id}_${formB}`, body:{formB, name:st.name, school:st.school, district, city, testCity:st.testCity,
+            contestId:c.id, contestLevel:level, day:1, slot:1, score, totalQuestions:qs.length,
+            scorePercentage: Math.round(score/qs.length*1000)/10, completelyFilled: answers.every(a=>a.chosenLabel!==""),
+            answers, source:"manual_entry", entryMethod:"demo", rosterMatched:true, meritStatus:"eligible", reviewStatus:"unreviewed",
+            integrityFlags:{auto:[], manual:[]}, enteredBy:currentUser.email, enteredByName:who, enteredAt:now,
+            updatedBy:currentUser.email, updatedByName:who, updatedAt:now, importedAt:now, importedBy:currentUser.email,
+            entryHistory:[{by:currentUser.email, byName:who, at:now, score}], demo:true}});
+        }
+      }
+      const writes = [...students.map(st=>({ref:doc(db,"students",st.formB), data:st})), ...subs.map(s=>({ref:doc(db,"examSubmissions",s.id), data:s.body}))];
+      for(let i=0; i<writes.length; i+=400){
+        say(`${level}: saving ${Math.min(i+400, writes.length)} of ${writes.length}…`);
+        const batch = writeBatch(db);
+        writes.slice(i,i+400).forEach(w=>batch.set(w.ref, w.data));
+        await batch.commit();
+      }
+      totalStudents += students.length; totalResults += subs.length;
+    }
+    if(wantAcc){
+      say("Creating demo logins…");
+      notes.push(`Invigilator ${invEmail}: ${await createDemoLogin(invEmail, pass, "invigilator", "Demo Invigilator")}`);
+      notes.push(`Contest manager ${mgrEmail}: ${await createDemoLogin(mgrEmail, pass, "contest_manager", "Demo Contest Manager")}`);
+    }
+    logActivity("demo_built", `Built demo round: ${levels.join(", ")}, ${totalStudents} students, ${totalResults} results`, null);
+    studentsCache = null; cdSubsFor = null; cdGroup = DEMO_GROUP; cdLevel = "";
+    say("");
+    toast(`Demo round ready: ${totalStudents} students, ${totalResults} results`);
+    renderContestDashboard();
+    setTimeout(()=>{
+      const st = document.getElementById("demo-status");
+      if(st && notes.length) st.innerHTML = notes.map(x=>`• ${escapeHtml(x)}`).join("<br>");
+      const det = document.getElementById("cd-demo-details"); if(det) det.open = true;
+    }, 300);
+  }catch(err){
+    console.error(err);
+    say("");
+    toast("Couldn't build the demo ("+(err.code||err.message)+")");
+    btn.disabled = false;
+  }
+}
+async function deleteDemoData(){
+  const demoPapers = contests.filter(c=>c.demo);
+  const demoTeachers = allTeachers.filter(t=>t.demo);
+  if(!(await confirmDialog(`Remove all demo data? This deletes ${demoPapers.length} demo paper(s), every result on them (including anything typed in while testing), all demo students, and ${demoTeachers.length} demo login(s)' access. Real data is not touched.`, {danger:true}))) return;
+  const status = document.getElementById("demo-status");
+  const btn = document.getElementById("demo-delete");
+  btn.disabled = true;
+  try{
+    status.textContent = "Finding demo data…";
+    const subIds = new Set();
+    if(demoPapers.length) (await loadContestSubmissions(demoPapers.map(c=>c.id))).forEach(s=>subIds.add(s.id));
+    (await getDocs(query(collection(db,"examSubmissions"), where("demo","==",true)))).docs.forEach(d=>subIds.add(d.id));
+    const studentIds = (await getDocs(query(collection(db,"students"), where("demo","==",true)))).docs.map(d=>d.id);
+    const refs = [
+      ...[...subIds].map(id=>doc(db,"examSubmissions",id)),
+      ...studentIds.map(id=>doc(db,"students",id)),
+      doc(db,"resultSettings",roundSlug(DEMO_GROUP)),
+      ...demoTeachers.map(t=>doc(db,"teachers",t.email||t.id)),
+      ...demoPapers.map(c=>doc(db,"contests",c.id)),
+    ];
+    for(let i=0; i<refs.length; i+=400){
+      status.textContent = `Removing ${Math.min(i+400, refs.length)} of ${refs.length}…`;
+      const batch = writeBatch(db);
+      refs.slice(i,i+400).forEach(r=>batch.delete(r));
+      await batch.commit();
+    }
+    logActivity("demo_deleted", `Removed demo data (${demoPapers.length} papers, ${studentIds.length} students, ${subIds.size} results)`, null);
+    studentsCache = null; cdSubsFor = null;
+    toast("Demo data removed");
+    status.textContent = demoTeachers.length ? "Demo logins can no longer open the portal. To delete the logins completely: Firebase console → Authentication → Users." : "";
+  }catch(err){
+    console.error(err);
+    status.textContent = "";
+    toast("Couldn't remove everything ("+(err.code||err.message)+") — try again");
+    btn.disabled = false;
+  }
+}
 async function exportResultsExcel(levels){
   try{
     const XLSX = await loadSheetJS();
@@ -6711,13 +7033,13 @@ async function exportResultsExcel(levels){
     levels.forEach(level=>{
       const R = computeCategoryResults(cdGroup, level, cdSubs, cdSettings);
       if(!R.papers.length) return;
-      const merit = [["Rank","Tied","Name","Form B","School","City","District","Phone","Round 1","Round 2",`Round 3 (of ${R.r3Max})`,"Final score","Tie-break points","Status","Entered by"],
-        ...R.rows.map(r=>[r.rank??"", r.tied?"tie":"", r.name, r.formB, r.school, r.city, r.district, r.phone, r.r1??"", r.r2??"", r.r3, r.final, Math.round(r.hard*100)/100, r.excluded?"Excluded":"", r.enteredBy])];
+      const merit = [["Rank","Tied","Name","Form B","School","City","District","Test city","Phone","Already in VSS","VSS decision","Round 1","Round 2",`Round 3 (of ${R.r3Max})`,"Final score","Tie-break points","Status","Entered by"],
+        ...R.rows.map(r=>[r.rank??"", r.tied?"tie":"", r.name, r.formB, r.school, r.city, r.district, r.testCity||"", r.phone, r.vssFlag?"Yes":"", r.vssFlag?(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending"):"", r.r1??"", r.r2??"", r.r3, r.final, Math.round(r.hard*100)/100, r.excluded?"Excluded":r.notCounted?"Not counted (VSS)":"", r.enteredBy])];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(merit), `${level} Merit`);
       const items = [["#","Section","Question","Chapter","Difficulty","Attempts","Correct","p-value","Discrimination","Quality"],
         ...R.items.map((it,i)=>[i+1, it.section||"", it.q.titleEn||"", it.q.unit||"", it.q.difficulty||"", it.attempts, it.correct, it.p==null?"":Math.round(it.p*100)/100, it.d==null?"":Math.round(it.d*100)/100, it.p!=null?qualityLabel(it.p,it.d).l:""])];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(items), `${level} Item analysis`);
-      const absent = [["Name","Form B","School","City","District","Phone"], ...R.absent.map(s=>[s.name||"", s.formB, s.school||"", s.city||"", s.district||"", s.phone||""])];
+      const absent = [["Name","Form B","School","City","District","Test city","Phone"], ...R.absent.map(s=>[s.name||"", s.formB, s.school||"", s.city||"", s.district||"", s.testCity||"", s.phone||""])];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(absent), `${level} No result`);
       sheets++;
     });
