@@ -183,3 +183,15 @@ A thin strip at the top of every tab shows your current streak, today's progress
 ## If something looks wrong
 
 This whole app is one file, `index.html`, with no build step — anyone with repo access can open it directly and read the relevant function. `CLAUDE.md` is the technical map of the codebase for picking up development again (with an AI assistant or without one); this file is the "how does the workflow actually work" companion to it.
+
+## Contests for VSS and RMC, physical rounds (Dec 2026 update)
+
+- **Categories:** papers and questions can be for **PMC-4…7**, **VSS Sem 0…3** (VirtualSTEM School) or **RMC Grade 5** (Regional Math Club). In Curriculum, "Which categories each book serves" lets a book (e.g. Beast Academy 3) also serve a VSS semester.
+- **Same paper, another category:** in Contests, **⧉ Copy to category** on a paper or a whole session makes separate contests (e.g. the PMC-6 papers for VSS Sem 0) with the same questions and sections, but their own uploads, results and merit list.
+- **Urdu is optional:** leave the Urdu prompt empty and the question shows in English only. The print view also has an **Urdu** on/off switch for the whole paper.
+- **Student list:** add a **Test Center** column (plus Test City, Category, Already in VSS…). Invigilators pick their centre, and the dashboard shows progress per centre.
+- **Bubble sheet:** SundarSTEM logo, one A4 page, and every multiple-choice row has the same number of bubbles (the most any question on the paper has).
+- **Response Entry (phones):** pick the paper and your centre → three lists: **To enter**, **Entered**, **Needs fixing**. Lists update live as colleagues save. If someone saves the same student while you have them open, you're warned, and saving asks before replacing their entry.
+- **Response Reviewer** (new role): the **Verify Responses** tab shows each scanned sheet with the saved answers drawn on it. Tap **✓ Correct — next** or **✗ Needs fixing** with a note; sent-back students appear in the invigilators' "Needs fixing" list.
+- **Contest Dashboard:** tabs **Overview** (on list / entered / pending / scanned / checked / sent back, by category and by centre), **Merit list**, **Questions**, **Students** (upload) and **Settings** (merit rules, demo). Results update live.
+- **Big exam days:** the free Firebase plan allows 50,000 reads and 20,000 writes a day. The portal is now frugal (phones load only the physical papers, lists are cached), but a day with several thousand students can still reach the read limit — switch the Firebase project to the pay-as-you-go plan with a small budget alert before such a day (the cost is a few cents).

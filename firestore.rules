@@ -63,6 +63,13 @@ service cloud.firestore {
     function canManageContests() {
       return isAdmin() || isContestManager();
     }
+    // Response reviewer (Dec 2026): compares a scanned sheet with the answers
+    // an invigilator entered and marks the entry OK or "needs fixing". Can
+    // read results and scanned copies; can change ONLY the verify fields.
+    function isResponseReviewer() {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role == "response_reviewer";
+    }
 
     // Two ways to be a student reviewer: the `isStudentReviewer` boolean
     // (Oct 2026) for a teacher/qb_lead/admin who ALSO reviews students --
@@ -88,7 +95,7 @@ service cloud.firestore {
       allow read: if isTeacher();
       allow create, update: if isAdmin() &&
         email == email.lower() &&
-        request.resource.data.role in ["teacher", "qb_lead", "admin", "external_reviewer", "uploader", "automation", "student_reviewer", "invigilator", "contest_manager"];
+        request.resource.data.role in ["teacher", "qb_lead", "admin", "external_reviewer", "uploader", "automation", "student_reviewer", "invigilator", "contest_manager", "response_reviewer"];
       allow delete: if isAdmin();
     }
 
@@ -141,7 +148,7 @@ service cloud.firestore {
     // limits" form) and any other future global settings docs.
     match /settings/{id} {
       allow read: if isTeacher();
-      allow write: if isAdmin() || (isContestManager() && id == "integrityThresholds");
+      allow write: if isAdmin() || (isContestManager() && (id == "integrityThresholds" || id == "studentSummary"));
     }
 
     // Master student list for physical rounds (Dec 2026), keyed by Form B.
@@ -197,7 +204,9 @@ service cloud.firestore {
       allow update: if canManageContests() ||
         (isInvigilator() && resource.data.source == "manual_entry" && request.resource.data.source == "manual_entry") ||
         (isStudentReviewer() &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["integrityFlags", "meritStatus", "reviewStatus"]));
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["integrityFlags", "meritStatus", "reviewStatus"])) ||
+        (isResponseReviewer() && resource.data.source == "manual_entry" &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["verifyStatus", "verifyNote", "verifiedBy", "verifiedByName", "verifiedAt"]));
     }
 
     // Scanned response sheets kept as proof (Dec 2026): the flattened sheet
@@ -207,7 +216,7 @@ service cloud.firestore {
     // view them from the Contest Dashboard. Holds student work, so other
     // roles can't read it.
     match /scanProofs/{id} {
-      allow read: if canManageContests() || isInvigilator();
+      allow read: if canManageContests() || isInvigilator() || isResponseReviewer();
       allow create, update: if canManageContests() || isInvigilator();
       allow delete: if canManageContests();
     }
