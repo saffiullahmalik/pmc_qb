@@ -592,7 +592,21 @@ const app = initializeApp(window.FIREBASE_CONFIG);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
-const LEVELS = ["PMC-4","PMC-5","PMC-6","PMC-7"];
+// Paper categories (Dec 2026: was PMC-4..7 only). PMC = Pakistan Math
+// Contest; VSS = VirtualSTEM School (the online school top PMC students are
+// admitted to, by semester); RMC = Regional Math Club (monthly inter-school
+// contests). Stored as these exact strings in questions.level[] and
+// contests.contestLevel. Old data (PMC only) needs no migration.
+const LEVELS = ["PMC-4","PMC-5","PMC-6","PMC-7","VSS Sem 0","VSS Sem 1","VSS Sem 2","VSS Sem 3","RMC Grade 5"];
+const LEVEL_FAMILIES = [
+  {k:"PMC", label:"Pakistan Math Contest", levels:["PMC-4","PMC-5","PMC-6","PMC-7"]},
+  {k:"VSS", label:"VirtualSTEM School", levels:["VSS Sem 0","VSS Sem 1","VSS Sem 2","VSS Sem 3"]},
+  {k:"RMC", label:"Regional Math Club", levels:["RMC Grade 5"]},
+];
+const levelFamily = l=>(LEVEL_FAMILIES.find(f=>f.levels.includes(l))||{k:""}).k;
+// Trailing " — <category>" on a paper/session name (used to group a round's
+// papers across categories).
+const LEVEL_SUFFIX_RE = new RegExp("\\s*[—–-]\\s*(" + LEVELS.map(l=>l.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("|") + ")\\s*$", "i");
 const QTYPES = [
   {v:"aptitude", l:"Math Aptitude"},
   {v:"iq_puzzle", l:"IQ / Logic Puzzle"},
@@ -1015,6 +1029,14 @@ function allCurriculum(){
   curriculumExtra.forEach(doc=>{
     if(doc.type==="book") merged.push({bookId:doc.bookId, levels:doc.levels||[], age:doc.age||"", book:doc.bookName, chapters:(doc.chapters||[]).slice(), custom:true});
   });
+  // "book_levels" (Dec 2026): which categories a BUILT-IN book serves, so
+  // e.g. Beast Academy 3 can also serve "VSS Sem 0". Custom books keep
+  // their levels on their own "book" doc.
+  curriculumExtra.forEach(doc=>{
+    if(doc.type!=="book_levels") return;
+    const b = merged.find(x=>x.bookId===doc.bookId && !x.custom);
+    if(b && Array.isArray(doc.levels)) b.levels = doc.levels.slice();
+  });
   curriculumExtra.forEach(doc=>{
     if(doc.type==="chapter"){
       const b = merged.find(x=>x.bookId===doc.bookId);
@@ -1428,12 +1450,18 @@ function workingSpaceHtml(q){
 // The student-facing answer area that replaces options for a typed-answer
 // question: the bilingual instruction plus one "Answer: ______" line per
 // part. Never contains the answer itself, so it's exam-safe like options.
-function answerAreaHtml(q){
+// Urdu is optional (Dec 2026: "make urdu translation optional, sometimes it
+// is not needed"). A question with no Urdu prompt shows English only,
+// full width, everywhere it's rendered; the print view can also leave Urdu
+// out for a whole paper (noUrdu).
+function hasUrdu(q){ return !!String(q?.promptUr||"").trim(); }
+function answerAreaHtml(q, noUrdu){
   const parts = answerPartsOf(q);
   const multi = answerTypeOf(q)==="numeric_multi";
+  const ur = !noUrdu && hasUrdu(q);
   return `
     <div class="answer-area">
-      <div class="answer-instr"><span>✎ ${escapeHtml(answerInstructionEn(q))}</span><span class="urdu-instr" dir="rtl">${escapeHtml(answerInstructionUr(q))}</span></div>
+      <div class="answer-instr"><span>✎ ${escapeHtml(answerInstructionEn(q))}</span>${ur?`<span class="urdu-instr" dir="rtl">${escapeHtml(answerInstructionUr(q))}</span>`:""}</div>
       ${parts.map((p,i)=>`<div class="answer-line"><span class="answer-label">${escapeHtml(p.label || (multi?`Answer ${i+1}`:"Answer"))}:</span><span class="answer-blank"></span></div>`).join("")}
     </div>`;
 }
@@ -2775,7 +2803,7 @@ function openForm(existing){
           </div>
 
           <div class="step-panel" data-step="3" hidden>
-            <div class="field"><label>Prompt (اردو)</label><textarea name="promptUr" rows="4" dir="rtl" style="text-align:right;" placeholder="Translate meaning, not word-for-word — see Teacher Guide §6.3.">${escapeHtml(existing?.promptUr||"")}</textarea></div>
+            <div class="field"><label>Prompt (اردو) <span class="hint">(optional — leave empty for English only)</span></label><textarea name="promptUr" rows="4" dir="rtl" style="text-align:right;" placeholder="Translate meaning, not word-for-word — see Teacher Guide §6.3.">${escapeHtml(existing?.promptUr||"")}</textarea></div>
           </div>
 
           <div class="step-panel" data-step="4" hidden>
@@ -3333,10 +3361,10 @@ function openForm(existing){
             <span class="box-label">Question</span>
             <p>${renderRichText(escapeHtml(promptEn))||`<span class="hint">English prompt will appear here…</span>`}</p>
           </div>
-          <div class="q-lang-box urdu" style="font-size:${previewUrSize}px; line-height:${previewUrLineHeight}; font-family:${previewUrFont}; text-align:${previewUrAlign};">
+          ${promptUr.trim() ? `<div class="q-lang-box urdu" style="font-size:${previewUrSize}px; line-height:${previewUrLineHeight}; font-family:${previewUrFont}; text-align:${previewUrAlign};">
             <span class="box-label">سوال</span>
-            <p>${renderRichText(escapeHtml(promptUr))||`<span class="hint">اردو یہاں نظر آئے گا…</span>`}</p>
-          </div>
+            <p>${renderRichText(escapeHtml(promptUr))}</p>
+          </div>` : ""}
         </div>
         ${commonEquationHtml(commonEquation)}
         ${graphicImageState ? `<div class="print-graphic" style="text-align:${graphicPositionState};"><img src="${graphicImageState}" alt="Question figure" style="width:${graphicImageWidthState}px; max-width:100%; border-radius:6px;" />${graphicCaption?`<div class="hint" style="margin-top:4px;">${escapeHtml(graphicCaption)}</div>`:""}</div>` : ""}
@@ -3741,7 +3769,7 @@ function questionPreviewHtml(q, config={}){
     <div class="question-container">
       <div class="q-text-row">
         <div class="q-lang-box english" style="font-size:${q.fontSizeEn||15}px; line-height:${q.lineHeightEn||1.5}; font-family:${q.fontFamilyEn||FONT_LIBRARY.en[0].v}; text-align:${q.textAlignEn||"left"};"><span class="box-label">Question</span><p>${renderRichText(escapeHtml(q.promptEn||""))}</p></div>
-        <div class="q-lang-box urdu" style="font-size:${q.fontSizeUr||14}px; line-height:${q.lineHeightUr||1.5}; font-family:${q.fontFamilyUr||FONT_LIBRARY.ur[0].v}; text-align:${q.textAlignUr||"right"};"><span class="box-label">سوال</span><p>${renderRichText(escapeHtml(q.promptUr||""))}</p></div>
+        ${hasUrdu(q) && !config.noUrdu ? `<div class="q-lang-box urdu" style="font-size:${q.fontSizeUr||14}px; line-height:${q.lineHeightUr||1.5}; font-family:${q.fontFamilyUr||FONT_LIBRARY.ur[0].v}; text-align:${q.textAlignUr||"right"};"><span class="box-label">سوال</span><p>${renderRichText(escapeHtml(q.promptUr||""))}</p></div>` : ""}
       </div>
       ${commonEquationHtml(q.commonEquation)}
       ${q.graphicImage ? `<div class="print-graphic" style="text-align:${q.graphicPosition||"center"};"><img src="${q.graphicImage}" alt="Question figure" style="width:${q.graphicImageWidth||400}px; max-width:100%; border-radius:6px;" />${(q.graphicCaption||q.graphicNote)?`<div class="hint" style="margin-top:4px;">${escapeHtml(q.graphicCaption||q.graphicNote)}</div>`:""}</div>` : ""}
@@ -3752,7 +3780,7 @@ function questionPreviewHtml(q, config={}){
         ${opts.map((o,i)=>`<div class="print-opt-item"><span class="k">${String.fromCharCode(65+i)}${(revealAnswer && o.id===correctId)?" ✓":""}</span> ${optionImgTag(o, "Option image")}${renderRichText(escapeHtml(o.text))}</div>`).join("")}
       </div>
     </div>` : `
-    <div class="question-container">${answerAreaHtml(q)}</div>`) : ""}
+    <div class="question-container">${answerAreaHtml(q, config.noUrdu)}</div>`) : ""}
     ${includeAnswer ? `
     <div class="question-container answer-box">
       <div class="section-label" style="margin-top:0;">Answer</div>
@@ -3972,7 +4000,7 @@ function paperZipBase(c){
 function paperRoundGroup(c){
   const s = c.sessionId ? contestSessions.find(x=>x.id===c.sessionId) : null;
   const raw = s?.name || c.headerText || c.name || "Other";
-  return raw.replace(/\s*[—–-]\s*PMC-\d+\s*$/i, "").trim() || "Other";
+  return raw.replace(LEVEL_SUFFIX_RE, "").replace(/\s*[—–-]\s*PMC-\d+\s*$/i, "").trim() || "Other";
 }
 // One answer-key image per paper: Q-number → correct letter, covering the
 // WHOLE paper (an uploader needs every answer to set in Quilgo, even if
@@ -5545,7 +5573,7 @@ function renderContests(){
         const forLevel = eligible.filter(q=>(q.level||[]).includes(l));
         const used = forLevel.filter(q=>(q.usedIn||[]).length>0).length;
         return { level:l, total:forLevel.length, used, left:forLevel.length-used };
-      });
+      }).filter(r=>r.total>0 || levelFamily(r.level)==="PMC");
       // Overall totals come from `eligible` directly (a deduplicated set),
       // NOT by summing the per-category rows above -- a question's `level`
       // field is an array and can legitimately include more than one PMC
@@ -5671,6 +5699,7 @@ function renderContests(){
             ${!orphaned && !isComplete ? `<button class="btn small ${readyCount>0?"primary":""}" data-fill-session="${s.id}">Add more now</button>` : ""}
             ${!orphaned && crossRoundHelps ? `<button class="btn small ghost" data-fill-session-cross="${s.id}" title="Standby option -- only pulls in other rounds' questions for cells that have nothing left in ${escapeHtml(s.round)}">+ other rounds</button>` : ""}
             ${canManageContests && !orphaned ? `<button class="btn small" data-physical-session="${s.id}" title="Held on paper: prints options unshuffled and opens it in Response Entry for invigilators">${s.physical?"Unmark physical":"🏫 Mark physical"}</button>` : ""}
+            ${canManageContests && !orphaned ? `<button class="btn small" data-copy-session="${s.id}" title="Use the same papers for another category (e.g. PMC-6 papers for VSS Sem 0) as separate contests">⧉ Copy to category</button>` : ""}
             ${canManageContests && !orphaned ? `<button class="btn small" data-archive-session="${s.id}" title="Hide this session and its papers from Contests and Upload. Restore any time from Archived below.">Archive</button>` : ""}
             ${isAdminUser ? `<button class="btn small" style="color:var(--red);" data-delete-session="${s.id}">Delete</button>` : ""}
           </td>
@@ -5700,6 +5729,7 @@ function renderContests(){
             <button class="btn small" data-edit-contest="${c.id}">Edit</button>
             <button class="btn small" data-sections-contest="${c.id}" title="Split this paper into sections">§ Sections</button>
             <button class="btn small" data-print="${c.id}">Print / Export PDF</button>
+            ${canManageContests ? `<button class="btn small" data-copy-contest="${c.id}" title="Use this same paper for another category (e.g. PMC-6 → VSS Sem 0) as a separate contest">⧉ Copy to category</button>` : ""}
             ${canManageContests && !c.sessionId ? `<button class="btn small" data-physical-contest="${c.id}" title="Held on paper: prints options unshuffled and opens it in Response Entry">${c.physical?"Unmark physical":"🏫 Mark physical"}</button>` : ""}
             ${canManageContests && !c.sessionId ? `<button class="btn small" data-archive-contest="${c.id}" title="Hide this paper from Contests and Upload. Papers built by a session are archived with their session instead.">Archive</button>` : ""}
             ${isAdminUser?`<button class="btn small" style="color:var(--red);" data-delete-contest="${c.id}">Delete</button>`:""}
@@ -5730,6 +5760,13 @@ function renderContests(){
       toast(on ? "Marked as physical" : "No longer physical");
     }catch(err){ console.error(err); toast("Couldn't update ("+err.code+")"); }
   };
+  main.querySelectorAll("[data-copy-session]").forEach(b=>b.addEventListener("click", ()=>{
+    const s = contestSessions.find(x=>x.id===b.dataset.copySession); if(!s) return;
+    openCopyToCategory(contests.filter(c=>c.sessionId===s.id).sort((a,b)=>(a.day-b.day)||(a.slot-b.slot)), s.name);
+  }));
+  main.querySelectorAll("[data-copy-contest]").forEach(b=>b.addEventListener("click", ()=>{
+    const c = contests.find(x=>x.id===b.dataset.copyContest); if(c) openCopyToCategory([c], c.name);
+  }));
   main.querySelectorAll("[data-sections-session]").forEach(b=>b.addEventListener("click", ()=>{
     const s = contestSessions.find(x=>x.id===b.dataset.sectionsSession); if(s) openSectionsEditor("session", s);
   }));
@@ -5812,6 +5849,69 @@ function renderContests(){
 // preview of how many questions fall in each section; warns that changing
 // sections renumbers the paper, and loudly if any affected paper already has
 // questions marked uploaded to Quilgo (Quilgo would keep the old order).
+// Same paper, another category (Dec 2026: "PMC 6 and VSS Semester 0 will
+// have the same paper but we make different contests"). Each source paper
+// becomes a NEW hand-built contest in the chosen category with the same
+// questions (in the same order) and sections, its own name, upload status,
+// results and dashboard. Questions keep their own category tags; a contest
+// can hold any question. `copiedFrom` records the source paper.
+function openCopyToCategory(papers, sourceLabel){
+  if(!papers.length){ toast("Nothing to copy"); return; }
+  const src = papers[0];
+  const defRound = paperRoundGroup(src);
+  const root = document.getElementById("modal-root");
+  root.innerHTML = `<div class="overlay" id="cp-ov"><div class="drawer" style="width:min(520px,94vw);">
+    <div class="drawer-head"><h2>Copy to another category</h2><button class="btn ghost small" id="close-form">Close</button></div>
+    <p class="hint" style="margin-top:0;">Copies <b>${papers.length}</b> paper(s) from "${escapeHtml(sourceLabel)}" as new, separate contests. Same questions, same order, same sections. Each copy gets its own upload tracking, results and merit list.</p>
+    <div class="field"><label>New category</label><select id="cp-level">${LEVEL_FAMILIES.map(f=>`<optgroup label="${escapeHtml(f.label)}">${f.levels.map(l=>`<option>${escapeHtml(l)}</option>`).join("")}</optgroup>`).join("")}</select></div>
+    <div class="field"><label>Round name for the copies</label><input type="text" id="cp-round" value="${escapeHtml(defRound)}" />
+      <span class="hint">Papers are grouped by this name on the dashboard and in downloads. Keep it the same as the source round to see both categories side by side.</span></div>
+    <label style="display:flex; gap:6px; align-items:center; font-size:13px;"><input type="checkbox" id="cp-physical" ${papers.some(isContestPhysical)?"checked":""}/> Held physically (paper exam with Response Entry)</label>
+    <div id="cp-preview" class="hint" style="margin-top:8px;"></div>
+    <button class="btn primary" id="cp-go" style="width:100%; justify-content:center; margin-top:10px;">Create ${papers.length} contest(s)</button>
+  </div></div>`;
+  const levelSel = document.getElementById("cp-level");
+  const other = LEVELS.find(l=>l!==src.contestLevel); if(other) levelSel.value = other;
+  const nameFor = (c, level, round)=>c.day!=null && c.slot!=null ? `${round} — ${level} — Day ${c.day}, Slot ${c.slot}` : `${round} — ${level}`;
+  const preview = ()=>{
+    const level = levelSel.value, round = document.getElementById("cp-round").value.trim()||defRound;
+    const clash = papers.filter(c=>contests.some(x=>x.name===nameFor(c, level, round)));
+    document.getElementById("cp-preview").innerHTML = `New names: ${papers.slice(0,3).map(c=>`<b>${escapeHtml(nameFor(c, level, round))}</b>`).join(", ")}${papers.length>3?` … (+${papers.length-3})`:""}${level===src.contestLevel?`<br><span style="color:var(--red);">Same category as the source.</span>`:""}${clash.length?`<br><span style="color:var(--red);">${clash.length} name(s) already exist — change the round name.</span>`:""}`;
+    document.getElementById("cp-go").disabled = !!clash.length;
+  };
+  levelSel.addEventListener("change", preview);
+  document.getElementById("cp-round").addEventListener("input", preview);
+  preview();
+  document.getElementById("close-form").addEventListener("click", closeModal);
+  document.getElementById("cp-go").addEventListener("click", async e=>{
+    const btn = e.target; btn.disabled = true; btn.textContent = "Creating…";
+    const level = levelSel.value, round = document.getElementById("cp-round").value.trim()||defRound;
+    const physical = document.getElementById("cp-physical").checked;
+    const now = new Date().toISOString();
+    try{
+      const batch = writeBatch(db);
+      const made = [];
+      papers.forEach(c=>{
+        const ref = doc(collection(db,"contests"));
+        const name = nameFor(c, level, round);
+        const secs = contestSectionsOf(c);
+        batch.set(ref, {name, headerText:`${round} — ${level}`, contestLevel:level, day:c.day??1, slot:c.slot??1,
+          durationMinutes:c.durationMinutes??null, totalMarks:c.totalMarks??null, questionIds:(c.questionIds||[]).slice(),
+          sections: secs ? secs.map(x=>({...x})) : null, physical, copiedFrom:c.id, sessionId:null,
+          createdBy:currentUser.email, createdByName:currentUser.displayName||currentUser.email, createdAt:now});
+        made.push({name, ids:c.questionIds||[]});
+      });
+      await batch.commit();
+      // usedIn tags, like a hand-built contest (best effort, separate writes)
+      const tagBatch = writeBatch(db); let n = 0;
+      made.forEach(m=>m.ids.forEach(qid=>{ if(questions.some(q=>q.id===qid) && n<450){ tagBatch.update(doc(db,"questions",qid), {usedIn: arrayUnion(m.name)}); n++; } }));
+      if(n) await tagBatch.commit().catch(err=>console.warn("usedIn tags", err));
+      logActivity("contest_copied", `Copied ${papers.length} paper(s) from "${sourceLabel}" to ${level} as "${round}"`, src.id);
+      toast(`Created ${papers.length} ${level} contest(s)`);
+      closeModal();
+    }catch(err){ console.error(err); toast("Couldn't copy ("+(err.code||err.message)+")"); btn.disabled = false; btn.textContent = `Create ${papers.length} contest(s)`; }
+  });
+}
 function openSectionsEditor(kind, item){
   const papers = kind==="session" ? contests.filter(c=>c.sessionId===item.id) : [item];
   const inherited = kind==="paper" && !(item.sections||[]).length && contestSectionsOf(item);
@@ -5977,9 +6077,19 @@ async function loadStudents(force){
   return studentsCache;
 }
 function normalizeFormB(v){ return String(v??"").replace(/\D/g,""); }
+// Reads a category from a spreadsheet cell: exact names, or loose forms like
+// "pmc 6", "6", "VSS semester 1", "vss-2", "sem 0", "RMC", "RMC grade 5".
 function normalizeCategory(v){
-  const m = String(v??"").match(/([4-7])/);
-  return m ? `PMC-${m[1]}` : "";
+  const s = String(v??"").trim();
+  if(!s) return "";
+  const exact = LEVELS.find(l=>l.toLowerCase()===s.toLowerCase());
+  if(exact) return exact;
+  const low = s.toLowerCase();
+  const d = (low.match(/(\d+)/)||[])[1];
+  if(/vss|virtual|sem/.test(low)) return (d!=null && +d>=0 && +d<=3) ? `VSS Sem ${+d}` : "";
+  if(/rmc|regional|club/.test(low)) return "RMC Grade 5";
+  if(d!=null && +d>=4 && +d<=7) return `PMC-${+d}`;
+  return "";
 }
 function isYesCell(v){ return /^(y|yes|true|1|flag|flagged|vss|x|✓|✔|haan|han|ہاں)$/i.test(String(v??"").trim()); }
 // Blank student-list template. Form B cells are formatted as Text so Excel
@@ -6776,7 +6886,7 @@ function previewStudentImport({header, rows}){
       ${noFormB?`<br>⚠ ${noFormB} row(s) have no Form B and will be skipped.`:""}
       ${dupes?`<br>⚠ ${dupes} duplicate Form B row(s) — the last one wins.`:""}
       ${odd?`<br>⚠ ${odd} Form B number(s) are not 13 digits — check them.`:""}
-      ${noCat?`<br>⚠ ${noCat} row(s) have a Category that isn't PMC-4/5/6/7.`:""}
+      ${noCat?`<br>⚠ ${noCat} row(s) have a Category that isn't one of: ${LEVELS.join(", ")}.`:""}
       ${col.category<0?`<br>No Category column: every student will be offered for every paper.`:""}
       ${flagged?`<br>⚑ ${flagged} student(s) flagged as already in VSS — decide for each in the merit list whether they count.`:""}</div>
     <div class="table-wrap"><table class="data"><thead><tr><th>Form B</th><th>Name</th><th>School</th><th>City</th><th>District</th><th>Test city</th><th>Category</th><th>In VSS</th><th>R1</th><th>R2</th></tr></thead><tbody>
@@ -6968,7 +7078,7 @@ async function buildDemoData(){
       const c = {id:cRef.id, ...contestDoc};
       const qs = paperQuestions(c).length===pick.all.length ? paperQuestions(c) : pick.all;
       const qb = new Map(qs.map(q=>[q.id, ({medium:-0.8, hard:0, very_hard:0.9}[q.difficulty] ?? 0) + (Math.random()-0.5)*0.8]));
-      const digit = level.replace(/\D/g,"") || "0";
+      const digit = String(LEVELS.indexOf(level)+1);
       const students = [], subs = [];
       for(let i=1; i<=n; i++){
         const theta = demoGauss();
@@ -9507,7 +9617,7 @@ function openIqGenerator(){
           <div class="field" style="margin:8px 0 0;" ${usesShapes()?"":"hidden"}><label>Shapes to use <span class="hint">(at least 4; click to switch on/off)</span></label><div style="display:flex; gap:6px; flex-wrap:wrap;">
             ${IQ_SHAPES.map(s=>`<button type="button" class="btn small ${st.shapes.includes(s.v)?"primary":""}" data-iq-shape="${s.v}" title="${s.en}" style="display:inline-flex; align-items:center; gap:4px; ${st.shapes.includes(s.v)?"":"opacity:.55;"}">${icon(s.v)} ${s.en}</button>`).join("")}</div></div>
           <div class="filters" style="align-items:flex-end; margin-top:8px;">
-            <div class="field" style="margin:0;"><label>PMC levels</label><div style="display:flex; gap:10px;">${LEVELS.map(l=>`<label style="display:flex; gap:4px; align-items:center; font-weight:400;"><input type="checkbox" data-iq-level="${l}" ${st.levels.includes(l)?"checked":""}/> ${l}</label>`).join("")}</div></div>
+            <div class="field" style="margin:0;"><label>Categories</label><div style="display:flex; gap:10px; flex-wrap:wrap;">${LEVELS.map(l=>`<label style="display:flex; gap:4px; align-items:center; font-weight:400;"><input type="checkbox" data-iq-level="${l}" ${st.levels.includes(l)?"checked":""}/> ${l}</label>`).join("")}</div></div>
             <div class="field" style="margin:0; min-width:240px;"><label>Chapter</label><select id="iq-chapter">${chapters.map(c=>`<option value="${escapeHtml(c.code)}" ${c.code===st.chapter?"selected":""}>${escapeHtml(chapterLabel(c.code))}</option>`).join("")}</select></div>
           </div>
           <button class="btn primary" id="iq-go" style="margin-top:12px;">⚡ Generate ${st.plan && st.plan.length ? st.plan.length : st.count} questions</button>
@@ -9927,6 +10037,7 @@ function renderPrintView(contestId, opts){
   const physical = isContestPhysical(c);
   const shuffled = !physical && opts?.shuffled !== false;
   const showWorking = opts?.working !== false;
+  const showUrdu = opts?.urdu !== false;
   const qs = paperQuestions(c);
   const sectionHeads = paperSectionHeads(c);
   // Each question's option order for THIS print run — shuffled per printout
@@ -9946,6 +10057,7 @@ function renderPrintView(contestId, opts){
           ? `<span class="hint" style="margin-left:14px;">🏫 Physical paper — options print in the saved order so entered answers match the key</span><button class="btn small" id="print-response-sheet" style="margin-left:10px;">🖨 Response sheet</button>`
           : `<label style="display:flex; align-items:center; gap:5px; font-size:12.5px; margin-left:14px;"><input type="checkbox" id="toggle-shuffle" ${shuffled?"checked":""}/> Shuffle option order</label>`}
         <label style="display:flex; align-items:center; gap:5px; font-size:12.5px; margin-left:14px;"><input type="checkbox" id="toggle-working" ${showWorking?"checked":""}/> Working space</label>
+        <label style="display:flex; align-items:center; gap:5px; font-size:12.5px; margin-left:14px;"><input type="checkbox" id="toggle-urdu" ${showUrdu?"checked":""}/> Urdu</label>
       </div>
       <div class="print-page">
         <div class="print-header">
@@ -9971,16 +10083,16 @@ function renderPrintView(contestId, opts){
               <span class="box-label">Question ${i+1}</span>
               <p>${renderRichText(escapeHtml(q.promptEn||""))}</p>
             </div>
-            <div class="q-lang-box urdu" style="font-size:${q.fontSizeUr||14}px; line-height:${q.lineHeightUr||1.5}; font-family:${q.fontFamilyUr||FONT_LIBRARY.ur[0].v}; text-align:${q.textAlignUr||"right"};">
+            ${showUrdu && hasUrdu(q) ? `<div class="q-lang-box urdu" style="font-size:${q.fontSizeUr||14}px; line-height:${q.lineHeightUr||1.5}; font-family:${q.fontFamilyUr||FONT_LIBRARY.ur[0].v}; text-align:${q.textAlignUr||"right"};">
               <span class="box-label">سوال ${i+1}</span>
               <p>${renderRichText(escapeHtml(q.promptUr||""))}</p>
-            </div>
+            </div>` : ""}
           </div>
           ${commonEquationHtml(q.commonEquation)}
           ${q.graphicImage ? `<div class="print-graphic" style="text-align:${q.graphicPosition||"center"};"><img src="${q.graphicImage}" alt="Question figure" style="width:${q.graphicImageWidth||400}px; max-width:100%; border-radius:6px;" />${(q.graphicCaption||q.graphicNote)?`<div class="hint" style="margin-top:4px;">${escapeHtml(q.graphicCaption||q.graphicNote)}</div>`:""}</div>` : ""}
           ${isMcq(q) ? `<div class="print-options-grid ${optionsLayoutClass(q.optionsLayout)}">
             ${printOptions[i].map((o,oi)=>`<div class="print-opt-item"><span class="k">${String.fromCharCode(65+oi)}.</span> ${optionImgTag(o, "Option image")}${renderRichText(escapeHtml(o.text))}</div>`).join("")}
-          </div>` : answerAreaHtml(q)}
+          </div>` : answerAreaHtml(q, !showUrdu)}
           ${showWorking ? workingSpaceHtml(q) : ""}
         </div>`).join("")}
         <div class="answer-key">
@@ -10001,11 +10113,14 @@ function renderPrintView(contestId, opts){
     document.querySelectorAll("#print-overlay .question-container").forEach(el=>el.classList.toggle("no-borders", !e.target.checked));
   });
   document.getElementById("toggle-shuffle")?.addEventListener("change", e=>{
-    renderPrintView(contestId, {shuffled: e.target.checked, working: showWorking});
+    renderPrintView(contestId, {shuffled: e.target.checked, working: showWorking, urdu: showUrdu});
   });
   document.getElementById("print-response-sheet")?.addEventListener("click", ()=>renderResponseSheetPrint(c));
   document.getElementById("toggle-working").addEventListener("change", e=>{
-    renderPrintView(contestId, {shuffled, working: e.target.checked});
+    renderPrintView(contestId, {shuffled, working: e.target.checked, urdu: showUrdu});
+  });
+  document.getElementById("toggle-urdu").addEventListener("change", e=>{
+    renderPrintView(contestId, {shuffled, working: showWorking, urdu: e.target.checked});
   });
   if(window.MathJax?.typesetPromise) window.MathJax.typesetPromise([document.getElementById("print-overlay")]).catch(console.error);
 }
@@ -10783,6 +10898,9 @@ function renderWorkload(){
       totalInReview += byLevel[l].inReview; totalReviewed += byLevel[l].reviewed; totalDone += byLevel[l].done;
     });
     const overallPct = totalTarget>0 ? Math.round(totalDone/totalTarget*100) : 0;
+    // Only categories with assigned work (always the PMC ones) -- 9 mostly
+    // empty bars/cards would bury the ones that matter.
+    const activeWorkLevels = LEVELS.filter(l=>byLevel[l].target>0 || levelFamily(l)==="PMC");
 
     html += `<div class="section-label" style="margin-top:28px;">Workload dashboard</div>`;
     if(assignments.length===0){
@@ -10797,7 +10915,7 @@ function renderWorkload(){
         <div class="dash-charts">
           <div class="dash-chart-card">
             <b>Progress by level</b>
-            ${barChartSvg(LEVELS, byLevel)}
+            ${barChartSvg(activeWorkLevels, byLevel)}
             <div class="chart-legend">
               <span><span class="swatch bar-done"></span>Locked</span>
               <span><span class="swatch bar-reviewed"></span>Reviewed (awaiting lock)</span>
@@ -10821,7 +10939,7 @@ function renderWorkload(){
         </div>
         <div class="section-label" style="margin-top:22px;">By contest level <span class="hint" style="text-transform:none; font-weight:400; letter-spacing:normal;">— click a level to see who's working on it</span></div>
         <div class="level-cards">
-          ${LEVELS.map(l=>{
+          ${activeWorkLevels.map(l=>{
             const s = byLevel[l];
             const pct = s.target>0 ? Math.round(s.done/s.target*100) : 0;
             const isComplete = s.target>0 && s.done>=s.target;
@@ -11303,7 +11421,7 @@ function renderQuilgo(){
     <div class="table-wrap"><table class="data">
       <thead><tr><th>Category</th><th>Uploaded</th><th>Left</th><th>Total</th><th>Progress</th></tr></thead>
       <tbody>
-        ${LEVELS.map(l=>{
+        ${LEVELS.filter(l=>prog.byLevel[l].total>0 || levelFamily(l)==="PMC").map(l=>{
           const s = prog.byLevel[l];
           const left = s.total-s.uploaded;
           const pct = s.total>0 ? Math.round(s.uploaded/s.total*100) : 0;
@@ -13107,6 +13225,13 @@ function renderAdmin(){
       </div>
     </div>
     <div class="level-block" style="margin-top:10px;">
+      <b style="font-size:12.5px;">Which categories each book serves</b>
+      <p class="hint" style="margin:4px 0 6px;">A question can only be tagged with a chapter from a book that serves its category, and automatic sessions build from those chapters. Tick e.g. "VSS Sem 0" on Beast Academy 3 if VSS Semester 0 uses that book.</p>
+      <div class="table-wrap"><table class="data"><thead><tr><th>Book</th><th>Categories</th><th></th></tr></thead><tbody>
+        ${allCurriculum().filter(b=>b.book).map(b=>`<tr><td>${escapeHtml(b.book)}</td><td><div style="display:flex; gap:8px; flex-wrap:wrap;">${LEVELS.map(l=>`<label style="display:flex; gap:3px; align-items:center; font-size:12px; font-weight:400;"><input type="checkbox" data-booklev="${escapeHtml(b.bookId)}" value="${escapeHtml(l)}" ${b.levels.includes(l)?"checked":""}/> ${escapeHtml(l)}</label>`).join("")}</div></td><td><button class="btn small" data-booklev-save="${escapeHtml(b.bookId)}">Save</button></td></tr>`).join("")}
+      </tbody></table></div>
+    </div>
+    <div class="level-block" style="margin-top:10px;">
       <b style="font-size:12.5px;">Edit any chapter (title &amp; topics) — including built-in Beast Academy ones</b>
       <div class="row2" style="margin-top:8px; align-items:end;">
         <div class="field"><label>Book</label><select id="cx-editpick-book">${bookSelectOptions("")}</select></div>
@@ -13313,6 +13438,25 @@ function renderAdmin(){
   }
   populateEditPickChapters();
   document.getElementById("cx-editpick-book").addEventListener("change", populateEditPickChapters);
+  document.querySelectorAll("[data-booklev-save]").forEach(btn=>btn.addEventListener("click", async ()=>{
+    const bookId = btn.dataset.booklevSave;
+    const levels = [...document.querySelectorAll(`[data-booklev="${CSS.escape(bookId)}"]:checked`)].map(x=>x.value);
+    const book = allCurriculum().find(b=>b.bookId===bookId);
+    btn.disabled = true;
+    try{
+      if(book?.custom){
+        const d = curriculumExtra.find(x=>x.type==="book" && x.bookId===bookId);
+        if(d) await updateDoc(doc(db,"curriculumExtra",d.id), {levels});
+      } else {
+        const d = curriculumExtra.find(x=>x.type==="book_levels" && x.bookId===bookId);
+        if(d) await updateDoc(doc(db,"curriculumExtra",d.id), {levels});
+        else await addDoc(collection(db,"curriculumExtra"), {type:"book_levels", bookId, levels, createdAt:new Date().toISOString(), createdBy:currentUser.email});
+      }
+      logActivity("curriculum_book_levels", `Set categories for "${book?.book||bookId}": ${levels.join(", ")||"none"}`, bookId);
+      toast("Saved");
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); }
+    btn.disabled = false;
+  }));
   document.getElementById("cx-editpick-go").addEventListener("click", ()=>{
     const code = document.getElementById("cx-editpick-chapter").value;
     if(!code){ toast("Pick a chapter"); return; }
