@@ -148,12 +148,13 @@ service cloud.firestore {
     // limits" form) and any other future global settings docs.
     match /settings/{id} {
       allow read: if isTeacher();
-      allow write: if isAdmin() || (isContestManager() && (id == "integrityThresholds" || id == "studentSummary"));
+      // studentSummary_<round>: one small summary per round's student list.
+      allow write: if isAdmin() || (isContestManager() && (id == "integrityThresholds" || id == "studentSummary" || id.matches("studentSummary_.*")));
     }
 
-    // Master student list for physical rounds (Dec 2026), keyed by Form B.
-    // Invigilators read it to find students; only admins and contest
-    // managers import or change it.
+    // Student lists for physical rounds (Dec 2026), one per round: doc id
+    // <round>__<Form B>, with a `roster` field. Invigilators read it to find
+    // students; only admins and contest managers import or change it.
     match /students/{formB} {
       // Phone numbers live here, so only the roles that need the list read it.
       allow read: if canManageContests() || isInvigilator();
@@ -205,8 +206,12 @@ service cloud.firestore {
         (isInvigilator() && resource.data.source == "manual_entry" && request.resource.data.source == "manual_entry") ||
         (isStudentReviewer() &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(["integrityFlags", "meritStatus", "reviewStatus"])) ||
+        // A response reviewer marks an entry checked / sent back, or corrects
+        // the answers themselves (re-marked, with the change recorded) --
+        // never anything else (name, centre, source, scan) on the result.
         (isResponseReviewer() && resource.data.source == "manual_entry" &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["verifyStatus", "verifyNote", "verifiedBy", "verifiedByName", "verifiedAt"]));
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["verifyStatus", "verifyNote", "verifiedBy", "verifiedByName", "verifiedAt",
+            "answers", "score", "scorePercentage", "completelyFilled", "updatedBy", "updatedByName", "updatedAt", "entryHistory"]));
     }
 
     // Scanned response sheets kept as proof (Dec 2026): the flattened sheet

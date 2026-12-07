@@ -527,6 +527,9 @@
   .re-overlay{ width:120px; border:1px solid var(--border); border-radius:4px; cursor:zoom-in; background:#fff; }
   .re-review-grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(78px,1fr)); gap:4px 10px; font-size:13px; margin-top:6px; }
   .rs-page{ display:flex; justify-content:center; }
+  .re-roll{ display:inline-flex; align-items:center; justify-content:center; min-width:34px; height:26px; padding:0 6px; border-radius:7px; background:var(--accent); color:#fff; font-weight:700; font-size:13px; flex:0 0 auto; }
+  .re-card .re-roll{ margin-right:8px; }
+  .re-scan-main .btn{ min-height:52px; font-size:16px; }
   @page rs{ size:A4; margin:0; }
   .rs-sheet{ position:relative; width:190mm; height:270mm; background:#fff; color:#000; font-family:'Public Sans',sans-serif; }
   .print-opt-item .k{ font-weight:700; width:20px; height:20px; border-radius:50%; background:#eef1ee; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; font-size:11px; }
@@ -545,7 +548,8 @@
        visibility:hidden, which added a blank second page. */
     body.rs-printing > :not(#modal-root){ display:none !important; }
     body.rs-printing .print-overlay{ position:static; }
-    .print-page.rs-page{ page:rs; width:210mm; height:296mm; padding:13mm 10mm 0 10mm !important; margin:0 !important; box-sizing:border-box; overflow:hidden; display:block; break-after:avoid; }
+    .print-page.rs-page{ page:rs; width:210mm; height:296mm; padding:13mm 10mm 0 10mm !important; margin:0 !important; box-sizing:border-box; overflow:hidden; display:block; break-after:page; }
+    .print-page.rs-page:last-child{ break-after:auto; }
   }
 </style>
 </head>
@@ -1794,6 +1798,7 @@ document.getElementById("mobile-signout-btn").addEventListener("click", ()=>sign
 function switchTab(tab){
   if(document.getElementById("modal-root").hasChildNodes()) closeModal();
   if(tab!=="responses" && typeof stopReSubs==="function") stopReSubs();
+  if(tab!=="responses" && typeof stopCamStream==="function") stopCamStream();
   if(tab!=="verify" && typeof stopVfSubs==="function") stopVfSubs();
   currentTab = tab;
   try{ localStorage.setItem("pmcqb-last-tab", tab); }catch(e){}
@@ -6213,20 +6218,33 @@ function renderArchive(){
    writes -- result "Correct"/"Incorrect", chosenLabel "" when blank), so
    Post Processing's Student Performance and Item Analysis read them with no
    changes. The master student list lives in `students/{formB}`. */
-let studentsCache = null;
-// The whole student list (dashboard). Kept in this browser between visits
-// and reused while settings/studentSummary says it hasn't changed (1 read
-// instead of thousands); force=true always reloads.
-async function loadStudents(force){
-  if(studentsCache && !force) return studentsCache;
-  const sum = await loadStudentSummary(true);
+let studentsCache = null, studentsCacheFor = "";
+/* Student lists are PER ROUND (Dec 2026: "this portal is not for a single
+   contest -- handle upcoming contests efficiently"). A round is a paper's
+   round group (paperRoundGroup); its list key ("roster") is roundSlug() of
+   that name. Each student doc is students/{roster}__{formB} with a
+   `roster` field, so the same child can sit several rounds and each round
+   keeps its own centre, roll number and merit decision. A short roll number
+   (1..N within the round) is kept on every student for easy reference; it
+   is printed on the QR response sheet. */
+function rosterOf(c){ return roundSlug(paperRoundGroup(c)); }
+function studentDocId(roster, formB){ return `${roster}__${formB}`; }
+// The whole student list of one round (dashboard). Kept in this browser
+// between visits and reused while that round's summary says it hasn't
+// changed (1 read instead of hundreds); force=true always reloads.
+async function loadStudents(group, force){
+  const roster = roundSlug(group||"");
+  if(studentsCache && studentsCacheFor===roster && !force) return studentsCache;
+  const sum = await loadStudentSummary(roster, true);
   const ver = sum?.updatedAt || "";
+  const lsKey = "pmcqb-students:"+roster;
   if(!force && ver){
-    try{ const c = JSON.parse(localStorage.getItem("pmcqb-students")||"null"); if(c && c.ver===ver && Array.isArray(c.list)){ studentsCache = c.list; return studentsCache; } }catch(_){}
+    try{ const c = JSON.parse(localStorage.getItem(lsKey)||"null"); if(c && c.ver===ver && Array.isArray(c.list)){ studentsCache = c.list; studentsCacheFor = roster; return studentsCache; } }catch(_){}
   }
-  const snap = await getDocs(collection(db,"students"));
+  const snap = await getDocs(query(collection(db,"students"), where("roster","==",roster)));
   studentsCache = snap.docs.map(d=>({id:d.id, ...d.data()}));
-  try{ localStorage.setItem("pmcqb-students", JSON.stringify({ver, list:studentsCache})); }catch(_){ /* too big for storage: fine */ }
+  studentsCacheFor = roster;
+  try{ localStorage.setItem(lsKey, JSON.stringify({ver, list:studentsCache})); }catch(_){ /* too big for storage: fine */ }
   return studentsCache;
 }
 function normalizeFormB(v){ return String(v??"").replace(/\D/g,""); }
@@ -6250,30 +6268,34 @@ function isYesCell(v){ return /^(y|yes|true|1|flag|flagged|vss|x|✓|✔|haan|ha
 // Small summary of the student list (centres per category, counts) so
 // invigilators' phones can show the centre picker without reading the whole
 // list. Rewritten after every import, and by "↻" on the dashboard.
-async function writeStudentSummary(){
-  const all = studentsCache || [];
+async function writeStudentSummary(group){
+  const roster = roundSlug(group||"");
+  const all = studentsCacheFor===roster ? (studentsCache||[]) : [];
   const centersByCategory = {}, countByCategory = {};
+  let maxRoll = 0;
   all.forEach(s=>{
     const cat = s.category || "(no category)";
     countByCategory[cat] = (countByCategory[cat]||0)+1;
     if(s.center){ (centersByCategory[cat] = centersByCategory[cat]||{}); centersByCategory[cat][s.center] = (centersByCategory[cat][s.center]||0)+1; }
+    if(+s.rollNo>maxRoll) maxRoll = +s.rollNo;
   });
-  studentSummary = {centersByCategory, countByCategory, total: all.length, updatedAt: new Date().toISOString(), updatedBy: currentUser.email};
-  try{ await setDoc(doc(db,"settings","studentSummary"), studentSummary); }catch(err){ console.warn("student summary", err); }
+  const sum = {round: group, centersByCategory, countByCategory, total: all.length, maxRoll, updatedAt: new Date().toISOString(), updatedBy: currentUser.email};
+  studentSummaries[roster] = sum;
+  try{ await setDoc(doc(db,"settings","studentSummary_"+roster), sum); }catch(err){ console.warn("student summary", err); }
 }
 async function downloadStudentTemplate(){
   try{
     const XLSX = await loadSheetJS();
-    const head = ["Form B","Name","School","Phone","City","District","Test Center","Test City","Category","Already in VSS","Round 1","Round 2"];
+    const head = ["Roll No","Form B","Name","Father Name","School","Phone","City","District","Test Center","Test Day","Category","Already in VSS","Round 1","Round 2"];
     const ws = XLSX.utils.aoa_to_sheet([head,
-      ["3520112345671","Ali Raza","Govt Boys School","03001234567","Lahore","Lahore","Lahore Campus A","Lahore","PMC-5","No","24","27"],
-      ["3520298765432","Fatima Noor","City Girls School","03111234567","Kasur","Kasur","Lahore Campus A","Lahore","VSS Sem 1","Yes","19","22"]]);
+      ["1","3520112345671","Ali Raza","Raza Ahmed","Govt Boys School","03001234567","Lahore","Lahore","Lahore","Sat 12 Dec","PMC-5","No","24","27"],
+      ["2","3520298765432","Fatima Noor","Noor Ali","City Girls School","03111234567","Kasur","Kasur","Lahore","Sun 13 Dec","VSS Sem 1","Yes","19","22"]]);
     for(let r=1; r<=1000; r++){
-      const a = XLSX.utils.encode_cell({r, c:0});
+      const a = XLSX.utils.encode_cell({r, c:1});
       ws[a] = ws[a] ? {...ws[a], t:"s", z:"@"} : {t:"s", v:"", z:"@"};
     }
     ws["!ref"] = XLSX.utils.encode_range({s:{r:0,c:0}, e:{r:1000, c:head.length-1}});
-    ws["!cols"] = head.map((h,i)=>({wch: i===0?16:Math.max(10, h.length+2)}));
+    ws["!cols"] = head.map((h,i)=>({wch: i===1?16:Math.max(10, h.length+2)}));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Students");
     XLSX.writeFile(wb, "student_list_template.xlsx");
@@ -6344,12 +6366,15 @@ let reDraft = [];       // per question position: "" | "B" | "42" | ["2","5"]
 let reCursor = 0;
 let reScan = null;      // {flags:{i:reason}, crops:{i:[dataUrl]}, overlay:dataUrl} after a sheet scan
 let reLoadedVersion = null;  // updatedAt of the saved entry when this student was opened
-let studentSummary = null;   // settings/studentSummary: {centersByCategory:{cat:{center:n}}, ...}
-async function loadStudentSummary(force){
-  if(studentSummary && !force) return studentSummary;
-  try{ const s = await getDoc(doc(db,"settings","studentSummary")); studentSummary = s.exists() ? s.data() : {}; }
-  catch(e){ console.warn(e); studentSummary = {}; }
-  return studentSummary;
+let studentSummaries = {};   // roster -> settings/studentSummary_<roster>: {centersByCategory:{cat:{center:n}}, maxRoll, ...}
+let reExisting = null;       // saved entry for the open student when it isn't in the live list (QR scan, other centre)
+let reAutoCamera = (()=>{ try{ return localStorage.getItem("pmcqb-re-autocam")!=="0"; }catch(e){ return true; } })();
+async function loadStudentSummary(roster, force){
+  roster = roster || "";
+  if(studentSummaries[roster] && !force) return studentSummaries[roster];
+  try{ const s = await getDoc(doc(db,"settings","studentSummary_"+roster)); studentSummaries[roster] = s.exists() ? s.data() : {}; }
+  catch(e){ console.warn(e); studentSummaries[roster] = {}; }
+  return studentSummaries[roster];
 }
 function stopReSubs(){ if(reUnsub){ reUnsub(); reUnsub = null; } reSubsFor = null; reSubsReady = false; }
 function reKey(c){ return c.id+"|"+reCenter; }
@@ -6358,29 +6383,38 @@ function subscribeReSubs(c){
   stopReSubs();
   reSubsFor = reKey(c); reSubsByFormB = new Map();
   const base = collection(db,"examSubmissions");
-  const qy = reCenter ? query(base, where("contestId","==",c.id), where("center","==",reCenter)) : query(base, where("contestId","==",c.id));
-  reUnsub = onSnapshot(qy, snap=>{
-    reSubsByFormB = new Map(snap.docs.map(d=>[d.data().formB, {id:d.id, ...d.data()}]));
-    reSubsReady = true;
+  // At a centre: results saved there, plus students LISTED there who sat
+  // somewhere else (so they don't look missing on this centre's list).
+  const maps = [new Map(), new Map()];
+  let ready = [false, !reCenter];
+  const onErr = err=>{ console.error(err); const b = document.getElementById("re-body"); if(b && !reStudent) b.innerHTML = `<div class="callout warn">Couldn't load saved entries (${escapeHtml(err.code||err.message)}). Check your connection and press ↻.</div>`; };
+  const apply = ()=>{
+    reSubsByFormB = new Map([...maps[1], ...maps[0]]);
+    reSubsReady = ready[0] && ready[1];
     if(currentTab!=="responses") return;
     if(reStudent){ reCheckLiveConflict(c); return; }
     renderReList(c);
-  }, err=>{ console.error(err); const b = document.getElementById("re-body"); if(b) b.innerHTML = `<div class="callout warn">Couldn't load saved entries (${escapeHtml(err.code||err.message)}). Check your connection and press Refresh.</div>`; });
+  };
+  const listen = (k, qy)=>onSnapshot(qy, snap=>{ maps[k] = new Map(snap.docs.map(d=>[d.data().formB, {id:d.id, ...d.data()}])); ready[k] = true; apply(); }, onErr);
+  const u1 = listen(0, reCenter ? query(base, where("contestId","==",c.id), where("center","==",reCenter)) : query(base, where("contestId","==",c.id)));
+  const u2 = reCenter ? listen(1, query(base, where("contestId","==",c.id), where("listedCenter","==",reCenter))) : null;
+  reUnsub = ()=>{ u1(); if(u2) u2(); };
 }
 async function loadReStudents(c){
-  const key = c.contestLevel+"|"+reCenter;
+  const roster = rosterOf(c);
+  const key = roster+"|"+c.contestLevel+"|"+reCenter;
   if(reStudents && reStudentsKey===key) return reStudents;
-  // Same centre/category on this phone again: reuse the copy saved last time
-  // while the list hasn't been re-uploaded (studentSummary.updatedAt).
-  const ver = studentSummary?.updatedAt || "";
+  // Same round/centre/category on this phone again: reuse the copy saved
+  // last time while the list hasn't been re-uploaded (summary updatedAt).
+  const ver = studentSummaries[roster]?.updatedAt || "";
   const lsKey = "pmcqb-re-students:"+key;
   if(ver){ try{ const cc = JSON.parse(localStorage.getItem(lsKey)||"null"); if(cc && cc.ver===ver){ reStudents = cc.list; reStudentsKey = key; return reStudents; } }catch(_){} }
   const base = collection(db,"students");
-  let snap = await getDocs(reCenter ? query(base, where("category","==",c.contestLevel), where("center","==",reCenter)) : query(base, where("category","==",c.contestLevel)));
+  let snap = await getDocs(reCenter ? query(base, where("roster","==",roster), where("category","==",c.contestLevel), where("center","==",reCenter)) : query(base, where("roster","==",roster), where("category","==",c.contestLevel)));
   let list = snap.docs.map(d=>({id:d.id, ...d.data()}));
   // A list imported without a Category column: everyone is offered.
   if(!list.length && !reCenter){
-    snap = await getDocs(query(base, limit(5000)));
+    snap = await getDocs(query(base, where("roster","==",roster), limit(5000)));
     list = snap.docs.map(d=>({id:d.id, ...d.data()})).filter(s=>!s.category);
   }
   reStudents = list; reStudentsKey = key;
@@ -6390,23 +6424,27 @@ async function loadReStudents(c){
 function renderResponseEntry(){
   const main = document.getElementById("main");
   if(!dataReady.contests || !dataReady.questions){ main.innerHTML = `<div class="pagehead"><h1>Response Entry</h1></div>${loadingState("Loading…")}`; return; }
-  const papers = physicalContests().slice().sort((a,b)=>LEVELS.indexOf(a.contestLevel)-LEVELS.indexOf(b.contestLevel) || (a.day-b.day) || (a.slot-b.slot));
+  const papers = physicalContests().slice().sort((a,b)=>paperRoundGroup(a).localeCompare(paperRoundGroup(b)) || LEVELS.indexOf(a.contestLevel)-LEVELS.indexOf(b.contestLevel) || (a.day-b.day) || (a.slot-b.slot));
   if(!papers.some(c=>c.id===reContestId)){ reContestId = papers[0]?.id || ""; reStudent = null; }
   const c = contests.find(x=>x.id===reContestId);
-  const centers = c ? Object.entries(studentSummary?.centersByCategory?.[c.contestLevel]||{}).sort((a,b)=>a[0].localeCompare(b[0])) : [];
+  const roster = c ? rosterOf(c) : "";
+  const sum = c ? studentSummaries[roster] : null;
+  const centers = c ? Object.entries(sum?.centersByCategory?.[c.contestLevel]||{}).sort((a,b)=>a[0].localeCompare(b[0])) : [];
   if(reCenter && centers.length && !centers.some(([k])=>k===reCenter)) reCenter = "";
+  const groups = Array.from(new Set(papers.map(paperRoundGroup)));
+  const opt = p=>`<option value="${p.id}" ${p.id===reContestId?"selected":""}>${escapeHtml(p.contestLevel ? `${p.contestLevel} · Day ${p.day} · Slot ${p.slot}` : p.name)}</option>`;
   main.innerHTML = `
     <div class="re-head">
       <div class="re-head-row">
         <h1 style="margin:0; font-size:18px;">Response Entry</h1>
         <div style="display:flex; gap:6px;">
-          ${c ? `<button class="btn small" id="re-print-sheet" title="Print a blank response sheet">🖨</button>` : ""}
+          ${c && canManageContests ? `<button class="btn small" id="re-print-sheet" title="Print response sheets (admins and contest managers only)">🖨 Sheets</button>` : ""}
           <button class="btn small" id="re-refresh" title="Reload">↻</button>
         </div>
       </div>
       ${papers.length===0 ? "" : `
       <div class="re-pickers">
-        <select id="re-paper" aria-label="Paper">${papers.map(p=>`<option value="${p.id}" ${p.id===reContestId?"selected":""}>${escapeHtml(contestPaperLabel(p))}</option>`).join("")}</select>
+        <select id="re-paper" aria-label="Paper">${groups.length>1 ? groups.map(g=>`<optgroup label="${escapeHtml(g)}">${papers.filter(p=>paperRoundGroup(p)===g).map(opt).join("")}</optgroup>`).join("") : papers.map(opt).join("")}</select>
         <select id="re-center" aria-label="Centre"><option value="">All centres</option>${centers.map(([k,n])=>`<option value="${escapeHtml(k)}" ${k===reCenter?"selected":""}>${escapeHtml(k)} (${n})</option>`).join("")}</select>
       </div>`}
     </div>
@@ -6421,10 +6459,16 @@ function renderResponseEntry(){
     try{ localStorage.setItem("pmcqb-re-center", reCenter); }catch(_){}
     renderResponseEntry();
   });
-  document.getElementById("re-refresh").addEventListener("click", ()=>{ reStudents = null; stopReSubs(); studentSummary = null; loadStudentSummary(true).then(()=>renderResponseEntry()); });
-  document.getElementById("re-print-sheet")?.addEventListener("click", ()=>renderResponseSheetPrint(c));
-  if(!studentSummary){ loadStudentSummary().then(()=>{ if(currentTab==="responses") renderResponseEntry(); }); }
-  if(c){ if(studentSummary) renderReBody(c); else { const b = document.getElementById("re-body"); if(b) b.innerHTML = loadingState("Loading…"); } }
+  document.getElementById("re-refresh").addEventListener("click", ()=>{ reStudents = null; stopReSubs(); if(roster) delete studentSummaries[roster]; loadStudentSummary(roster, true).then(()=>renderResponseEntry()); });
+  document.getElementById("re-print-sheet")?.addEventListener("click", ()=>openSheetPrintDialog(c));
+  if(!c) return;
+  preloadScanLibs();
+  if(!sum){
+    const b = document.getElementById("re-body"); if(b) b.innerHTML = loadingState("Loading…");
+    loadStudentSummary(roster).then(()=>{ if(currentTab==="responses") renderResponseEntry(); });
+    return;
+  }
+  renderReBody(c);
 }
 async function renderReBody(c){
   const body = document.getElementById("re-body");
@@ -6433,23 +6477,33 @@ async function renderReBody(c){
   body.innerHTML = loadingState("Loading students…");
   try{ await loadReStudents(c); }
   catch(err){ console.error(err); body.innerHTML = `<div class="callout warn">Couldn't load the student list (${escapeHtml(err.code||err.message)}). Check your connection and press ↻.</div>`; return; }
-  if(document.getElementById("re-body")!==body || reContestId!==c.id) return;
+  if(document.getElementById("re-body")!==body || reContestId!==c.id || reStudent) return;
   body.innerHTML = `
     <div id="re-pick">
+      <div class="re-scan-btns re-scan-main">
+        <button class="btn primary" id="re-scan-any">📷 Scan next sheet</button>
+        <label class="btn" style="cursor:pointer; justify-content:center;">🖼 Photo<input type="file" accept="image/*" id="re-scan-any-file" hidden /></label>
+      </div>
+      <p class="hint" style="margin:4px 2px 8px;">The QR code on the sheet tells the app who the student is — no searching. If it can't be read (or it's a spare sheet), you'll be asked for the roll number.
+        <label style="display:inline-flex; gap:4px; align-items:center; font-weight:400; margin-left:4px;"><input type="checkbox" id="re-autocam" ${reAutoCamera?"checked":""} /> open the camera again after each save</label></p>
+      <div id="re-scan-status"></div>
       <div class="re-tabs" id="re-tabs"></div>
-      <input type="search" id="re-search" placeholder="Search name, Form B, school, city" autocomplete="off" />
+      <input type="search" id="re-search" placeholder="Search roll no, name, Form B, district" autocomplete="off" />
       <div id="re-results"></div>
       <button class="btn small ghost" id="re-adhoc" style="margin-top:10px;">Student not on the list? Enter by Form B</button>
     </div>
     <div id="re-entry"></div>`;
   document.getElementById("re-search").addEventListener("input", ()=>{ reShowN = 60; renderReList(c); });
   document.getElementById("re-adhoc").addEventListener("click", ()=>openAdHocStudentPopup(c));
+  document.getElementById("re-scan-any").addEventListener("click", ()=>openLiveScanner(c));
+  document.getElementById("re-scan-any-file").addEventListener("change", e=>{ const f = e.target.files[0]; e.target.value = ""; if(f) scanResponseSheet(c, f); });
+  document.getElementById("re-autocam").addEventListener("change", e=>{ reAutoCamera = e.target.checked; try{ localStorage.setItem("pmcqb-re-autocam", reAutoCamera?"1":"0"); }catch(_){} });
   subscribeReSubs(c);
   renderReList(c);
 }
 function reStatusPill(sub){
   if(!sub) return `<span class="pill">Not entered</span>`;
-  const bits = [`<span class="pill status-uploaded">✓ ${sub.score??0}/${sub.totalQuestions??"?"}</span>`];
+  const bits = [`<span class="pill status-uploaded">✓ ${canManageContests ? `${sub.score??0}/${sub.totalQuestions??"?"}` : "Entered"}</span>`];
   if(sub.hasScan) bits.push(`<span class="pill" title="Scanned copy saved">📄</span>`);
   if(sub.verifyStatus==="ok") bits.push(`<span class="pill" style="background:var(--accent-soft,#e6f4ef); color:var(--accent);" title="Checked by a response reviewer">Verified</span>`);
   if(sub.verifyStatus==="issue") bits.push(`<span class="pill" style="background:var(--red-soft); color:var(--red);" title="${escapeHtml(sub.verifyNote||"")}">Fix needed</span>`);
@@ -6467,31 +6521,34 @@ function renderReList(c){
   tabs.innerHTML = [["todo","To enter"],["done","Entered"],["fix","Needs fixing"]].map(([k,l])=>`<button type="button" class="${reListTab===k?"active":""}" data-re-tab="${k}">${l} <b>${reSubsReady||k==="todo"?counts[k]:"…"}</b></button>`).join("");
   tabs.querySelectorAll("[data-re-tab]").forEach(b=>b.addEventListener("click", ()=>{ reListTab = b.dataset.reTab; reShowN = 60; renderReList(c); }));
   const qv = (document.getElementById("re-search")?.value||"").trim().toLowerCase();
-  const digits = qv.replace(/\D/g,"");
-  const match = s=>!qv || [s.name,s.city,s.district,s.school,s.center,s.testCity].some(v=>String(v||"").toLowerCase().includes(qv)) || (digits.length>=3 && String(s.formB).includes(digits));
+  const digits = /^[#\s\d]+$/.test(qv) ? qv.replace(/\D/g,"") : "";
+  const rollQ = digits && digits.length<=5 ? +digits : null;
+  const match = s=>!qv || (rollQ!=null ? +s.rollNo===rollQ : false) || (!digits && [s.name,s.city,s.district,s.school,s.center,s.testCity,s.fatherName].some(v=>String(v||"").toLowerCase().includes(qv))) || (digits.length>=5 && String(s.formB).includes(digits));
   // Entered / fix rows come from the saved result, merged with list data.
   const byF = new Map(students.map(s=>[s.formB, s]));
-  const rows = reListTab==="todo" ? todo : (reListTab==="fix" ? fix : subs).map(sub=>({...(byF.get(sub.formB)||{}), formB:sub.formB, name: byF.get(sub.formB)?.name || sub.name, school: byF.get(sub.formB)?.school || sub.school, center: byF.get(sub.formB)?.center || sub.center, adHoc: !listed.has(sub.formB)}));
-  const filtered = rows.filter(match).sort((a,b)=>String(a.name||"").localeCompare(String(b.name||"")));
+  const rows = reListTab==="todo" ? todo : (reListTab==="fix" ? fix : subs).map(sub=>({...(byF.get(sub.formB)||{}), formB:sub.formB, name: byF.get(sub.formB)?.name || sub.name, school: byF.get(sub.formB)?.school || sub.school, rollNo: byF.get(sub.formB)?.rollNo ?? sub.rollNo, center: byF.get(sub.formB)?.center || sub.center, satAt: sub.center, adHoc: !listed.has(sub.formB) && !sub.rollNo}));
+  const filtered = rows.filter(match).sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name||"").localeCompare(String(b.name||"")));
   const shown = filtered.slice(0, reShowN);
   if(!students.length && reListTab==="todo"){
-    box.innerHTML = `<div class="callout warn" style="margin-top:10px;">No students on the list for ${escapeHtml(c.contestLevel)}${reCenter?` at ${escapeHtml(reCenter)}`:""}. An admin or contest manager uploads the list in Contest Dashboard → Students. You can still enter a student by Form B below.</div>`;
+    box.innerHTML = `<div class="callout warn" style="margin-top:10px;">No students on the list for ${escapeHtml(c.contestLevel)}${reCenter?` at ${escapeHtml(reCenter)}`:""}. An admin or contest manager uploads the list in Contest Dashboard → Students (for this round). You can still scan sheets or enter a student by Form B.</div>`;
     return;
   }
   box.innerHTML = filtered.length===0
-    ? `<div class="hint" style="margin:12px 2px;">${qv ? "No student matches. Check the spelling, or use \"Enter by Form B\" below." : reListTab==="todo" ? "Everyone here is entered. 🎉" : reListTab==="fix" ? "Nothing sent back for fixing." : "Nobody entered yet."}</div>`
+    ? `<div class="hint" style="margin:12px 2px;">${qv ? (rollQ!=null ? `No roll number ${rollQ} in this list${reCenter?" at this centre":""}. Use "Enter by Form B" below, or pick "All centres".` : "No student matches. Check the spelling, or use \"Enter by Form B\" below.") : reListTab==="todo" ? "Everyone here is entered. 🎉" : reListTab==="fix" ? "Nothing sent back for fixing." : "Nobody entered yet."}</div>`
     : shown.map(s=>{
       const sub = reSubsByFormB.get(s.formB);
+      const elsewhere = sub && reCenter && sub.center && sub.center!==reCenter;
       return `<button type="button" class="re-card" data-re-pick="${escapeHtml(s.formB)}">
+        ${s.rollNo ? `<span class="re-roll mono">${s.rollNo}</span>` : ""}
         <div class="re-card-main"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span>
-          <div class="hint">${escapeHtml([s.school, s.center, s.city].filter(Boolean).join(" · "))}${s.adHoc?" · not on the list":""}${sub?.verifyStatus==="issue"&&sub.verifyNote?` · <span style="color:var(--red);">${escapeHtml(sub.verifyNote)}</span>`:""}</div></div>
+          <div class="hint">${escapeHtml([s.fatherName ? "s/o "+s.fatherName : "", s.district||s.city, s.center].filter(Boolean).join(" · "))}${s.adHoc?" · not on the list":""}${elsewhere?` · <b>sat at ${escapeHtml(sub.center)}</b>`:""}${sub?.verifyStatus==="issue"&&sub.verifyNote?` · <span style="color:var(--red);">${escapeHtml(sub.verifyNote)}</span>`:""}</div></div>
         <div class="re-card-status">${reStatusPill(sub)}</div>
       </button>`;
     }).join("") + (filtered.length>reShowN ? `<button class="btn small" id="re-more" style="margin-top:6px;">Show more (${filtered.length-reShowN})</button>` : "");
   document.getElementById("re-more")?.addEventListener("click", ()=>{ reShowN += 100; renderReList(c); });
   box.querySelectorAll("[data-re-pick]").forEach(b=>b.addEventListener("click", ()=>{
     const f = b.dataset.rePick;
-    const s = byF.get(f) || (()=>{ const sub = reSubsByFormB.get(f); return sub ? {formB:f, name:sub.name, school:sub.school, city:sub.city, district:sub.district, center:sub.center, adHoc:true} : null; })();
+    const s = byF.get(f) || (()=>{ const sub = reSubsByFormB.get(f); return sub ? {formB:f, name:sub.name, school:sub.school, city:sub.city, district:sub.district, center:sub.listedCenter||sub.center, rollNo:sub.rollNo, fatherName:sub.fatherName, adHoc:!sub.rollNo} : null; })();
     if(s) startReEntry(c, s);
   }));
 }
@@ -6502,22 +6559,23 @@ function reCheckLiveConflict(c){
   const el = document.getElementById("re-live-warn");
   if(!el) return;
   const other = sub && (sub.updatedAt||null)!==reLoadedVersion && sub.updatedBy!==currentUser.email;
-  el.innerHTML = other ? `<div class="callout warn" style="margin:8px 0 0;">⚠ <b>${escapeHtml(sub.updatedByName||sub.updatedBy||"Someone")}</b> just saved this student (${sub.score??0}/${sub.totalQuestions??"?"}). If you save, you'll be asked before replacing their entry.</div>` : "";
+  el.innerHTML = other ? `<div class="callout warn" style="margin:8px 0 0;">⚠ <b>${escapeHtml(sub.updatedByName||sub.updatedBy||"Someone")}</b> just saved this student. If you save, you'll be asked before replacing their entry.</div>` : "";
 }
-function openAdHocStudentPopup(c){
+function openAdHocStudentPopup(c, prefill, scanRes){
+  const p = prefill||{};
   const root = document.getElementById("confirm-root");
   root.innerHTML = `
     <div class="overlay" id="adhoc-ov" style="z-index:210;">
       <div class="gate-card" style="width:min(420px,92vw); text-align:left;">
         <h2 style="margin-top:0; font-size:15px;">Student not on the list</h2>
-        <div class="field"><label>Form B (13 digits)</label><input type="text" id="adhoc-formb" inputmode="numeric" autocomplete="off" /></div>
-        <div class="field"><label>Name</label><input type="text" id="adhoc-name" /></div>
-        <div class="field"><label>School</label><input type="text" id="adhoc-school" /></div>
+        <div class="field"><label>Form B (13 digits)</label><input type="text" id="adhoc-formb" inputmode="numeric" autocomplete="off" value="${escapeHtml(p.formB||"")}" /></div>
+        <div class="field"><label>Name</label><input type="text" id="adhoc-name" value="${escapeHtml(p.name||"")}" /></div>
+        <div class="field"><label>Father name</label><input type="text" id="adhoc-father" /></div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-          <div class="field" style="margin:0;"><label>City</label><input type="text" id="adhoc-city" /></div>
           <div class="field" style="margin:0;"><label>District</label><input type="text" id="adhoc-district" /></div>
+          <div class="field" style="margin:0;"><label>School</label><input type="text" id="adhoc-school" /></div>
         </div>
-        <p class="hint">Only saved with this paper's result, not added to the student list.</p>
+        <p class="hint">Only saved with this paper's result (marked "not on the list"), not added to the student list.</p>
         <div style="display:flex; gap:8px; margin-top:10px;">
           <button class="btn ghost" id="adhoc-cancel" style="flex:1; justify-content:center;">Cancel</button>
           <button class="btn primary" id="adhoc-go" style="flex:1; justify-content:center;">Continue</button>
@@ -6526,28 +6584,40 @@ function openAdHocStudentPopup(c){
     </div>`;
   const close = ()=>{ root.innerHTML = ""; };
   document.getElementById("adhoc-cancel").addEventListener("click", close);
-  document.getElementById("adhoc-go").addEventListener("click", ()=>{
+  document.getElementById("adhoc-go").addEventListener("click", async ()=>{
     const formB = normalizeFormB(document.getElementById("adhoc-formb").value);
     const name = document.getElementById("adhoc-name").value.trim();
     if(formB.length<5){ toast("Enter the student's Form B number"); return; }
     if(!name){ toast("Enter the student's name"); return; }
     if(formB.length!==13 && !confirm(`Form B "${formB}" has ${formB.length} digits, not 13. Use it anyway?`)) return;
-    const known = (reStudents||[]).find(s=>s.formB===formB);
     const extra = {
+      fatherName: document.getElementById("adhoc-father").value.trim(),
       school: document.getElementById("adhoc-school").value.trim(),
-      city: document.getElementById("adhoc-city").value.trim(),
       district: document.getElementById("adhoc-district").value.trim(),
     };
     close();
-    if(known){ toast(`Form B ${formB} is already on the list as ${known.name} — using that record`); startReEntry(c, known); return; }
-    startReEntry(c, {formB, name, ...extra, center: reCenter||"", category: c.contestLevel, adHoc:true});
+    const known = await findStudentForScan(c, formB);
+    const existing = await existingEntryFor(c, formB);
+    if(known){ toast(`Form B ${formB} is on the list as ${known.name}${known.rollNo?` (roll ${known.rollNo})`:""} — using that record`); openStudentWithScan(c, known, existing, scanRes||null); return; }
+    openStudentWithScan(c, {formB, name, ...extra, center: "", category: c.contestLevel, adHoc:true}, existing, scanRes||null);
   });
-  document.getElementById("adhoc-formb").focus();
+  document.getElementById(p.formB ? "adhoc-name" : "adhoc-formb").focus();
 }
 function startReEntry(c, s){
+  openStudentWithScan(c, s, reSubsByFormB.get(s.formB) || null, null);
+}
+// Opens one student for entry, optionally with a scanned sheet's answers
+// already filled in. Switches the paper if the sheet's QR code was for
+// another one. `existing` is the saved entry (if any), so a later save can
+// tell whether a colleague saved in between.
+function openStudentWithScan(c, s, existing, res){
+  if(reContestId!==c.id){
+    reContestId = c.id; stopReSubs(); reStudents = null;
+    try{ localStorage.setItem("pmcqb-re-contest", reContestId); }catch(_){}
+  }
   const qs = paperQuestions(c);
-  const existing = reSubsByFormB.get(s.formB);
   reStudent = s;
+  reExisting = existing || null;
   reScan = null;
   reDraft = qs.map((q,i)=>{
     const a = (existing?.answers?.[i]?.questionId===q.id ? existing.answers[i] : existing?.answers?.find(x=>x.questionId===q.id));
@@ -6557,10 +6627,29 @@ function startReEntry(c, s){
   });
   reCursor = 0;
   reLoadedVersion = existing?.updatedAt || null;
-  const pick = document.getElementById("re-pick");
-  if(pick) pick.hidden = true;
-  renderReEntry(c);
+  if(res) setScanDraft(c, res);
+  renderResponseEntry();
   window.scrollTo(0, 0);
+}
+async function findStudentForScan(c, formB){
+  if(!formB) return null;
+  const local = (reStudents||[]).find(s=>s.formB===formB);
+  if(local) return local;
+  try{ const d = await getDoc(doc(db,"students",studentDocId(rosterOf(c), formB))); return d.exists() ? {id:d.id, ...d.data()} : null; }
+  catch(err){ console.warn(err); return null; }
+}
+async function findStudentByRoll(c, roll){
+  const local = (reStudents||[]).find(s=>+s.rollNo===roll);
+  if(local) return local;
+  try{
+    const snap = await getDocs(query(collection(db,"students"), where("roster","==",rosterOf(c)), where("rollNo","==",roll), limit(2)));
+    return snap.empty ? null : {id:snap.docs[0].id, ...snap.docs[0].data()};
+  }catch(err){ console.warn(err); return null; }
+}
+async function existingEntryFor(c, formB){
+  if(reContestId===c.id && reSubsByFormB.has(formB)) return reSubsByFormB.get(formB);
+  try{ const d = await getDoc(doc(db,"examSubmissions",`${c.id}_${formB}`)); return d.exists() ? {id:d.id, ...d.data()} : null; }
+  catch(err){ console.warn(err); return null; }
 }
 function reTally(c){
   const qs = paperQuestions(c);
@@ -6573,19 +6662,22 @@ function renderReEntry(c){
   if(!box || !reStudent) return;
   const qs = paperQuestions(c);
   const s = reStudent;
-  const existing = reSubsByFormB.get(s.formB);
+  const existing = reSubsByFormB.get(s.formB) || reExisting;
   const lockedQuilgo = existing && existing.source && existing.source!=="manual_entry";
+  const elsewhere = reCenter && s.center && s.center!==reCenter;
   box.innerHTML = `
     <div class="re-entry">
       <div class="re-entry-top">
         <button class="btn small ghost" id="re-change" aria-label="Back to the list">←</button>
+        ${s.rollNo ? `<span class="re-roll mono">${s.rollNo}</span>` : ""}
         <div style="flex:1; min-width:0;"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span>
-          <div class="hint" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml([s.school, s.center, s.city].filter(Boolean).join(" · "))}${s.adHoc?" · not on the list":""}</div></div>
+          <div class="hint" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml([s.fatherName ? "s/o "+s.fatherName : "", s.district||s.city, s.center].filter(Boolean).join(" · "))}${s.adHoc?" · not on the list":""}</div></div>
       </div>
+      ${elsewhere ? `<div class="callout warn" style="margin-top:8px;">This student is listed at <b>${escapeHtml(s.center)}</b>. Their result will be saved as sitting at <b>${escapeHtml(reCenter)}</b> (it still counts — the dashboard shows both).</div>` : ""}
       <div id="re-live-warn"></div>
       ${existing ? `<div class="callout ${lockedQuilgo?"warn":""}" style="margin-top:8px;">${lockedQuilgo
         ? `This student's result for this paper came from a Quilgo import. ${canManageContests?"Saving here will replace it.":"It can't be changed here — ask an admin."}`
-        : `Already entered by <b>${escapeHtml(existing.updatedByName||existing.enteredByName||"—")}</b> on ${fmtDate(existing.updatedAt||existing.enteredAt)} (score ${existing.score??0}/${existing.totalQuestions??qs.length}). Their answers are loaded below — saving again replaces them (the change is recorded).${existing.hasScan?` <button class="btn small" id="re-view-scan" style="margin-left:6px;">📄 View saved scan</button>`:""}`}</div>` : ""}
+        : `Already entered by <b>${escapeHtml(existing.updatedByName||existing.enteredByName||"—")}</b> on ${fmtDate(existing.updatedAt||existing.enteredAt)}${existing.center&&existing.center!==reCenter&&reCenter?` at ${escapeHtml(existing.center)}`:""}${canManageContests?` (score ${existing.score??0}/${existing.totalQuestions??qs.length})`:""}. ${reScan ? "The scanned answers below replace them when you save" : "Their answers are loaded below"} — saving again replaces them (the change is recorded).${existing.hasScan?` <button class="btn small" id="re-view-scan" style="margin-left:6px;">📄 View saved scan</button>`:""}`}</div>` : ""}
       <div class="re-scan-btns">
         <button class="btn primary" id="re-scan-live">📷 Scan sheet</button>
         <label class="btn" style="cursor:pointer; justify-content:center;">🖼 Photo<input type="file" accept="image/*" id="re-scan-file" hidden /></label>
@@ -6602,7 +6694,7 @@ function renderReEntry(c){
       </div>
     </div>`;
   const grid = document.getElementById("re-grid");
-  const back = ()=>{ reStudent = null; reScan = null; renderReBody(c); };
+  const back = ()=>{ reStudent = null; reScan = null; reExisting = null; renderReBody(c); };
   document.getElementById("re-change").addEventListener("click", back);
   document.getElementById("re-cancel").addEventListener("click", back);
   document.getElementById("re-review").addEventListener("click", ()=>openReReview(c));
@@ -6715,9 +6807,9 @@ function openReReview(c){
     <div class="overlay" id="rr-ov" style="z-index:210;">
       <div class="gate-card" style="width:min(560px,94vw); text-align:left; max-height:88vh; overflow:auto;">
         <h2 style="margin-top:0; font-size:16px;">Check before saving</h2>
-        <p style="margin:0 0 6px;"><b>${escapeHtml(reStudent.name||"—")}</b> <span class="mono hint">${escapeHtml(reStudent.formB)}</span><br><span class="hint">${escapeHtml(contestPaperLabel(c))}</span></p>
+        <p style="margin:0 0 6px;">${reStudent.rollNo?`<span class="re-roll mono">${reStudent.rollNo}</span> `:""}<b>${escapeHtml(reStudent.name||"—")}</b> <span class="mono hint">${escapeHtml(reStudent.formB)}</span><br><span class="hint">${escapeHtml(contestPaperLabel(c))}</span></p>
         <div class="re-review-grid">${graded.map((g,i)=>`<div><b>${i+1}</b> <span class="mono">${escapeHtml(g.chosenLabel||"—")}</span></div>`).join("")}</div>
-        <p style="margin:10px 0 4px;">Answered <b>${qs.length-blanks.length}</b> of ${qs.length} · Score <b>${score} / ${qs.length}</b></p>
+        <p style="margin:10px 0 4px;">Answered <b>${qs.length-blanks.length}</b> of ${qs.length}${canManageContests?` · Score <b>${score} / ${qs.length}</b>`:""}</p>
         ${blanks.length ? `<p class="hint" style="margin:0;">Left blank: Q${blanks.join(", Q")}</p>` : ""}
         ${flagged.length ? `<div class="callout warn" style="margin-top:8px;">Still marked to check from the scan: ${escapeHtml(flagged.join(", "))}</div>` : ""}
         <label style="display:flex; gap:8px; align-items:flex-start; font-weight:400; margin-top:10px;"><input type="checkbox" id="rr-confirm" /> I have compared these answers with the student's paper and they are correct.</label>
@@ -6736,16 +6828,17 @@ function openReReview(c){
     let ok = await saveReEntry(c, graded, false);
     if(ok && ok.conflict){
       const cur = ok.conflict;
-      const yes = await confirmDialog(`${cur.updatedByName||cur.updatedBy||"Someone"} saved this student at ${fmtDate(cur.updatedAt)} (score ${cur.score??0}/${cur.totalQuestions??"?"}) after you opened them. Replace their entry with yours?`, {danger:true});
+      const yes = await confirmDialog(`${cur.updatedByName||cur.updatedBy||"Someone"} saved this student at ${fmtDate(cur.updatedAt)} after you opened them. Replace their entry with yours?`, {danger:true});
       ok = yes ? await saveReEntry(c, graded, true) : false;
-      if(!yes){ close(); toast("Not saved — their entry was kept. Reopen the student to see it."); reStudent = null; reScan = null; renderReBody(c); return; }
+      if(!yes){ close(); toast("Not saved — their entry was kept. Reopen the student to see it."); reStudent = null; reScan = null; reExisting = null; renderReBody(c); return; }
     }
     if(ok){
       close();
-      const saved = reStudent;
-      reStudent = null; reScan = null;
-      toast(`Saved ${saved.name||saved.formB} — ${score}/${qs.length}`);
+      const saved = reStudent, wasScan = !!reScan;
+      reStudent = null; reScan = null; reExisting = null;
+      toast(`Saved ${saved.rollNo?`#${saved.rollNo} `:""}${saved.name||saved.formB}${canManageContests?` — ${score}/${qs.length}`:""}`);
       renderReBody(c);
+      if(wasScan && reAutoCamera) setTimeout(()=>{ if(currentTab==="responses" && !reStudent) openLiveScanner(c); }, 350);
     } else { btn.disabled = false; btn.textContent = "Confirm & save"; }
   });
 }
@@ -6767,7 +6860,7 @@ async function saveReEntry(c, graded, force){
   let proofSaved = false;
   if(proof?.sheet){
     try{
-      await setDoc(doc(db,"scanProofs",id), {contestId:c.id, formB:s.formB, name:s.name||"", center:s.center||reCenter||"", sheet:proof.sheet, photo:proof.photo||"",
+      await setDoc(doc(db,"scanProofs",id), {contestId:c.id, formB:s.formB, name:s.name||"", rollNo:s.rollNo??null, center:reCenter||s.center||"", sheet:proof.sheet, photo:proof.photo||"",
         scannedBy:by, scannedByName:byName, scannedAt:now, score, totalQuestions:total});
       proofSaved = true;
     }catch(err){ console.error(err); toast("The scanned copy couldn't be stored ("+(err.code||err.message)+") — the answers will still be saved"); }
@@ -6781,7 +6874,11 @@ async function saveReEntry(c, graded, force){
       const hasScan = proofSaved || !!existing?.hasScan;
       const body = {
         formB: s.formB, name: s.name||"", school: s.school||"", district: s.district||"", city: s.city||"", testCity: s.testCity||"",
-        center: s.center || existing?.center || reCenter || "",
+        rollNo: s.rollNo ?? null, fatherName: s.fatherName||"", testDay: s.testDay||"", roster: rosterOf(c),
+        // Where the student actually sat (the invigilator's centre), and
+        // where the list expected them, when different.
+        center: reCenter || s.center || existing?.center || "",
+        listedCenter: s.center || "", centerMismatch: !!(reCenter && s.center && s.center!==reCenter),
         contestId: c.id, contestLevel: c.contestLevel||"", day: c.day??null, slot: c.slot??null,
         score, totalQuestions: total, scorePercentage: total ? Math.round(score/total*1000)/10 : 0,
         completelyFilled: answers.every(a=>a.chosenLabel!==""),
@@ -6793,6 +6890,7 @@ async function saveReEntry(c, graded, force){
         importedAt: existing?.importedAt || now, importedBy: existing?.importedBy || by,
         entryHistory: [...(existing?.entryHistory||[]).slice(-9), {by, byName, at:now, score}],
         hasScan, scanAt: proofSaved ? now : (existing?.scanAt || null),
+        qrMatched: reScan ? !!reScan.qrMatched : (existing?.qrMatched || false),
         verifyStatus: hasScan ? "pending" : "no_scan", verifyNote: "", verifiedBy: null, verifiedByName: null, verifiedAt: null,
       };
       tx.set(ref, body);
@@ -6886,7 +6984,7 @@ function computeCategoryResults(group, level, subsAll, settings){
     // "Already in VSS" students count only if an admin decides so; until
     // then they're ranked provisionally and marked as needing a decision.
     const vssFlag = !!sd?.vssFlag, decision = sd?.meritDecision || "";
-    return {...r, enteredBy:[...r.enteredBy].join(", "), name: sd?.name||r.name, school: sd?.school||r.school, city: sd?.city||r.city, district: sd?.district||r.district, testCity: sd?.testCity||r.testCity||"", center: sd?.center||r.center||"", phone: sd?.phone||"", vssFlag, decision, notCounted: decision==="exclude", r1, r2, final: Math.round(final*100)/100};
+    return {...r, rollNo: sd?.rollNo ?? null, studentId: sd?.id || null, enteredBy:[...r.enteredBy].join(", "), name: sd?.name||r.name, school: sd?.school||r.school, city: sd?.city||r.city, district: sd?.district||r.district, testCity: sd?.testCity||r.testCity||"", center: sd?.center||r.center||"", phone: sd?.phone||"", vssFlag, decision, notCounted: decision==="exclude", r1, r2, final: Math.round(final*100)/100};
   });
   const key = r=>[Math.round(r.final*1000), st.tieBreak==="hardest" ? Math.round(r.hard*10000) : 0, st.tieBreak==="hardest" ? Math.round(r.dsum*10000) : 0];
   const cmp = (a,b)=>{ const ka=key(a), kb=key(b); for(let i=0;i<3;i++){ if(ka[i]!==kb[i]) return kb[i]-ka[i]; } return 0; };
@@ -6951,7 +7049,7 @@ function renderContestDashboard(){
     </div>
     <div class="cd-tabs">${tabs.map(([k,l])=>`<button class="${cdTab===k?"active":""}" data-cd-tab="${k}">${l}</button>`).join("")}</div>
     <div id="cd-body"></div>`}`;
-  document.getElementById("cd-refresh").addEventListener("click", ()=>{ studentsCache = null; stopCdSubs(); renderContestDashboard(); });
+  document.getElementById("cd-refresh").addEventListener("click", ()=>{ studentsCache = null; studentsCacheFor = ""; stopCdSubs(); renderContestDashboard(); });
   document.getElementById("cd-group")?.addEventListener("change", e=>{ cdGroup = e.target.value; cdLevel = ""; stopCdSubs(); cdShowAll = false; renderContestDashboard(); });
   main.querySelectorAll("[data-cd-level]").forEach(b=>b.addEventListener("click", ()=>{ cdLevel = b.dataset.cdLevel; cdShowAll = false; cdCenterFilter = ""; renderContestDashboard(); }));
   main.querySelectorAll("[data-cd-tab]").forEach(b=>b.addEventListener("click", ()=>{ cdTab = b.dataset.cdTab; renderContestDashboard(); }));
@@ -6962,10 +7060,10 @@ async function loadAndRenderDashboard(){
   const body = document.getElementById("cd-body");
   if(!body) return;
   const want = cdGroup;
-  if(!studentsCache || cdSubsFor!==want){
+  if(!studentsCache || studentsCacheFor!==roundSlug(want) || cdSubsFor!==want){
     body.innerHTML = loadingState("Loading results…");
     try{
-      await loadStudents();
+      await loadStudents(want);
       if(cdSubsFor!==want){
         stopCdSubs(); cdSubsFor = want; cdSubsMap = new Map(); cdSubs = [];
         const ids = contests.filter(c=>paperRoundGroup(c)===want).map(c=>c.id);
@@ -7095,7 +7193,8 @@ function renderDashMerit(body){
       ${cdKpi(R.vssPending, "VSS decisions pending", R.vssPending?"warn":"")}
     </div>
     <p class="hint" style="margin:0 0 8px;">Final score: <b>${st.basis==="total"?"Round 1 + 2 + 3":st.basis==="weighted"?`Weighted ${st.w1}/${st.w2}/${st.w3}%`:"Round 3 only"}</b> · Ties: <b>${st.tieBreak==="hardest"?"broken by hardest questions solved":"kept"}</b> — change in Settings.</p>
-    ${R.vssPending ? `<div class="callout warn" style="margin-bottom:8px;">⚑ <b>${R.vssPending}</b> student(s) flagged as already in VSS need a decision (Count / Don't count). They are ranked provisionally. <button class="btn small" id="cd-vss-only-btn" style="margin-left:6px;">Show only flagged</button></div>` : ""}
+    ${R.vssPending ? `<div class="callout warn" style="margin-bottom:8px;">⚑ <b>${R.vssPending}</b> student(s) flagged as already in VSS need a decision (Count / Don't count). They are ranked provisionally. <button class="btn small" id="cd-vss-only-btn" style="margin-left:6px;">Show only flagged</button>
+      ${canManageContests ? `<span style="white-space:nowrap; margin-left:6px;">Set all ${R.vssPending} undecided to: <button class="btn small" data-vss-bulk="count">Count</button> <button class="btn small" data-vss-bulk="exclude">Don't count</button></span>` : ""}</div>` : ""}
     ${R.rows.length ? `<div class="cd-filters" style="margin-bottom:6px;">
       ${centers.length ? `<select id="cd-center"><option value="">All centres</option>${centers.map(c=>`<option ${c===cdCenterFilter?"selected":""}>${escapeHtml(c)}</option>`).join("")}</select>` : ""}
       ${testCities.length ? `<select id="cd-city"><option value="">All test cities</option>${testCities.map(c=>`<option ${c===cdCityFilter?"selected":""}>${escapeHtml(c)}</option>`).join("")}</select>` : ""}
@@ -7104,10 +7203,10 @@ function renderDashMerit(body){
     </div>` : ""}
     ${R.rows.length===0 ? emptyState("No results yet for this category.") : `
     <div class="cd-card" style="padding:0;"><div class="table-wrap"><table class="data cd-table">
-      <thead><tr><th>Rank</th><th>Name</th><th>Form B</th><th>School</th><th>Centre</th><th>R1</th><th>R2</th><th>R3/${R.r3Max}</th><th>Final</th><th title="Sum of (1 − p) over questions answered correctly">Tie pts</th><th>In VSS</th><th>Scan</th></tr></thead>
+      <thead><tr><th>Rank</th><th>Roll</th><th>Name</th><th>Form B</th><th>School</th><th>Centre</th><th>R1</th><th>R2</th><th>R3/${R.r3Max}</th><th>Final</th><th title="Sum of (1 − p) over questions answered correctly">Tie pts</th><th>In VSS</th><th>Scan</th></tr></thead>
       <tbody>${shown.map(r=>`<tr style="${r.excluded||r.notCounted?"opacity:.55;":""}">
         <td class="mono">${r.excluded?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Excluded</span>`:r.notCounted?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Not counted</span>`:`<b>${r.rank}</b>${r.tied?" =":""}`}</td>
-        <td>${escapeHtml(r.name||"—")}</td><td class="mono">${escapeHtml(r.formB)}</td><td>${escapeHtml(r.school||"")}</td><td>${escapeHtml(r.center||r.testCity||"")}</td>
+        <td class="mono">${r.rollNo??""}</td><td>${escapeHtml(r.name||"—")}</td><td class="mono">${escapeHtml(r.formB)}</td><td>${escapeHtml(r.school||"")}</td><td>${escapeHtml(r.center||r.testCity||"")}</td>
         <td class="mono">${fmt(r.r1)}</td><td class="mono">${fmt(r.r2)}</td><td class="mono">${r.r3}</td><td class="mono"><b>${fmt(r.final)}</b></td><td class="mono">${fmt(r.hard)}</td>
         <td>${r.vssFlag ? (canManageContests ? `<select data-vss-decision="${escapeHtml(r.formB)}" style="font-size:12px; ${r.decision?"":"border-color:var(--gold);"}"><option value="" ${!r.decision?"selected":""}>⚑ Decide…</option><option value="count" ${r.decision==="count"?"selected":""}>Count</option><option value="exclude" ${r.decision==="exclude"?"selected":""}>Don't count</option></select>` : (r.decision==="count"?"Counted":r.decision==="exclude"?"Not counted":"⚑ Pending")) : ""}</td>
         <td>${(r.scans||[]).map(cid=>{ const p = R.papers.find(x=>x.id===cid); return `<button class="btn small" data-scan-proof="${escapeHtml(cid)}|${escapeHtml(r.formB)}" title="View the scanned sheet">📄${R.papers.length>1&&p?` D${p.day}S${p.slot}`:""}</button>`; }).join(" ")}</td>
@@ -7127,12 +7226,27 @@ function renderDashMerit(body){
     const formB = sel.dataset.vssDecision, v = sel.value;
     sel.disabled = true;
     try{
-      await updateDoc(doc(db,"students",formB), v ? {meritDecision:v, meritDecisionBy:currentUser.email, meritDecisionAt:new Date().toISOString()} : {meritDecision:deleteField()});
       const st2 = (studentsCache||[]).find(x=>x.formB===formB);
+      if(!st2?.id) throw new Error("This student isn't on this round's list");
+      await updateDoc(doc(db,"students",st2.id), v ? {meritDecision:v, meritDecisionBy:currentUser.email, meritDecisionAt:new Date().toISOString()} : {meritDecision:deleteField()});
       if(st2){ if(v) st2.meritDecision = v; else delete st2.meritDecision; }
       logActivity("merit_decision", `VSS student ${formB}: ${v==="count"?"counted in merit":v==="exclude"?"not counted in merit":"decision cleared"}`, formB);
       renderDashboardBody();
     }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); sel.disabled = false; }
+  }));
+  body.querySelectorAll("[data-vss-bulk]").forEach(b=>b.addEventListener("click", async ()=>{
+    const v = b.dataset.vssBulk;
+    const targets = R.rows.filter(r=>r.vssFlag && !r.decision).map(r=>(studentsCache||[]).find(x=>x.formB===r.formB)).filter(s=>s?.id);
+    if(!targets.length) return;
+    if(!(await confirmDialog(`Mark all ${targets.length} undecided already-in-VSS students in ${cdLevel} as "${v==="count"?"Count in merit":"Don't count"}"? You can still change any one of them afterwards.`))) return;
+    try{
+      const now = new Date().toISOString();
+      for(let i=0;i<targets.length;i+=400){ const batch = writeBatch(db); targets.slice(i,i+400).forEach(s=>batch.update(doc(db,"students",s.id), {meritDecision:v, meritDecisionBy:currentUser.email, meritDecisionAt:now})); await batch.commit(); }
+      targets.forEach(s=>{ s.meritDecision = v; });
+      logActivity("merit_decision", `${targets.length} VSS students in ${cdLevel} (${cdGroup}): ${v==="count"?"counted":"not counted"} in merit`, null);
+      toast(`Saved for ${targets.length} students`);
+      renderDashboardBody();
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); }
   }));
 }
 function renderDashItems(body){
@@ -7195,21 +7309,35 @@ function renderStudentListSection(){
   const all = studentsCache || [];
   const byCat = {};
   all.forEach(s=>{ const k = s.category||"No category"; byCat[k] = (byCat[k]||0)+1; });
-  if(count) count.textContent = `(${all.length} students)`;
+  if(count) count.textContent = `(${all.length} students in ${cdGroup})`;
   const det = document.getElementById("cd-students-details");
   if(det && all.length===0) det.open = true;
   const vss = all.filter(s=>s.vssFlag).length;
+  const rolls = all.filter(s=>s.rollNo).length;
   box.innerHTML = `
-    <p class="hint">${Object.entries(byCat).map(([k,n])=>`${escapeHtml(k)}: ${n}`).join(" · ") || "No students imported yet."}${vss?` · ⚑ ${vss} flagged as already in VSS`:""}</p>
-    <p class="desc" style="margin-top:4px;">Upload an Excel or CSV file with one row per student. Columns (any order, first row = headings): <b>Form B</b> (required, 13 digits, unique), Name, School, Phone, City, District, <b>Test Center</b> (the centre where the student sits the test — invigilators pick their centre), <b>Test City</b>, <b>Category</b> (${LEVELS.join(", ")}), <b>Already in VSS</b> (Yes / No — flagged students need your decision before they count in merit), Round 1, Round 2. Importing again updates students already on the list.</p>
+    <div class="callout" style="margin:6px 0;">Round: <b>${escapeHtml(cdGroup)}</b> — each round has its own student list. To load a list for another round, pick that round at the top first.</div>
+    <p class="hint">${Object.entries(byCat).map(([k,n])=>`${escapeHtml(k)}: ${n}`).join(" · ") || "No students imported for this round yet."}${vss?` · ⚑ ${vss} flagged as already in VSS`:""}${all.length?` · roll numbers ${rolls===all.length?"1–"+Math.max(...all.map(s=>+s.rollNo||0)):`on ${rolls} of ${all.length}`}`:""}</p>
+    <p class="desc" style="margin-top:4px;">Upload an Excel or CSV file with one row per student. Columns (any order, first row = headings): <b>Form B</b> (required, 13 digits, unique), <b>Roll No</b> (optional — if missing, short roll numbers are given automatically, sorted by centre, test day, category and name), Name, Father Name, School, Phone, City, District, <b>Test Center</b> (invigilators pick their centre), Test Day, Test City, <b>Category</b> (${LEVELS.join(", ")}), <b>Already in VSS</b> (Yes / No), Round 1, Round 2. Importing again updates students already on the list and keeps their roll numbers.</p>
     <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:6px;">
       <button class="btn small" id="cd-students-template">⬇ Download blank template (Excel)</button>
       <label class="btn small primary" style="cursor:pointer;">⬆ Choose file to upload<input type="file" id="cd-students-file" accept=".csv,.xlsx,.xls" style="display:none;" /></label>
+      ${all.length ? `<button class="btn small" id="cd-students-export">⬇ Download this round's list</button>` : ""}
     </div>
     <div id="cd-students-preview"></div>`;
   document.getElementById("cd-students-template").addEventListener("click", downloadStudentTemplate);
+  document.getElementById("cd-students-export")?.addEventListener("click", async ()=>{
+    try{
+      const XLSX = await loadSheetJS();
+      const rows = all.slice().sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name).localeCompare(String(b.name)));
+      const ws = XLSX.utils.aoa_to_sheet([["Roll No","Form B","Name","Father Name","Category","Test Center","Test Day","District","City","School","Phone","Already in VSS","Round 1","Round 2"],
+        ...rows.map(s=>[s.rollNo??"", s.formB, s.name||"", s.fatherName||"", s.category||"", s.center||"", s.testDay||"", s.district||"", s.city||"", s.school||"", s.phone||"", s.vssFlag?"Yes":"No", s.round1Score??"", s.round2Score??""])]);
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Students");
+      XLSX.writeFile(wb, `${roundSlug(cdGroup)}_students.xlsx`);
+    }catch(err){ console.error(err); toast(err.message||"Couldn't build the file"); }
+  });
   document.getElementById("cd-students-file").addEventListener("change", async e=>{
     const f = e.target.files[0]; if(!f) return;
+    e.target.value = "";
     try{ previewStudentImport(await readTableFile(f)); }
     catch(err){ console.error(err); toast("Couldn't read that file ("+(err.message||"error")+")"); }
   });
@@ -7227,17 +7355,21 @@ async function readTableFile(file){
 function previewStudentImport({header, rows}){
   const col = {
     formB: findColIndex(header, ["Form B","FormB","Form-B","B Form","B-Form","Form B No","Form B Number","CNIC","ID"]),
+    roll: findColIndex(header, ["Roll No","Roll Number","Roll","Roll #","Roll No.","Roll no","RollNo"]),
     name: findColIndex(header, ["Name","Student Name","Full Name","Student"]),
+    fatherName: findColIndex(header, ["Father Name","Father's Name","Father","Fathers Name","Guardian Name"]),
     school: findColIndex(header, ["School","School Name","Institute"]),
     phone: findColIndex(header, ["Phone","Mobile","Contact","Phone Number","Mobile Number","Contact Number","WhatsApp"]),
     city: findColIndex(header, ["City","Town"]),
     district: findColIndex(header, ["District"]),
     testCity: findColIndex(header, ["Test City","Exam City","City of Test","Test Town"]),
-    center: findColIndex(header, ["Test Center","Test Centre","Center","Centre","Exam Center","Exam Centre","Venue","Test Venue","Exam Venue","Center Name","Centre Name"]),
+    testDay: findColIndex(header, ["Test Day","Exam Day","Test Date","Exam Date","Day"]),
+    center: findColIndex(header, ["Test Center","Test Centre","Center","Centre","Exam Center","Exam Centre","Venue","Test Venue","Exam Venue","Center Name","Centre Name","Test center (city)"]),
     vss: findColIndex(header, ["Already in VSS","Already VSS","In VSS","VSS","VSS Student","Existing VSS Student","Part of VSS","Already part of VSS","VSS Flag","Flagged","Flag"]),
-    category: findColIndex(header, ["Category","PMC","Level","Contest","Class","Grade"]),
-    r1: findColIndex(header, ["Round 1","Round 1 Score","R1","Round1","Round 1 Marks","R1 Score"]),
-    r2: findColIndex(header, ["Round 2","Round 2 Score","R2","Round2","Round 2 Marks","R2 Score"]),
+    category: findColIndex(header, ["Category","PMC","Level","Contest","Class","Grade","Contest / class"]),
+    gender: findColIndex(header, ["Gender","Sex"]),
+    r1: findColIndex(header, ["Round 1","Round 1 Score","R1","Round1","Round 1 Marks","R1 Score","Round 1 score /30"]),
+    r2: findColIndex(header, ["Round 2","Round 2 Score","R2","Round2","Round 2 Marks","R2 Score","Round 2 score /30"]),
   };
   const box = document.getElementById("cd-students-preview");
   if(col.formB<0){ box.innerHTML = `<div class="callout warn">No "Form B" column found. Columns in the file: ${escapeHtml(header.join(", "))}</div>`; return; }
@@ -7252,8 +7384,8 @@ function previewStudentImport({header, rows}){
     const category = normalizeCategory(get(r,"category"));
     if(col.category>=0 && !category) noCat++;
     const rec = {formB, name:get(r,"name"), school:get(r,"school"), phone:get(r,"phone"), city:get(r,"city"), district:get(r,"district")};
-    if(col.testCity>=0) rec.testCity = get(r,"testCity");
-    if(col.center>=0) rec.center = get(r,"center");
+    ["fatherName","testCity","testDay","center","gender"].forEach(k=>{ if(col[k]>=0) rec[k] = get(r,k); });
+    if(col.roll>=0){ const n = parseInt(get(r,"roll").replace(/\D/g,""),10); if(n>0) rec.rollNo = n; }
     if(col.vss>=0){ rec.vssFlag = isYesCell(get(r,"vss")); if(rec.vssFlag) flagged++; }
     if(col.category>=0) rec.category = category;
     if(col.r1>=0) rec.round1Score = parseScoreCell(get(r,"r1"));
@@ -7261,35 +7393,68 @@ function previewStudentImport({header, rows}){
     recs.set(formB, rec);
   });
   const list = [...recs.values()];
-  const found = Object.entries(col).filter(([,i])=>i>=0).map(([k])=>({formB:"Form B",name:"Name",school:"School",phone:"Phone",city:"City",district:"District",testCity:"Test City",center:"Test Center",vss:"Already in VSS",category:"Category",r1:"Round 1",r2:"Round 2"}[k]));
-  box.innerHTML = `
-    <div class="callout" style="margin-top:8px;">Found columns: <b>${escapeHtml(found.join(", "))}</b>. <b>${list.length}</b> students ready to import.
+  const group = cdGroup, roster = roundSlug(group);
+  const existing = studentsCacheFor===roster ? (studentsCache||[]) : [];
+  const existingBy = new Map(existing.map(s=>[s.formB, s]));
+  // Roll numbers: from the file when given; otherwise a student already on
+  // this round's list keeps theirs; everyone else gets the next numbers in
+  // a predictable order (centre, test day, category, name).
+  const fileRolls = list.filter(s=>s.rollNo).map(s=>s.rollNo);
+  const dupRolls = fileRolls.filter((n,i)=>fileRolls.indexOf(n)!==i);
+  const assignRolls = renumber=>{
+    const out = list.map(s=>({...s}));
+    if(!renumber){
+      out.forEach(s=>{ if(!s.rollNo && existingBy.get(s.formB)?.rollNo) s.rollNo = existingBy.get(s.formB).rollNo; });
+    } else out.forEach(s=>{ if(col.roll<0) delete s.rollNo; });
+    const used = new Set([...out.map(s=>s.rollNo).filter(Boolean), ...(renumber ? [] : existing.filter(s=>!recs.has(s.formB)).map(s=>+s.rollNo).filter(Boolean))]);
+    let next = 1;
+    out.filter(s=>!s.rollNo).sort((a,b)=>String(a.center||"").localeCompare(String(b.center||"")) || String(a.testDay||"").localeCompare(String(b.testDay||"")) || LEVELS.indexOf(a.category)-LEVELS.indexOf(b.category) || String(a.name||"").localeCompare(String(b.name||"")))
+      .forEach(s=>{ while(used.has(next)) next++; s.rollNo = next; used.add(next); });
+    return out;
+  };
+  const found = Object.entries(col).filter(([,i])=>i>=0).map(([k])=>({formB:"Form B",roll:"Roll No",name:"Name",fatherName:"Father Name",school:"School",phone:"Phone",city:"City",district:"District",testCity:"Test City",testDay:"Test Day",center:"Test Center",vss:"Already in VSS",category:"Category",gender:"Gender",r1:"Round 1",r2:"Round 2"}[k]));
+  const notInFile = existing.filter(s=>!recs.has(s.formB));
+  const draw = ()=>{
+    const renumber = !!document.getElementById("cd-renumber")?.checked;
+    const out = assignRolls(renumber);
+    box.innerHTML = `
+    <div class="callout" style="margin-top:8px;">Importing into round <b>${escapeHtml(group)}</b>. Found columns: <b>${escapeHtml(found.join(", "))}</b>. <b>${out.length}</b> students ready.
+      ${existing.length?`<br>${existing.length} already on this round's list — matching Form B rows are updated${notInFile.length?`; ${notInFile.length} not in this file stay as they are`:""}.`:""}
       ${noFormB?`<br>⚠ ${noFormB} row(s) have no Form B and will be skipped.`:""}
       ${dupes?`<br>⚠ ${dupes} duplicate Form B row(s) — the last one wins.`:""}
       ${odd?`<br>⚠ ${odd} Form B number(s) are not 13 digits — check them.`:""}
+      ${dupRolls.length?`<br>⚠ Roll number(s) used twice in the file: ${escapeHtml([...new Set(dupRolls)].slice(0,10).join(", "))}.`:""}
       ${noCat?`<br>⚠ ${noCat} row(s) have a Category that isn't one of: ${LEVELS.join(", ")}.`:""}
       ${col.category<0?`<br>No Category column: every student will be offered for every paper.`:""}
-      ${flagged?`<br>⚑ ${flagged} student(s) flagged as already in VSS — decide for each in the merit list whether they count.`:""}</div>
-    <div class="table-wrap"><table class="data"><thead><tr><th>Form B</th><th>Name</th><th>School</th><th>City</th><th>District</th><th>Test center</th><th>Test city</th><th>Category</th><th>In VSS</th><th>R1</th><th>R2</th></tr></thead><tbody>
-      ${list.slice(0,8).map(s=>`<tr><td class="mono">${escapeHtml(s.formB)}</td><td>${escapeHtml(s.name)}</td><td>${escapeHtml(s.school)}</td><td>${escapeHtml(s.city)}</td><td>${escapeHtml(s.district)}</td><td>${escapeHtml(s.center||"")}</td><td>${escapeHtml(s.testCity||"")}</td><td>${escapeHtml(s.category||"")}</td><td>${s.vssFlag?"⚑ Yes":""}</td><td class="mono">${s.round1Score??""}</td><td class="mono">${s.round2Score??""}</td></tr>`).join("")}
+      ${col.roll<0?`<br>No Roll No column: roll numbers ${existing.some(s=>s.rollNo)&&!renumber?"are kept for students already on the list; new students get the next free numbers":"are given 1, 2, 3… sorted by centre, test day, category and name"}.`:""}
+      ${flagged?`<br>⚑ ${flagged} student(s) flagged as already in VSS — decide in the merit list whether they count (one click can set all of a category).`:""}</div>
+    ${existing.some(s=>s.rollNo) && col.roll<0 ? `<label style="display:flex; gap:6px; align-items:center; font-weight:400; margin:6px 0;"><input type="checkbox" id="cd-renumber" ${renumber?"checked":""} /> Renumber everyone from 1 (only before sheets are printed — printed QR sheets show the old numbers)</label>` : ""}
+    <div class="table-wrap"><table class="data"><thead><tr><th>Roll</th><th>Form B</th><th>Name</th><th>Father</th><th>Category</th><th>Test center</th><th>Test day</th><th>District</th><th>In VSS</th><th>R1</th><th>R2</th></tr></thead><tbody>
+      ${out.slice().sort((a,b)=>a.rollNo-b.rollNo).slice(0,8).map(s=>`<tr><td class="mono">${s.rollNo}</td><td class="mono">${escapeHtml(s.formB)}</td><td>${escapeHtml(s.name)}</td><td>${escapeHtml(s.fatherName||"")}</td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.center||"")}</td><td>${escapeHtml(s.testDay||"")}</td><td>${escapeHtml(s.district)}</td><td>${s.vssFlag?"⚑ Yes":""}</td><td class="mono">${s.round1Score??""}</td><td class="mono">${s.round2Score??""}</td></tr>`).join("")}
     </tbody></table></div>
-    <button class="btn primary" id="cd-students-import" ${list.length?"":"disabled"}>Import ${list.length} students</button>`;
-  document.getElementById("cd-students-import").addEventListener("click", async e=>{
-    const btn = e.target; btn.disabled = true; btn.textContent = "Importing…";
-    try{
-      for(let i=0; i<list.length; i+=400){
-        const batch = writeBatch(db);
-        list.slice(i, i+400).forEach(s=>batch.set(doc(db,"students",s.formB), {...s, updatedAt:new Date().toISOString()}, {merge:true}));
-        await batch.commit();
-      }
-      logActivity("students_imported", `Imported ${list.length} students into the student list`, null);
-      toast(`Imported ${list.length} students`);
-      studentsCache = null;
-      await loadStudents();
-      await writeStudentSummary();
-      renderContestDashboard();
-    }catch(err){ console.error(err); toast("Couldn't import ("+err.code+")"); btn.disabled = false; btn.textContent = `Import ${list.length} students`; }
-  });
+    <button class="btn primary" id="cd-students-import" ${out.length?"":"disabled"}>Import ${out.length} students into ${escapeHtml(group)}</button>`;
+    document.getElementById("cd-renumber")?.addEventListener("change", draw);
+    document.getElementById("cd-students-import").addEventListener("click", async e=>{
+      const btn = e.target; btn.disabled = true; btn.textContent = "Importing…";
+      try{
+        const now = new Date().toISOString();
+        const writes = out.map(s=>({ref:doc(db,"students",studentDocId(roster, s.formB)), data:{...s, roster, round:group, updatedAt:now}}));
+        if(renumber) notInFile.forEach(s=>writes.push({ref:doc(db,"students",s.id), data:{rollNo:deleteField(), updatedAt:now}}));
+        for(let i=0; i<writes.length; i+=400){
+          const batch = writeBatch(db);
+          writes.slice(i, i+400).forEach(w=>batch.set(w.ref, w.data, {merge:true}));
+          await batch.commit();
+        }
+        logActivity("students_imported", `Imported ${out.length} students into "${group}"`, null);
+        toast(`Imported ${out.length} students`);
+        studentsCache = null; studentsCacheFor = "";
+        await loadStudents(group, true);
+        await writeStudentSummary(group);
+        renderContestDashboard();
+      }catch(err){ console.error(err); toast("Couldn't import ("+(err.code||err.message)+")"); btn.disabled = false; btn.textContent = `Import ${out.length} students`; }
+    });
+  };
+  draw();
 }
 let sheetjsLoading = null;
 function loadSheetJS(){
@@ -7419,6 +7584,7 @@ async function createDemoLogin(email, password, role, name){
   }
 }
 async function buildDemoData(){
+  let demoRoll = 0;
   const levels = [...document.querySelectorAll("[data-demo-level]:checked")].map(x=>x.dataset.demoLevel);
   const n = parseInt(document.getElementById("demo-n").value,10)||40;
   const wantAcc = document.getElementById("demo-accounts").checked;
@@ -7487,7 +7653,8 @@ async function buildDemoData(){
             entryHistory:[{by:currentUser.email, byName:who, at:now, score}], demo:true}});
         }
       }
-      const writes = [...students.map(st=>({ref:doc(db,"students",st.formB), data:st})), ...subs.map(s=>({ref:doc(db,"examSubmissions",s.id), data:s.body}))];
+      students.forEach(st=>{ st.roster = roundSlug(DEMO_GROUP); st.round = DEMO_GROUP; st.rollNo = ++demoRoll; });
+      const writes = [...students.map(st=>({ref:doc(db,"students",studentDocId(st.roster, st.formB)), data:st})), ...subs.map(s=>({ref:doc(db,"examSubmissions",s.id), data:s.body}))];
       for(let i=0; i<writes.length; i+=400){
         say(`${level}: saving ${Math.min(i+400, writes.length)} of ${writes.length}…`);
         const batch = writeBatch(db);
@@ -7503,7 +7670,7 @@ async function buildDemoData(){
       notes.push(`Contest manager ${mgrEmail}: ${await createDemoLogin(mgrEmail, pass, "contest_manager", "Demo Contest Manager")}`);
     }
     logActivity("demo_built", `Built demo round: ${levels.join(", ")}, ${totalStudents} students, ${totalResults} results`, null);
-    studentsCache = null; await loadStudents(true); await writeStudentSummary();
+    studentsCache = null; studentsCacheFor = ""; await loadStudents(DEMO_GROUP, true); await writeStudentSummary(DEMO_GROUP);
     cdSubsFor = null; cdGroup = DEMO_GROUP; cdLevel = ""; cdTab = "overview";
     say("");
     toast(`Demo round ready: ${totalStudents} students, ${totalResults} results`);
@@ -7548,7 +7715,7 @@ async function deleteDemoData(){
       await batch.commit();
     }
     logActivity("demo_deleted", `Removed demo data (${demoPapers.length} papers, ${studentIds.length} students, ${subIds.size} results)`, null);
-    studentsCache = null; await loadStudents(true); await writeStudentSummary(); cdSubsFor = null;
+    studentsCache = null; studentsCacheFor = ""; await loadStudents(DEMO_GROUP, true); await writeStudentSummary(DEMO_GROUP); cdSubsFor = null;
     toast("Demo data removed");
     status.textContent = demoTeachers.length ? "Demo logins can no longer open the portal. To delete the logins completely: Firebase console → Authentication → Users." : "";
   }catch(err){
@@ -7566,8 +7733,8 @@ async function exportResultsExcel(levels){
     levels.forEach(level=>{
       const R = computeCategoryResults(cdGroup, level, cdSubs, cdSettings);
       if(!R.papers.length) return;
-      const merit = [["Rank","Tied","Name","Form B","School","City","District","Test center","Test city","Phone","Already in VSS","VSS decision","Round 1","Round 2",`Round 3 (of ${R.r3Max})`,"Final score","Tie-break points","Status","Entered by","Scanned copy"],
-        ...R.rows.map(r=>[r.rank??"", r.tied?"tie":"", r.name, r.formB, r.school, r.city, r.district, r.center||"", r.testCity||"", r.phone, r.vssFlag?"Yes":"", r.vssFlag?(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending"):"", r.r1??"", r.r2??"", r.r3, r.final, Math.round(r.hard*100)/100, r.excluded?"Excluded":r.notCounted?"Not counted (VSS)":"", r.enteredBy, (r.scans||[]).length?"Yes":""])];
+      const merit = [["Rank","Tied","Roll no","Name","Form B","School","City","District","Test center","Test city","Phone","Already in VSS","VSS decision","Round 1","Round 2",`Round 3 (of ${R.r3Max})`,"Final score","Tie-break points","Status","Entered by","Scanned copy"],
+        ...R.rows.map(r=>[r.rank??"", r.tied?"tie":"", r.rollNo??"", r.name, r.formB, r.school, r.city, r.district, r.center||"", r.testCity||"", r.phone, r.vssFlag?"Yes":"", r.vssFlag?(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending"):"", r.r1??"", r.r2??"", r.r3, r.final, Math.round(r.hard*100)/100, r.excluded?"Excluded":r.notCounted?"Not counted (VSS)":"", r.enteredBy, (r.scans||[]).length?"Yes":""])];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(merit), `${level} Merit`);
       const items = [["#","Section","Question","Chapter","Difficulty","Attempts","Correct","p-value","Discrimination","Quality"],
         ...R.items.map((it,i)=>[i+1, it.section||"", it.q.titleEn||"", it.q.unit||"", it.q.difficulty||"", it.attempts, it.correct, it.p==null?"":Math.round(it.p*100)/100, it.d==null?"":Math.round(it.d*100)/100, it.p!=null?qualityLabel(it.p,it.d).l:""])];
@@ -7654,7 +7821,98 @@ function responseSheetLayout(c){
   items.sort((p,q)=>p.i-q.i);
   return {cols, colW, rowH, items, headBoxes, nOptAll};
 }
-function responseSheetHtml(c){
+/* QR response sheets (Dec 2026, real request: "build response sheet unique
+   for every individual -- name, Form B, district, test center and a QR
+   code; when scanned the QR tells which student this is"). The QR holds
+   PMCQB1|<paper id>|<Form B>|<roll no>; a SPARE sheet (for a student whose
+   own sheet is missing, e.g. at the wrong centre) holds
+   PMCQB1|<paper id>|SPARE|<n>, and scanning it asks who wrote it. The QR
+   sits in the header's top-right (RS_QR, in mm), clear of the corner
+   squares' checks and of every answer row, so the scanner reads the sheet
+   exactly as before and decodes the QR from that one spot. */
+const RS_QR = {x:150, y:10, s:28};
+// The QR holds 24 DIGITS only -- "9" + a 6-digit code for the paper + the
+// 13-digit Form B (all zeros on a spare sheet) + a 4-digit roll / spare
+// number -- so it fits the smallest QR size (21×21 squares, 25% error
+// correction): each square is ~1 mm, readable from an ordinary phone photo.
+function contestQrCode(id){ let h = 2166136261; for(const ch of String(id)){ h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619)>>>0; } return String(h%1000000).padStart(6,"0"); }
+function sheetQrText(c, who){
+  const code = contestQrCode(c.id);
+  return who?.spare ? `9${code}${"0".repeat(13)}${String(who.spare).padStart(4,"0").slice(-4)}`
+    : `9${code}${String(normalizeFormB(who.student.formB)).padStart(13,"0").slice(-13)}${String(who.student.rollNo??0).padStart(4,"0").slice(-4)}`;
+}
+function parseSheetQr(text){
+  const m = /^9(\d{6})(\d{13})(\d{4})$/.exec(String(text||"").trim());
+  if(!m) return null;
+  const spare = /^0+$/.test(m[2]);
+  const c = contests.find(x=>contestQrCode(x.id)===m[1]);
+  return {contestId: c?.id || null, contestCode: m[1], formB: spare ? "" : m[2].replace(/^0+/,""), roll: spare ? null : (+m[3]||null), spare, spareNo: spare ? String(+m[3]) : null};
+}
+function qrSvg(text, sizeMm){
+  const qr = window.qrcode(0, "Q"); qr.addData(text, /^\d+$/.test(text) ? "Numeric" : "Byte"); qr.make();
+  const n = qr.getModuleCount(), q = 3, N = n+2*q;
+  let d = "";
+  for(let r=0;r<n;r++) for(let c=0;c<n;c++) if(qr.isDark(r,c)) d += `M${c+q} ${r+q}h1v1h-1z`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${N} ${N}" width="${sizeMm}mm" height="${sizeMm}mm" shape-rendering="crispEdges"><rect width="${N}" height="${N}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+}
+const scriptLoads = {};
+function loadScriptOnce(url, check){
+  if(check()) return Promise.resolve(check());
+  if(!scriptLoads[url]) scriptLoads[url] = new Promise((resolve, reject)=>{
+    const s = document.createElement("script"); s.src = url; s.async = true;
+    s.onload = ()=>check() ? resolve(check()) : reject(new Error("library didn't start"));
+    s.onerror = ()=>{ delete scriptLoads[url]; reject(new Error("Couldn't load "+url)); };
+    document.head.appendChild(s);
+  });
+  return scriptLoads[url];
+}
+const loadQrGen = ()=>loadScriptOnce("https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js", ()=>window.qrcode);
+const loadJsQR = ()=>loadScriptOnce("https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js", ()=>window.jsQR);
+let qrDetector = null;
+// Load the QR reader as soon as Response Entry opens, so the first scan
+// doesn't wait for a download.
+function preloadScanLibs(){
+  if(!qrDetector && "BarcodeDetector" in window){
+    try{ BarcodeDetector.getSupportedFormats?.().then(f=>{ if(f.includes("qr_code") && !qrDetector) qrDetector = new BarcodeDetector({formats:["qr_code"]}); }).catch(()=>{}); }catch(_){}
+  }
+  loadJsQR().catch(()=>{});
+}
+async function decodeQrCanvas(cv){
+  if(qrDetector){
+    try{ for(const r of await qrDetector.detect(cv)){ const p = parseSheetQr(r.rawValue); if(p) return p; } }catch(_){}
+  }
+  try{
+    const jsQR = await loadJsQR();
+    const im = cv.getContext("2d", {willReadFrequently:true}).getImageData(0, 0, cv.width, cv.height);
+    const r = jsQR(im.data, cv.width, cv.height, {inversionAttempts:"dontInvert"});
+    if(r) return parseSheetQr(r.data);
+  }catch(e){ console.warn("QR reader", e); }
+  return null;
+}
+// Reads the sheet's QR: first from where the found corners say it is (a
+// sharp full-resolution crop -- fast and reliable), then the whole photo.
+async function readSheetQr(cv, work, sols){
+  const k = cv.width/work.width, tried = [];
+  for(const sol of (sols||[]).slice(0,4)){
+    const m = 3, X0 = RS_QR.x-m, Y0 = RS_QR.y-m, X1 = RS_QR.x+RS_QR.s+m, Y1 = RS_QR.y+RS_QR.s+m;
+    const pts = [[X0,Y0],[X1,Y0],[X0,Y1],[X1,Y1]].map(([x,y])=>applyH(sol.Hm, x, y));
+    const x0 = Math.max(0, Math.min(...pts.map(p=>p.x))*k), x1 = Math.min(cv.width, Math.max(...pts.map(p=>p.x))*k);
+    const y0 = Math.max(0, Math.min(...pts.map(p=>p.y))*k), y1 = Math.min(cv.height, Math.max(...pts.map(p=>p.y))*k);
+    if(x1-x0<24 || y1-y0<24) continue;
+    if(tried.some(t=>Math.abs(t[0]-x0)<8 && Math.abs(t[1]-y0)<8)) continue;
+    tried.push([x0,y0]);
+    const sc = Math.min(3, 640/Math.max(x1-x0, y1-y0));
+    const crop = document.createElement("canvas");
+    crop.width = Math.round((x1-x0)*sc); crop.height = Math.round((y1-y0)*sc);
+    const g = crop.getContext("2d", {willReadFrequently:true});
+    g.imageSmoothingQuality = "high";
+    g.drawImage(cv, x0, y0, x1-x0, y1-y0, 0, 0, crop.width, crop.height);
+    const r = await decodeQrCanvas(crop);
+    if(r) return r;
+  }
+  return decodeQrCanvas(scaledCanvas(cv, 1400));
+}
+function responseSheetHtml(c, who){
   const L = responseSheetLayout(c);
   const mm = v=>`${Math.round(v*100)/100}mm`;
   const box = (x,y,w,h,extra="")=>`position:absolute; left:${mm(x)}; top:${mm(y)}; width:${mm(w)}; height:${mm(h)}; ${extra}`;
@@ -7662,6 +7920,7 @@ function responseSheetHtml(c){
     <div class="rs-sheet">
       ${RS_MARKER_CENTERS.map(m=>`<div style="${box(m.x-RS.marker/2, m.y-RS.marker/2, RS.marker, RS.marker, "background:#000;")}"></div>`).join("")}
       <img src="sundarstem_logo.png" alt="SundarSTEM" style="${box(12, 1.5, 13, 13, "object-fit:contain;")}" />
+      ${who ? sheetPersonalHeader(c, who, box) : `
       <div style="${box(28, 2, RS.W-56, 9, "text-align:center; font-weight:700; font-size:13pt; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;")}">Response sheet — ${escapeHtml(c.headerText||c.name)}</div>
       <div style="${box(28, 10, RS.W-56, 5, "text-align:center; font-size:9pt;")}">${escapeHtml(c.contestLevel ? `${c.contestLevel} · Day ${c.day} · Slot ${c.slot}` : "")} · ${paperQuestions(c).length} questions</div>
       <div style="${box(10, 17, 112, 7, "font-size:10pt; border-bottom:0.3mm solid #000;")}">Name:</div>
@@ -7672,7 +7931,7 @@ function responseSheetHtml(c){
       <div style="${box(10, 35, RS.W-20, 18, "font-size:8pt; line-height:1.3; border:0.3mm solid #999; border-radius:1.5mm; padding:1mm 2mm; box-sizing:border-box; overflow:hidden;")}">
         <b>How to answer:</b> fill ONE bubble completely with a dark pen or pencil ( ● not ✓ or ✗ ). For number or expression answers, write clearly inside the box. Don't write near the black corner squares, and don't fold the sheet.
         <div dir="rtl" style="font-family:'Noto Nastaliq Urdu',serif; font-size:7pt; line-height:2.1; margin-top:0.5mm;">ہر سوال کا صرف ایک دائرہ گہرے قلم یا پنسل سے مکمل بھریں۔ عدد یا اظہار والا جواب خانے کے اندر صاف لکھیں۔</div>
-      </div>
+      </div>`}
       ${L.headBoxes.map(hb=>`<div style="${box(hb.x, hb.y+0.6, hb.w, hb.h-1.2, "font-size:8.5pt; font-weight:700; border-bottom:0.35mm solid #000; display:flex; align-items:flex-end; white-space:nowrap; overflow:hidden;")}">${escapeHtml(sectionHeadingText(hb.h0))}</div>`).join("")}
       ${L.items.map(it=>`
         <div style="${box(it.x, it.y, 9, it.rowH, `font-size:${Math.min(10, it.rowH*1.6)}pt; font-weight:700; display:flex; align-items:center;`)}">${it.i+1}</div>
@@ -7681,18 +7940,99 @@ function responseSheetHtml(c){
           : it.boxes.map(b=>`<div style="${box(b.x, b.y, b.w, b.h, "border:0.35mm solid #222; box-sizing:border-box; font-size:6pt; color:#888; padding:0 0.6mm;")}">${escapeHtml(b.label)}</div>`).join("")}`).join("")}
     </div>`;
 }
-function renderResponseSheetPrint(c){
+// Header of a personal (one student) or spare QR sheet. Fields stay left of
+// the QR (x ≤ 147 mm); everything below y = 56 mm is the normal sheet.
+function sheetPersonalHeader(c, who, box){
+  const s = who.student || {};
+  const field = (x, y, w, label, value, big)=>`<div style="${box(x, y, w, 6.5, `font-size:${big?11:9.5}pt; border-bottom:0.3mm solid #000; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:flex; align-items:flex-end; gap:1.5mm;`)}"><span style="font-size:8pt; color:#444;">${label}</span><b>${escapeHtml(value||"")}</b></div>`;
+  const paperLine = `${c.contestLevel ? `${c.contestLevel} · Day ${c.day} · Slot ${c.slot}` : ""} · ${paperQuestions(c).length} questions`;
+  return `
+    <div style="${box(28, 2, 120, 8, "text-align:center; font-weight:700; font-size:12pt; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;")}">Response sheet — ${escapeHtml(c.headerText||c.name)}</div>
+    <div style="${box(28, 9.5, 120, 5, "text-align:center; font-size:8.5pt;")}">${who.spare ? `<b>SPARE SHEET</b> · ` : ""}${escapeHtml(paperLine)}</div>
+    ${who.spare ? `
+      ${field(10, 16, 137, "Name:", "")}
+      <div style="${box(10, 25, 20, 7, "font-size:9.5pt;")}">Form B:</div>
+      ${Array.from({length:13}, (_,k)=>`<div style="${box(27+k*6.4, 24, 5.6, 7, "border:0.3mm solid #000;")}"></div>`).join("")}
+      ${field(112, 24.5, 35, "Roll no:", "")}
+      ${field(10, 32, 137, "Centre / District:", "")}` : `
+      ${field(10, 15.5, 137, "Name:", s.name, true)}
+      ${field(10, 23, 46, "Roll no:", s.rollNo!=null ? String(s.rollNo) : "", true)}
+      ${field(58, 23, 89, "Form B:", s.formB)}
+      ${field(10, 30.5, 64, s.fatherName ? "Father:" : "District:", s.fatherName || s.district)}
+      ${field(76, 30.5, 71, "Centre:", [s.center, s.testDay].filter(Boolean).join(" · "))}`}
+    <div style="${box(RS_QR.x, RS_QR.y, RS_QR.s, RS_QR.s, "")}">${qrSvg(sheetQrText(c, who), RS_QR.s)}</div>
+    <div style="${box(RS_QR.x-2, RS_QR.y+RS_QR.s, RS_QR.s+4, 4.5, "text-align:center; font-size:8pt; font-weight:700;")}">${who.spare ? `SPARE ${escapeHtml(String(who.spare))}` : `Roll ${escapeHtml(String(s.rollNo??""))}`}</div>
+    <div style="${box(10, 39, 137, 15.5, "font-size:7.5pt; line-height:1.25; border:0.3mm solid #999; border-radius:1.5mm; padding:0.8mm 2mm; box-sizing:border-box; overflow:hidden;")}">
+      <b>How to answer:</b> fill ONE bubble completely with a dark pen or pencil ( ● not ✓ or ✗ ). Write number answers clearly inside the box. Don't write on the QR code or near the black corner squares, and don't fold the sheet.${who.spare ? " <b>Write your Form B and name above.</b>" : " <b>Check this is YOUR name.</b>"}
+      <div dir="rtl" style="font-family:'Noto Nastaliq Urdu',serif; font-size:6.5pt; line-height:1.9; margin-top:0.3mm;">ہر سوال کا صرف ایک دائرہ گہرے قلم یا پنسل سے مکمل بھریں۔ کیو آر کوڈ پر کچھ نہ لکھیں۔</div>
+    </div>`;
+}
+// Printing for admins / contest managers only (invigilators and reviewers
+// never see papers or sheets). Personal QR sheets for every student of this
+// paper's category (one centre or all), each centre followed by spare QR
+// sheets; or one blank sheet to photocopy.
+async function openSheetPrintDialog(c){
+  if(!c) return;
+  if(!canManageContests){ toast("Only admins and contest managers print sheets"); return; }
+  if(!isContestPhysical(c)){ toast("Mark this paper as held physically first"); return; }
+  const root = document.getElementById("confirm-root");
+  root.innerHTML = `<div class="overlay" style="z-index:210;"><div class="gate-card" style="width:min(460px,94vw); text-align:left;">${loadingState("Loading the student list…")}</div></div>`;
+  let list = [];
+  try{ list = (await loadStudents(paperRoundGroup(c))).filter(s=>!s.category || s.category===c.contestLevel); }
+  catch(err){ console.error(err); }
+  const centers = {};
+  list.forEach(s=>{ const k = s.center||"(no centre)"; centers[k] = (centers[k]||0)+1; });
+  const cKeys = Object.keys(centers).sort();
+  root.innerHTML = `
+    <div class="overlay" id="sp-ov2" style="z-index:210;"><div class="gate-card" style="width:min(460px,94vw); text-align:left;">
+      <h2 style="margin-top:0; font-size:16px;">Print response sheets</h2>
+      <p class="hint" style="margin:0 0 8px;">${escapeHtml(contestPaperLabel(c))}</p>
+      <label style="display:flex; gap:8px; align-items:flex-start; font-weight:400; margin:6px 0;"><input type="radio" name="spmode" value="personal" ${list.length?"checked":"disabled"} /> <span><b>Personal sheets with QR code</b> — one per student (name, roll no, Form B, centre printed), sorted by roll number. ${list.length ? `${list.length} students in ${escapeHtml(c.contestLevel)}.` : "Upload this round's student list first (Contest Dashboard → Students)."}</span></label>
+      <label style="display:flex; gap:8px; align-items:flex-start; font-weight:400; margin:6px 0;"><input type="radio" name="spmode" value="blank" ${list.length?"":"checked"} /> <span><b>One blank sheet</b> to photocopy (no QR — the invigilator then picks the student by hand).</span></label>
+      <div id="sp-opts" style="margin-top:8px;">
+        <div class="field"><label>Centre</label><select id="sp-center"><option value="">All centres (${list.length})</option>${cKeys.map(k=>`<option value="${escapeHtml(k)}">${escapeHtml(k)} (${centers[k]})</option>`).join("")}</select></div>
+        <div class="field"><label>Spare QR sheets per centre <span class="hint">(for students whose sheet is missing or who come to the wrong centre)</span></label><input type="number" id="sp-spare" min="0" max="200" value="${Math.max(5, Math.ceil(list.length/Math.max(1,cKeys.length)*0.08))}" /></div>
+      </div>
+      <div style="display:flex; gap:8px; margin-top:12px;">
+        <button class="btn ghost" id="sp-cancel" style="flex:1; justify-content:center;">Cancel</button>
+        <button class="btn primary" id="sp-go" style="flex:1; justify-content:center;">Prepare for printing</button>
+      </div>
+    </div></div>`;
+  const mode = ()=>root.querySelector('input[name="spmode"]:checked')?.value;
+  const sync = ()=>{ document.getElementById("sp-opts").hidden = mode()!=="personal"; };
+  root.querySelectorAll('input[name="spmode"]').forEach(r=>r.addEventListener("change", sync)); sync();
+  document.getElementById("sp-cancel").addEventListener("click", ()=>{ root.innerHTML = ""; });
+  document.getElementById("sp-go").addEventListener("click", async ()=>{
+    const btn = document.getElementById("sp-go"); btn.disabled = true; btn.textContent = "Preparing…";
+    if(mode()!=="personal"){ root.innerHTML = ""; renderResponseSheetPrint(c, [null]); return; }
+    try{ await loadQrGen(); }catch(err){ toast("Couldn't load the QR code maker — check the internet"); btn.disabled = false; btn.textContent = "Prepare for printing"; return; }
+    const center = document.getElementById("sp-center").value;
+    const spare = Math.max(0, Math.min(200, parseInt(document.getElementById("sp-spare").value,10)||0));
+    const pages = [];
+    let spareNo = 0;
+    (center ? [center] : cKeys).forEach(k=>{
+      list.filter(s=>(s.center||"(no centre)")===k).sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name).localeCompare(String(b.name))).forEach(s=>pages.push({student:s}));
+      for(let i=0;i<spare;i++) pages.push({spare: `${++spareNo}`});
+    });
+    root.innerHTML = "";
+    renderResponseSheetPrint(c, pages);
+    logActivity("sheets_printed", `Prepared ${pages.length} QR response sheets for "${c.name}"${center?` (${center})`:""}`, c.id);
+  });
+}
+function renderResponseSheetPrint(c, pages){
   if(!c) return;
   if(!isContestPhysical(c)){ toast("Mark this paper as held physically first"); return; }
+  if(!pages){ openSheetPrintDialog(c); return; }
+  const blank = pages.length===1 && !pages[0];
   const root = document.getElementById("modal-root");
   root.innerHTML = `
     <div class="print-overlay" id="print-overlay">
       <div class="print-toolbar">
         <button class="btn ghost small" id="close-print">Close</button>
         <button class="btn primary small" id="do-print">Print / Save as PDF</button>
-        <span class="hint" style="margin-left:12px;">Print one copy and photocopy it for every student. Print at 100% / "actual size" on A4.</span>
+        <span class="hint" style="margin-left:12px;">${blank ? "Print one copy and photocopy it for every student." : `${pages.length} sheets (one page each). Don't photocopy QR sheets — every one is different.`} Print at 100% / "actual size" on A4.</span>
       </div>
-      <div class="print-page rs-page">${responseSheetHtml(c)}</div>
+      ${pages.map(w=>`<div class="print-page rs-page">${responseSheetHtml(c, w)}</div>`).join("")}
     </div>`;
   document.body.classList.add("rs-printing");
   document.getElementById("close-print").addEventListener("click", closeModal);
@@ -8244,19 +8584,25 @@ function alignSheetRows(warped, layout){
 // Draws what was SAVED onto a flattened scanned sheet: green = saved
 // answer marked correct, red = marked wrong, dashed blue = the correct
 // bubble, typed answers written by their box. k = image pixels per mm.
-function drawSavedAnswersOnSheet(g, c, ansBy, k){
+function drawSavedAnswersOnSheet(g, c, ansBy, k, showKey){
+  // showKey (admins / contest managers only): green = right, red = wrong,
+  // dashed blue = the right answer. Without it (response reviewers) every
+  // saved mark is plain blue, so the checker never learns the answer key.
+  const mark = a=>!showKey ? "#1d6fd8" : (a.result==="Correct" ? "#1f9d55" : "#d33");
   responseSheetLayout(c).items.forEach(it=>{
     const a = ansBy.get(it.q.id);
     if(it.type==="mcq"){
-      const ci = getQuestionOptions(it.q).findIndex(o=>o.id===getCorrectOptionId(it.q));
-      const cb = it.bubbles[ci];
-      if(cb){ g.setLineDash([4,3]); g.strokeStyle = "#1d6fd8"; g.lineWidth = 1.5; g.beginPath(); g.arc(cb.cx*k, cb.cy*k, cb.r*k+4, 0, Math.PI*2); g.stroke(); g.setLineDash([]); }
+      if(showKey){
+        const ci = getQuestionOptions(it.q).findIndex(o=>o.id===getCorrectOptionId(it.q));
+        const cb = it.bubbles[ci];
+        if(cb){ g.setLineDash([4,3]); g.strokeStyle = "#1d6fd8"; g.lineWidth = 1.5; g.beginPath(); g.arc(cb.cx*k, cb.cy*k, cb.r*k+4, 0, Math.PI*2); g.stroke(); g.setLineDash([]); }
+      }
       const sb = a?.chosenLabel ? it.bubbles.find(b=>b.label===a.chosenLabel) : null;
-      if(sb){ g.strokeStyle = a.result==="Correct" ? "#1f9d55" : "#d33"; g.lineWidth = 3; g.beginPath(); g.arc(sb.cx*k, sb.cy*k, sb.r*k+2, 0, Math.PI*2); g.stroke(); }
+      if(sb){ g.strokeStyle = mark(a); g.lineWidth = 3; g.beginPath(); g.arc(sb.cx*k, sb.cy*k, sb.r*k+2, 0, Math.PI*2); g.stroke(); }
       if(!a?.chosenLabel){ g.fillStyle = "#d33"; g.font = `bold ${Math.max(10, it.rowH*k*0.4)}px sans-serif`; g.fillText("blank", (it.bubbles[it.bubbles.length-1].cx+it.bubbles[0].r+1.5)*k, (it.y+it.rowH*0.7)*k); }
     } else if(a?.chosenLabel){
       const b = it.boxes[it.boxes.length-1];
-      g.fillStyle = a.result==="Correct" ? "#1f9d55" : "#d33";
+      g.fillStyle = mark(a);
       g.font = `bold ${Math.max(10, it.rowH*k*0.45)}px sans-serif`;
       g.fillText(a.chosenLabel, (b.x+b.w)*k - g.measureText(a.chosenLabel).width - 4, (b.y+b.h)*k - 4);
     }
@@ -8283,20 +8629,21 @@ function renderVerify(){
   const papers = physicalContests().slice().sort((a,b)=>LEVELS.indexOf(a.contestLevel)-LEVELS.indexOf(b.contestLevel) || (a.day-b.day) || (a.slot-b.slot));
   if(!papers.some(c=>c.id===vfContestId)){ vfContestId = papers[0]?.id || ""; vfOpen = null; }
   const c = contests.find(x=>x.id===vfContestId);
-  const centers = c ? Object.entries(studentSummary?.centersByCategory?.[c.contestLevel]||{}).sort((a,b)=>a[0].localeCompare(b[0])) : [];
+  const vRoster = c ? rosterOf(c) : "";
+  const centers = c ? Object.entries(studentSummaries[vRoster]?.centersByCategory?.[c.contestLevel]||{}).sort((a,b)=>a[0].localeCompare(b[0])) : [];
   main.innerHTML = `
     <div class="re-head">
       <div class="re-head-row"><h1 style="margin:0; font-size:18px;">Verify Responses</h1><button class="btn small" id="vf-refresh" title="Reload">↻</button></div>
       ${papers.length ? `<div class="re-pickers">
-        <select id="vf-paper">${papers.map(p=>`<option value="${p.id}" ${p.id===vfContestId?"selected":""}>${escapeHtml(contestPaperLabel(p))}</option>`).join("")}</select>
+        <select id="vf-paper">${(()=>{ const gs = Array.from(new Set(papers.map(paperRoundGroup))); const o = p=>`<option value="${p.id}" ${p.id===vfContestId?"selected":""}>${escapeHtml(p.contestLevel ? `${p.contestLevel} · Day ${p.day} · Slot ${p.slot}` : p.name)}</option>`; return gs.length>1 ? gs.map(g=>`<optgroup label="${escapeHtml(g)}">${papers.filter(p=>paperRoundGroup(p)===g).map(o).join("")}</optgroup>`).join("") : papers.map(o).join(""); })()}</select>
         <select id="vf-center"><option value="">All centres</option>${centers.map(([k,n])=>`<option value="${escapeHtml(k)}" ${k===vfCenter?"selected":""}>${escapeHtml(k)} (${n})</option>`).join("")}</select>
       </div>` : ""}
     </div>
     ${papers.length===0 ? emptyState("No paper is marked as held physically yet.") : `<div id="vf-body">${loadingState("Loading entries…")}</div>`}`;
   document.getElementById("vf-paper")?.addEventListener("change", e=>{ vfContestId = e.target.value; vfOpen = null; stopVfSubs(); try{ localStorage.setItem("pmcqb-vf-contest", vfContestId); }catch(_){} renderVerify(); });
   document.getElementById("vf-center")?.addEventListener("change", e=>{ vfCenter = e.target.value; vfOpen = null; stopVfSubs(); try{ localStorage.setItem("pmcqb-vf-center", vfCenter); }catch(_){} renderVerify(); });
-  document.getElementById("vf-refresh").addEventListener("click", ()=>{ stopVfSubs(); studentSummary = null; loadStudentSummary(true).then(()=>renderVerify()); });
-  if(!studentSummary) loadStudentSummary().then(()=>{ if(currentTab==="verify") renderVerify(); });
+  document.getElementById("vf-refresh").addEventListener("click", ()=>{ stopVfSubs(); loadStudentSummary(vRoster, true).then(()=>renderVerify()); });
+  if(c && !studentSummaries[vRoster]) loadStudentSummary(vRoster).then(()=>{ if(currentTab==="verify") renderVerify(); });
   if(!c) return;
   if(!(vfUnsub && vfFor===c.id+"|"+vfCenter)){
     stopVfSubs(); vfFor = c.id+"|"+vfCenter; vfSubs = new Map();
@@ -8325,7 +8672,7 @@ function renderVfList(c){
       list.slice(0,150).map(s=>`<button type="button" class="re-card" data-vf-open="${escapeHtml(s.formB)}">
         <div class="re-card-main"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span>
           <div class="hint">${escapeHtml([s.center, `entered by ${s.updatedByName||"—"}`].filter(Boolean).join(" · "))}${s.verifyStatus==="issue"&&s.verifyNote?` · <span style="color:var(--red);">${escapeHtml(s.verifyNote)}</span>`:""}</div></div>
-        <div class="re-card-status"><span class="pill">${s.score??0}/${s.totalQuestions??"?"}</span></div>
+        <div class="re-card-status">${s.rollNo?`<span class="pill mono">#${s.rollNo}</span>`:""}${canManageContests?` <span class="pill">${s.score??0}/${s.totalQuestions??"?"}</span>`:""}</div>
       </button>`).join("")}</div>`;
   body.querySelectorAll("[data-vf-tab]").forEach(b=>b.addEventListener("click", ()=>{ vfTab = b.dataset.vfTab; renderVfList(c); }));
   const search = document.getElementById("vf-search");
@@ -8346,13 +8693,15 @@ async function openVfItem(c, formB){
       <div class="re-entry-top">
         <button class="btn small ghost" id="vf-back">←</button>
         <div style="flex:1; min-width:0;"><b>${escapeHtml(sub.name||"—")}</b> <span class="mono hint">${escapeHtml(formB)}</span>
-          <div class="hint">${escapeHtml([sub.center, `entered by ${sub.updatedByName||"—"}`, `${sub.score??0}/${sub.totalQuestions??"?"}`].filter(Boolean).join(" · "))}${pos>=0?` · ${pos+1} of ${pending.length} to check`:""}</div></div>
+          <div class="hint">${escapeHtml([sub.rollNo?`Roll ${sub.rollNo}`:"", sub.center, `entered by ${sub.updatedByName||"—"}`, canManageContests?`${sub.score??0}/${sub.totalQuestions??"?"}`:""].filter(Boolean).join(" · "))}${pos>=0?` · ${pos+1} of ${pending.length} to check`:""}</div></div>
       </div>
       ${sub.verifyStatus==="issue" ? `<div class="callout warn" style="margin-top:8px;">Marked "needs fixing" by ${escapeHtml(sub.verifiedByName||"—")}: ${escapeHtml(sub.verifyNote||"")}</div>` : sub.verifyStatus==="ok" ? `<div class="callout" style="margin-top:8px;">Verified by ${escapeHtml(sub.verifiedByName||"—")} on ${fmtDate(sub.verifiedAt)}.</div>` : ""}
-      <p class="hint" style="margin:8px 0 4px;">Compare each mark with the sheet: green = saved and correct, red = saved and wrong, "blank" = saved as left blank, dashed blue = the right answer.</p>
+      <p class="hint" style="margin:8px 0 4px;">${canManageContests ? `Compare each mark with the sheet: green = saved and correct, red = saved and wrong, "blank" = saved as left blank, dashed blue = the right answer.` : `Compare each blue circle (the saved answer) and "blank" with what the student marked on the sheet.`} If something is wrong, fix it yourself (✎) or send it back to the entry team.</p>
       <div id="vf-sheet" style="border:1px solid var(--border); border-radius:8px; background:#fff; overflow:auto;">${loadingState("Loading the scanned sheet…")}</div>
-      <div class="re-entry-bottom">
-        <button class="btn" id="vf-issue" style="color:var(--red); flex:1; justify-content:center;">✗ Needs fixing</button>
+      <div id="vf-fix"></div>
+      <div class="re-entry-bottom" id="vf-actions">
+        <button class="btn" id="vf-issue" style="color:var(--red); flex:1; justify-content:center;" title="Send back to the entry team">✗ Send back</button>
+        <button class="btn" id="vf-edit" style="flex:1; justify-content:center;" title="Correct the saved answers yourself">✎ Fix it</button>
         <button class="btn primary" id="vf-ok" style="flex:2; justify-content:center;">✓ Correct${pos>=0 && pending.length>1?" — next":""}</button>
       </div>
     </div>`;
@@ -8364,10 +8713,14 @@ async function openVfItem(c, formB){
       await updateDoc(doc(db,"examSubmissions",sub.id), {verifyStatus:status, verifyNote:note||"", verifiedBy:currentUser.email, verifiedByName:currentUser.displayName||currentUser.email, verifiedAt:new Date().toISOString()});
       if(status!=="ok") logActivity("response_sent_back", `Sent back ${sub.name||formB} (${formB}) on "${c.name}": ${note}`, c.id);
       const local = vfSubs.get(formB); if(local){ local.verifyStatus = status; local.verifyNote = note||""; }
-      const next = pending.find((s,i)=>i>pos && vfStatusOf(vfSubs.get(s.formB)||s)==="pending") || pending.find(s=>s.formB!==formB && vfStatusOf(vfSubs.get(s.formB)||s)==="pending");
-      if(next) openVfItem(c, next.formB); else { vfOpen = null; toast("All entries here are checked ✓"); renderVfList(c); }
+      goNext();
     }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); btns.forEach(b=>b && (b.disabled = false)); }
   };
+  const goNext = ()=>{
+    const next = pending.find((s,i)=>i>pos && vfStatusOf(vfSubs.get(s.formB)||s)==="pending") || pending.find(s=>s.formB!==formB && vfStatusOf(vfSubs.get(s.formB)||s)==="pending");
+    if(next) openVfItem(c, next.formB); else { vfOpen = null; toast("All entries here are checked ✓"); renderVfList(c); }
+  };
+  document.getElementById("vf-edit").addEventListener("click", ()=>openVfFix(c, sub, goNext));
   document.getElementById("vf-ok").addEventListener("click", ()=>setStatus("ok", ""));
   document.getElementById("vf-issue").addEventListener("click", ()=>{
     const root = document.getElementById("confirm-root");
@@ -8395,12 +8748,79 @@ async function openVfItem(c, formB){
     img.onload = ()=>{
       const cv = document.createElement("canvas"); cv.width = img.width; cv.height = img.height; cv.style.width = "100%"; cv.style.display = "block";
       const g = cv.getContext("2d"); g.drawImage(img, 0, 0);
-      drawSavedAnswersOnSheet(g, c, new Map((sub.answers||[]).map(a=>[a.questionId, a])), img.width/RS.W);
+      drawSavedAnswersOnSheet(g, c, new Map((sub.answers||[]).map(a=>[a.questionId, a])), img.width/RS.W, canManageContests);
       box.innerHTML = ""; box.appendChild(cv);
       if(proof.photo){ const a = document.createElement("button"); a.className = "btn small"; a.textContent = "Show original photo"; a.style.margin = "6px"; a.onclick = ()=>{ const w = window.open(""); if(w){ const im = w.document.createElement("img"); im.src = proof.photo; im.style.maxWidth = "100%"; w.document.body.appendChild(im); } }; box.appendChild(a); }
     };
     img.src = proof.sheet;
   }catch(err){ console.error(err); const box = document.getElementById("vf-sheet"); if(box) box.innerHTML = `<div class="callout warn" style="margin:8px;">Couldn't load the scan (${escapeHtml(err.code||err.message)}).</div>`; }
+}
+// Reviewer fixes the saved answers directly (Dec 2026: "reviewer can
+// correct himself or send it back -- both options"). The corrected answers
+// are re-marked, saved, and the entry is marked verified with a note of
+// what changed. A transaction refuses if the entry changed meanwhile.
+function openVfFix(c, sub, onDone){
+  const box = document.getElementById("vf-fix");
+  if(!box) return;
+  const qs = paperQuestions(c);
+  const ansBy = new Map((sub.answers||[]).map(a=>[a.questionId, a]));
+  const orig = qs.map(q=>{ const v = ansBy.get(q.id)?.chosenLabel || ""; return answerTypeOf(q)==="numeric_multi" ? answerPartsOf(q).map((_,k)=>(v ? v.split(" | ") : [])[k]||"") : v; });
+  const draft = orig.map(v=>Array.isArray(v) ? v.slice() : v);
+  const same = (a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const nOpt = Math.max(2, ...qs.filter(isMcq).map(q=>getQuestionOptions(q).length));
+  const row = i=>{
+    const q = qs[i], v = draft[i], changed = !same(v, orig[i]);
+    let inner;
+    if(isMcq(q)) inner = Array.from({length:Math.max(getQuestionOptions(q).length, typeof v==="string"&&/^[A-Z]$/.test(v) ? v.charCodeAt(0)-64 : 0)}, (_,k)=>String.fromCharCode(65+k)).map(L=>`<button type="button" class="btn small re-opt ${v===L?"sel":""}" data-vfx="${i}|${L}">${L}</button>`).join("") + `<button type="button" class="btn small re-opt re-blank ${!v?"sel":""}" data-vfx="${i}|">—</button>`;
+    else inner = answerPartsOf(q).map((p,k)=>`<input type="text" class="mono" data-vfx-t="${i}|${k}" value="${escapeHtml(Array.isArray(v) ? (v[k]||"") : (v||""))}" placeholder="blank" style="width:130px;" autocomplete="off" />`).join(" ");
+    return `<div class="re-row ${changed?"flagged":""}" data-vfx-row="${i}"><span class="mono re-qn">Q${i+1}</span><div class="re-opts">${inner}</div>${changed?`<span class="re-flag">was ${escapeHtml(Array.isArray(orig[i])?orig[i].join(" | "):(orig[i]||"blank"))}</span>`:""}</div>`;
+  };
+  const wire = el=>{
+    el.querySelectorAll("[data-vfx]").forEach(b=>b.addEventListener("click", ()=>{ const [i, L] = b.dataset.vfx.split("|"); draft[+i] = L; redrawRow(+i); }));
+    el.querySelectorAll("[data-vfx-t]").forEach(inp=>inp.addEventListener("change", ()=>{ const [i, k] = inp.dataset.vfxT.split("|").map(Number); if(answerTypeOf(qs[i])==="numeric_multi") draft[i][k] = inp.value.trim(); else draft[i] = inp.value.trim(); redrawRow(i); }));
+  };
+  const redrawRow = i=>{ const r = box.querySelector(`[data-vfx-row="${i}"]`); if(!r) return; r.outerHTML = row(i); wire(box.querySelector(`[data-vfx-row="${i}"]`)); updCount(); };
+  const changes = ()=>qs.map((q,i)=>same(draft[i], orig[i]) ? null : `Q${i+1} ${Array.isArray(orig[i])?orig[i].join("|"):(orig[i]||"blank")}→${Array.isArray(draft[i])?draft[i].join("|"):(draft[i]||"blank")}`).filter(Boolean);
+  const updCount = ()=>{ const n = changes().length; const b = document.getElementById("vfx-save"); if(b){ b.disabled = !n; b.textContent = n ? `Save ${n} correction(s) & mark verified` : "No changes yet"; } };
+  document.getElementById("vf-actions").hidden = true;
+  box.innerHTML = `<div class="cd-card" style="margin-top:8px;">
+    <div class="cd-card-title">Fix the saved answers <span class="hint" style="font-weight:400;">(tap the letter the student actually marked; — = left blank)</span></div>
+    <div id="vfx-grid">${qs.map((_,i)=>row(i)).join("")}</div>
+    <div style="display:flex; gap:8px; margin-top:10px;">
+      <button class="btn ghost" id="vfx-cancel" style="flex:1; justify-content:center;">Cancel</button>
+      <button class="btn primary" id="vfx-save" style="flex:2; justify-content:center;" disabled>No changes yet</button>
+    </div></div>`;
+  wire(box);
+  box.scrollIntoView({block:"start", behavior:"smooth"});
+  document.getElementById("vfx-cancel").addEventListener("click", ()=>{ box.innerHTML = ""; document.getElementById("vf-actions").hidden = false; });
+  document.getElementById("vfx-save").addEventListener("click", async ()=>{
+    const btn = document.getElementById("vfx-save"); btn.disabled = true; btn.textContent = "Saving…";
+    const list = changes();
+    const graded = qs.map((q,i)=>gradeResponse(q, draft[i]));
+    const answers = qs.map((q,i)=>{ const old = ansBy.get(q.id)||{}; return {...old, questionId:q.id, ...graded[i]}; });
+    const score = answers.reduce((t,a)=>t+(a.score||0), 0), total = qs.length;
+    const now = new Date().toISOString(), by = currentUser.email, byName = currentUser.displayName || currentUser.email;
+    const note = `Corrected by reviewer: ${list.join(", ")}`;
+    try{
+      const r = await runTransaction(db, async tx=>{
+        const ref = doc(db,"examSubmissions",sub.id);
+        const snap = await tx.get(ref);
+        if(!snap.exists()) return {gone:true};
+        const cur = snap.data();
+        if((cur.updatedAt||null)!==(sub.updatedAt||null)) return {conflict:cur};
+        tx.update(ref, {answers, score, scorePercentage: total ? Math.round(score/total*1000)/10 : 0, completelyFilled: answers.every(a=>a.chosenLabel!==""),
+          updatedBy:by, updatedByName:byName, updatedAt:now, entryHistory:[...(cur.entryHistory||[]).slice(-9), {by, byName, at:now, score, kind:"reviewer_fix", note}],
+          verifyStatus:"ok", verifyNote:note, verifiedBy:by, verifiedByName:byName, verifiedAt:now});
+        return {ok:true};
+      });
+      if(r.gone){ toast("This entry no longer exists"); return; }
+      if(r.conflict){ toast(`${r.conflict.updatedByName||"Someone"} changed this entry meanwhile — reopen it`); vfOpen = null; renderVfList(c); return; }
+      logActivity("response_corrected", `Reviewer corrected ${sub.name||sub.formB} (${sub.formB}) on "${c.name}": ${list.join(", ")}`, c.id);
+      const local = vfSubs.get(sub.formB); if(local){ Object.assign(local, {answers, score, updatedAt:now, verifyStatus:"ok", verifyNote:note}); }
+      toast(`Saved ${list.length} correction(s) ✓`);
+      onDone();
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); btn.disabled = false; updCount(); }
+  });
 }
 async function openScanProof(contestId, formB){
   const c = contests.find(x=>x.id===contestId);
@@ -8446,7 +8866,7 @@ async function openScanProof(contestId, formB){
     const g = cv.getContext("2d");
     g.drawImage(img, 0, 0);
     if(!c) return;
-    drawSavedAnswersOnSheet(g, c, ansBy, img.width/RS.W);
+    drawSavedAnswersOnSheet(g, c, ansBy, img.width/RS.W, canManageContests);
   };
   img.src = proof.sheet;
   if(proof.photo) photoImg.src = proof.photo;
@@ -8504,8 +8924,19 @@ function makeScanProof(res, photoCanvas){
 }
 async function scanFromCanvas(c, cv){
   const work = scaledCanvas(cv, 2000);
-  const res = await readResponseSheetPixels(c, canvasToGray(work), work.width, work.height, true);
+  const gray = canvasToGray(work);
+  const sols = detectSheetCorners(gray, work.width, work.height, {all:true}) || [];
+  // QR first: it says which student AND which paper this sheet is for, so
+  // the right paper's layout is used even if another paper is selected.
+  const qr = await readSheetQr(cv, work, sols);
+  let cc = c;
+  if(qr && qr.contestCode!==contestQrCode(c.id)){
+    const other = qr.contestId && contests.find(x=>x.id===qr.contestId);
+    if(other && isContestPhysical(other) && !isContestArchived(other)) cc = other; else qr.otherPaper = true;
+  }
+  const res = await readResponseSheetPixels(cc, gray, work.width, work.height, true, sols);
   res.proof = makeScanProof(res, cv);
+  res.qr = qr; res.contest = cc;
   return res;
 }
 const SCAN_HELP = "Couldn't find the sheet. Make sure all four black corner squares are inside the photo (step back a little), the sheet lies flat, and the light is even. Angle and rotation don't matter.";
@@ -8516,9 +8947,11 @@ async function scanResponseSheet(c, file){
   try{
     const bmp = await createImageBitmap(file, {imageOrientation:"from-image"}).catch(()=>createImageBitmap(file));
     const cv = scaledCanvas(bmp, 2600);
-    applyScanResult(c, await scanFromCanvas(c, cv));
+    const res = await scanFromCanvas(c, cv);
+    status.innerHTML = "";
+    await handleScanResult(c, res);
   }catch(err){
-    console.error(err);
+    if(err.message==="NO_MARKERS") console.warn("sheet not found in photo"); else console.error(err);
     status.innerHTML = `<div class="callout warn">${err.message==="NO_MARKERS" ? SCAN_HELP
       : "Couldn't read this photo ("+escapeHtml(err.message||"error")+"). Try again, or enter the answers by hand."}</div>`;
   }
@@ -8530,8 +8963,24 @@ async function scanResponseSheet(c, file){
    video. Once the outline has held still for 4 frames in a row (~0.7 s) a
    full-resolution frame is read with the complete checks. If that read is
    refused (blur, a corner just out of view), it keeps looking. */
+/* The camera stream is kept open for 90 s after the scanner closes, so the
+   next sheet starts instantly (opening a phone camera can take seconds).
+   It is stopped when you leave Response Entry or the page is hidden. */
+let camKeep = {stream:null, timer:null};
+function stopCamStream(){ clearTimeout(camKeep.timer); camKeep.stream?.getTracks().forEach(t=>t.stop()); camKeep.stream = null; }
+function releaseCamStream(){ clearTimeout(camKeep.timer); camKeep.timer = setTimeout(stopCamStream, 90000); }
+async function getCamStream(){
+  clearTimeout(camKeep.timer);
+  if(camKeep.stream && camKeep.stream.getVideoTracks().some(t=>t.readyState==="live")) return camKeep.stream;
+  camKeep.stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}, width:{ideal:1920}, height:{ideal:1080}}, audio:false});
+  const track = camKeep.stream.getVideoTracks()[0];
+  try{ const caps = track.getCapabilities?.(); if(caps?.focusMode?.includes("continuous")) await track.applyConstraints({advanced:[{focusMode:"continuous"}]}); }catch(_){}
+  return camKeep.stream;
+}
+document.addEventListener("visibilitychange", ()=>{ if(document.hidden) stopCamStream(); });
 function openLiveScanner(c){
-  if(!navigator.mediaDevices?.getUserMedia){ toast("This browser can't open the camera here — use Upload photo"); return; }
+  if(!navigator.mediaDevices?.getUserMedia){ toast("This browser can't open the camera here — use Photo"); return; }
+  preloadScanLibs();
   const root = document.getElementById("confirm-root");
   root.innerHTML = `
     <div class="cam-ov" id="cam-ov">
@@ -8541,7 +8990,7 @@ function openLiveScanner(c){
         <div class="cam-btns">
           <button class="btn small" id="cam-close">Close</button>
           <button class="btn small" id="cam-shot">Capture now</button>
-          <label class="btn small" style="cursor:pointer;">Upload photo<input type="file" accept="image/*" id="cam-file" hidden /></label>
+          <label class="btn small" style="cursor:pointer;">Photo<input type="file" accept="image/*" id="cam-file" hidden /></label>
         </div>
       </div>
     </div>`;
@@ -8550,7 +8999,8 @@ function openLiveScanner(c){
   const st = {stream:null, stopped:false, busy:false, stable:0, last:null, timer:null, misses:0};
   const close = ()=>{
     st.stopped = true; clearTimeout(st.timer);
-    st.stream?.getTracks().forEach(t=>t.stop());
+    try{ video.srcObject = null; }catch(_){}
+    releaseCamStream();
     if(document.getElementById("cam-ov")) root.innerHTML = "";
   };
   document.getElementById("cam-close").addEventListener("click", close);
@@ -8574,24 +9024,22 @@ function openLiveScanner(c){
     st.busy = true;
     msg(manual ? "Reading this frame…" : "Got it — reading the sheet…");
     try{
-      // Prefer a real full-resolution photo from the camera (ImageCapture,
-      // Android Chrome); a video frame is often only 1080p, which makes
-      // small bubbles harder to read. Fall back to the video frame.
+      // A 1080p video frame is sharp enough for the bubbles and the QR. Only
+      // when the camera gives a small stream is a full photo taken instead
+      // (that can take a few seconds on some phones).
       let res = null;
       const track = st.stream?.getVideoTracks?.()[0];
-      if(window.ImageCapture && track){
+      if(video.videoHeight && Math.min(video.videoWidth, video.videoHeight)<1000 && window.ImageCapture && track){
         try{
-          msg("Got it — taking a sharp photo…");
-          const blob = await withTimeout(new ImageCapture(track).takePhoto(), 4000);
-          const bmp = await createImageBitmap(blob);
-          res = await scanFromCanvas(c, scaledCanvas(bmp, 2600));
+          const blob = await withTimeout(new ImageCapture(track).takePhoto(), 2500);
+          res = await scanFromCanvas(c, scaledCanvas(await createImageBitmap(blob), 2600));
         }catch(e){ console.warn("full-res photo not used:", e?.message||e); res = null; }
       }
       if(!res) res = await scanFromCanvas(c, scaledCanvas(video, 3000));
       if(st.stopped) return;
       try{ navigator.vibrate?.(60); }catch(_){}
       close();
-      applyScanResult(c, res);
+      await handleScanResult(c, res);
     }catch(err){
       console.warn(err);
       st.busy = false; st.stable = 0;
@@ -8601,38 +9049,40 @@ function openLiveScanner(c){
   document.getElementById("cam-shot").addEventListener("click", ()=>capture(true));
   const tick = ()=>{
     if(st.stopped) return;
-    st.timer = setTimeout(tick, 180);
+    st.timer = setTimeout(tick, 120);
     if(st.busy || !video.videoWidth) return;
-    const sw = Math.min(1, 640/Math.max(video.videoWidth, video.videoHeight));
+    const sw = Math.min(1, 560/Math.max(video.videoWidth, video.videoHeight));
     small.width = Math.round(video.videoWidth*sw); small.height = Math.round(video.videoHeight*sw);
     small.getContext("2d", {willReadFrequently:true}).drawImage(video, 0, 0, small.width, small.height);
     let det = null;
-    try{ det = detectSheetCorners(canvasToGray(small), small.width, small.height, {fast:true, maxSide:640}); }catch(e){ console.warn(e); }
+    try{ det = detectSheetCorners(canvasToGray(small), small.width, small.height, {fast:true, maxSide:560}); }catch(e){ console.warn(e); }
     if(!det){
       st.stable = 0; st.last = null; st.misses++;
       drawOutline(null, sw);
-      if(st.misses>3) msg("Point the camera at the whole sheet — all four black corner squares must be visible.");
+      if(st.misses>4) msg("Point the camera at the whole sheet — all four black corner squares must be visible.");
       return;
     }
     st.misses = 0;
     const diag = Math.hypot(small.width, small.height);
     const moved = st.last ? Math.max(...det.quad.map((p,i)=>Math.hypot(p.x-st.last[i].x, p.y-st.last[i].y)))/diag : 1;
-    st.stable = moved<0.02 ? st.stable+1 : 1;
+    st.stable = moved<0.025 ? st.stable+1 : 1;
     st.last = det.quad;
-    const need = 4;
+    const need = 3;
     drawOutline(det.quad, sw, st.stable>=need ? "rgba(31,157,85,1)" : "rgba(255,196,0,1)", Math.min(1, st.stable/need));
     if(st.stable>=need) capture(false);
     else msg("Sheet found — hold still…");
   };
-  navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}, width:{ideal:2560}, height:{ideal:1440}}, audio:false})
+  getCamStream()
     .then(stream=>{
-      if(st.stopped){ stream.getTracks().forEach(t=>t.stop()); return; }
+      if(st.stopped){ releaseCamStream(); return; }
       st.stream = stream; video.srcObject = stream;
-      return video.play().then(()=>{ msg("Point the camera at the sheet. It captures by itself."); tick(); });
+      const go = ()=>{ msg("Point the camera at the sheet. It captures by itself."); tick(); };
+      return video.play().then(go, go);
     })
     .catch(err=>{
       console.error(err);
-      msg(err.name==="NotAllowedError" ? "Camera permission was refused. Allow the camera for this site in your browser settings, or use Upload photo." : "Couldn't open the camera ("+(err.name||err.message)+"). Use Upload photo instead.");
+      camKeep.stream = null;
+      msg(err.name==="NotAllowedError" ? "Camera permission was refused. Allow the camera for this site in your browser settings, or use Photo." : "Couldn't open the camera ("+(err.name||err.message)+"). Use Photo instead.");
     });
 }
 // Pure pixel → answers step (no DOM), kept separate so it can be tested on
@@ -8669,8 +9119,8 @@ function layoutFit(warped, layout){
 const RS_FIT_MIN = 0.8;
 // Every confirmed way of reading the photo, best first (used by the
 // scanner and by the live camera before it locks).
-function sheetSolutions(c, gray, W, H){
-  const sols = detectSheetCorners(gray, W, H, {all:true}) || [];
+function sheetSolutions(c, gray, W, H, solsIn){
+  const sols = solsIn ? solsIn.slice() : (detectSheetCorners(gray, W, H, {all:true}) || []);
   const old = findSheetMarkers(gray, W, H);
   const oldH = old ? homography(RS_MARKER_CENTERS, old) : null;
   if(oldH && sheetMarkersOk(gray, W, H, oldH)) sols.push({corners: old, Hm: oldH, sc: 0});
@@ -8684,8 +9134,8 @@ function sheetSolutions(c, gray, W, H){
   }
   return best && best.fit>=RS_FIT_MIN ? best : null;
 }
-async function readResponseSheetPixels(c, gray, W, H, withOcr){
-  const sol = sheetSolutions(c, gray, W, H);
+async function readResponseSheetPixels(c, gray, W, H, withOcr, sols){
+  const sol = sheetSolutions(c, gray, W, H, sols);
   if(!sol) throw new Error("NO_MARKERS");
   const Hm = sol.Hm, corners = sol.corners;
   const warped = warpSheet(gray, W, H, Hm, 6);
@@ -8753,16 +9203,99 @@ function scanOverlayDataUrl(res){
   layout.items.forEach(it=>{ if(flags[it.i]){ ctx.strokeStyle = "#e08a00"; ctx.lineWidth = 2; ctx.strokeRect(it.x*k, it.y*k, (layout.colW)*k, it.rowH*k); } });
   return cv.toDataURL("image/jpeg", 0.8);
 }
-function applyScanResult(c, res){
+function setScanDraft(c, res){
   const qs = paperQuestions(c);
   reDraft = qs.map((q,i)=>{
     const v = res.values[i];
     if(answerTypeOf(q)==="numeric_multi") return Array.isArray(v) ? v : answerPartsOf(q).map(()=>"");
     return v ?? "";
   });
-  reScan = {flags:{...res.flags}, crops:res.crops, overlay: scanOverlayDataUrl(res), read: qs.length, proof: res.proof||null};
+  reScan = {flags:{...res.flags}, crops:res.crops, overlay: scanOverlayDataUrl(res), read: qs.length, proof: res.proof||null, qrMatched: !!(res.qr?.formB && reStudent && res.qr.formB===reStudent.formB), qr: res.qr||null};
   reCursor = 0;
-  renderReEntry(c);
+}
+function applyScanResult(c, res){ setScanDraft(c, res); renderReEntry(c); }
+// After a sheet is read (camera or photo): the QR code says who it is; a
+// spare sheet or an unreadable QR asks for the roll number / Form B. Then
+// the student opens with the scanned answers filled in, ready to check.
+async function handleScanResult(c, res){
+  const cc = res.contest || c;
+  const qr = res.qr;
+  if(qr?.otherPaper) toast("This sheet's QR code is for a paper that isn't open for entry here — read it with the selected paper. Check it's the right paper.");
+  if(reStudent && reContestId===cc.id){
+    if(!qr?.formB || qr.formB===reStudent.formB){ applyScanResult(cc, res); return; }
+    const s = await findStudentForScan(cc, qr.formB);
+    const ok = await confirmDialog(`This sheet's QR code belongs to ${s ? `${s.name||""}${s.rollNo?` (roll ${s.rollNo})`:""}` : `Form B ${qr.formB}`}, not ${reStudent.name||reStudent.formB}. Open that student with this sheet instead?`);
+    if(!ok){ toast("Scan not used"); return; }
+    openStudentWithScan(cc, s || {formB:qr.formB, name:"", category:cc.contestLevel, rollNo:qr.roll, adHoc:true}, await existingEntryFor(cc, qr.formB), res);
+    return;
+  }
+  if(qr?.formB){
+    const s = await findStudentForScan(cc, qr.formB);
+    const existing = await existingEntryFor(cc, qr.formB);
+    if(!s){ toast("QR read, but this Form B isn't on this round's list — enter the name"); openAdHocStudentPopup(cc, {formB:qr.formB}, res); return; }
+    openStudentWithScan(cc, s, existing, res);
+    return;
+  }
+  openWhoIsThisPopup(cc, res);
+}
+function headerCropDataUrl(res){
+  const {warped} = res, PX = warped.PX, h = Math.round(57*PX);
+  const t = document.createElement("canvas"); t.width = warped.w; t.height = h;
+  const g = t.getContext("2d"), im = g.createImageData(warped.w, h);
+  for(let i=0;i<warped.w*h;i++){ const o = i*4; im.data[o]=im.data[o+1]=im.data[o+2]=warped.data[i]; im.data[o+3]=255; }
+  g.putImageData(im, 0, 0);
+  return scaledCanvas(t, 900).toDataURL("image/jpeg", 0.8);
+}
+// Spare sheet / QR not readable: "who wrote this?" by roll number, Form B
+// or name. Roll numbers are short (1..N), so this is a few taps.
+function openWhoIsThisPopup(c, res){
+  const qr = res.qr;
+  const root = document.getElementById("confirm-root");
+  let hits = [];
+  root.innerHTML = `
+    <div class="overlay" style="z-index:210;"><div class="gate-card" style="width:min(480px,94vw); text-align:left; max-height:90vh; overflow:auto;">
+      <h2 style="margin-top:0; font-size:16px;">Who wrote this sheet?</h2>
+      <p class="hint" style="margin:0 0 6px;">${qr?.spare ? `This is <b>spare sheet ${escapeHtml(String(qr.spareNo||""))}</b> — it has no name in its QR code.` : "The QR code couldn't be read (or it's a sheet without one)."} Read the roll number, Form B or name written at the top:</p>
+      <img src="${headerCropDataUrl(res)}" alt="Top of the scanned sheet" style="width:100%; border:1px solid var(--border); border-radius:6px; background:#fff;" />
+      <input type="search" id="who-q" placeholder="Roll no, Form B or name" autocomplete="off" style="width:100%; margin-top:8px; font-size:16px;" />
+      <div id="who-hits" style="margin-top:6px;"></div>
+      <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
+        <button class="btn ghost" id="who-cancel" style="flex:1; justify-content:center;">Discard scan</button>
+        <button class="btn" id="who-adhoc" style="flex:2; justify-content:center;">Not on the list — enter details</button>
+      </div>
+    </div></div>`;
+  const close = ()=>{ root.innerHTML = ""; };
+  const pick = async s=>{ close(); openStudentWithScan(c, s, await existingEntryFor(c, s.formB), res); };
+  const draw = (note)=>{
+    const box = document.getElementById("who-hits"); if(!box) return;
+    box.innerHTML = (note ? `<div class="hint" style="margin:4px 2px;">${note}</div>` : "") + hits.slice(0,8).map((s,i)=>`<button type="button" class="re-card" data-who="${i}">${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}<div class="re-card-main"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span><div class="hint">${escapeHtml([s.fatherName?"s/o "+s.fatherName:"", s.district, s.center].filter(Boolean).join(" · "))}</div></div><div class="re-card-status"><span class="pill">Use</span></div></button>`).join("");
+    box.querySelectorAll("[data-who]").forEach(b=>b.addEventListener("click", ()=>pick(hits[+b.dataset.who])));
+  };
+  let seq = 0;
+  const search = async ()=>{
+    const v = document.getElementById("who-q").value.trim(), my = ++seq;
+    const d = v.replace(/\D/g,"");
+    if(!v){ hits = []; draw(); return; }
+    if(/^[#\s\d]+$/.test(v) && d.length<=5){
+      const local = (reStudents||[]).filter(s=>+s.rollNo===+d);
+      hits = local; draw(local.length ? "" : "Looking up…");
+      if(!local.length){ const s = await findStudentByRoll(c, +d); if(my!==seq) return; hits = s ? [s] : []; draw(s ? (s.category && s.category!==c.contestLevel ? `⚠ Roll ${d} is listed for ${escapeHtml(s.category)}, not ${escapeHtml(c.contestLevel)}.` : "") : `No roll number ${d} in this round.`); }
+      return;
+    }
+    if(/^[\d\s-]+$/.test(v) && d.length>=5){
+      hits = (reStudents||[]).filter(s=>String(s.formB).includes(d)); draw(hits.length ? "" : (d.length===13 ? "Looking up…" : "Type all 13 digits of the Form B"));
+      if(!hits.length && d.length===13){ const s = await findStudentForScan(c, d); if(my!==seq) return; hits = s ? [s] : []; draw(s ? "" : "This Form B isn't on the list — use \"Not on the list\"."); }
+      return;
+    }
+    const q = v.toLowerCase();
+    hits = (reStudents||[]).filter(s=>[s.name, s.fatherName].some(x=>String(x||"").toLowerCase().includes(q)));
+    draw(hits.length ? "" : `No name matches at ${escapeHtml(reCenter||"this paper")}. Try the roll number or Form B.`);
+  };
+  document.getElementById("who-q").addEventListener("input", search);
+  document.getElementById("who-q").addEventListener("keydown", e=>{ if(e.key==="Enter" && hits.length===1){ e.preventDefault(); pick(hits[0]); } });
+  document.getElementById("who-cancel").addEventListener("click", ()=>{ close(); toast("Scan discarded"); });
+  document.getElementById("who-adhoc").addEventListener("click", ()=>{ const d = document.getElementById("who-q").value.replace(/\D/g,""); close(); openAdHocStudentPopup(c, {formB: d.length===13 ? d : ""}, res); });
+  setTimeout(()=>document.getElementById("who-q")?.focus(), 50);
 }
 function renderReScanStatus(){
   const status = document.getElementById("re-scan-status");
@@ -8772,7 +9305,7 @@ function renderReScanStatus(){
     <div class="callout ${n?"warn":""}" style="display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap;">
       <img src="${reScan.overlay}" alt="Scanned sheet with detected answers circled" class="re-overlay" id="re-overlay-img" title="Click to enlarge" />
       <div style="flex:1; min-width:200px;">
-        <b>Scanned ${reScan.read} answers.</b> Green circles show the bubbles read as filled.
+        <b>Scanned ${reScan.read} answers.</b>${reScan.qrMatched ? " ✓ QR code matches this student." : reScan.qr?.spare ? " (Spare sheet.)" : ""} Green circles show the bubbles read as filled.
         ${n ? `<br><b>${n} row(s) highlighted in orange need checking</b> against the paper (two marks, faint marks, and every handwritten answer). Fix any mistakes below, then Review &amp; save.` : `<br>Nothing looked uncertain — still glance over the answers before saving.`}
         <br><span class="hint">When you save, the flattened sheet and the photo are kept with the answers as proof (admins can view them in the Contest Dashboard).</span>
       </div>
