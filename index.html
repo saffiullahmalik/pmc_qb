@@ -530,6 +530,17 @@
   .re-roll{ display:inline-flex; align-items:center; justify-content:center; min-width:34px; height:26px; padding:0 6px; border-radius:7px; background:var(--accent); color:#fff; font-weight:700; font-size:13px; flex:0 0 auto; }
   .re-card .re-roll{ margin-right:8px; }
   .re-scan-main .btn{ min-height:52px; font-size:16px; }
+  .vf-split{ display:grid; grid-template-columns:minmax(0,1.35fr) minmax(330px,1fr); gap:10px; align-items:start; }
+  .vf-split #vf-sheet{ position:sticky; top:8px; max-height:calc(100vh - 24px); }
+  .vf-split #vf-fix{ max-height:calc(100vh - 24px); overflow:auto; }
+  .vf-split #vf-fix .cd-card{ margin-top:0 !important; }
+  .re-entry-bottom[hidden]{ display:none !important; }
+  .vf-split .vfx-bar{ position:sticky; bottom:0; background:var(--surface,#fff); padding:8px 0 4px; }
+  @media (max-width:760px){
+    .vf-split{ grid-template-columns:1fr; }
+    .vf-split #vf-sheet{ max-height:44vh; z-index:3; box-shadow:0 4px 10px rgba(0,0,0,.12); }
+    .vf-split #vf-fix{ max-height:none; overflow:visible; }
+  }
   @page rs{ size:A4; margin:0; }
   .rs-sheet{ position:relative; width:190mm; height:270mm; background:#fff; color:#000; font-family:'Public Sans',sans-serif; }
   .print-opt-item .k{ font-weight:700; width:20px; height:20px; border-radius:50%; background:#eef1ee; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; font-size:11px; }
@@ -8697,8 +8708,8 @@ async function openVfItem(c, formB){
       </div>
       ${sub.verifyStatus==="issue" ? `<div class="callout warn" style="margin-top:8px;">Marked "needs fixing" by ${escapeHtml(sub.verifiedByName||"—")}: ${escapeHtml(sub.verifyNote||"")}</div>` : sub.verifyStatus==="ok" ? `<div class="callout" style="margin-top:8px;">Verified by ${escapeHtml(sub.verifiedByName||"—")} on ${fmtDate(sub.verifiedAt)}.</div>` : ""}
       <p class="hint" style="margin:8px 0 4px;">${canManageContests ? `Compare each mark with the sheet: green = saved and correct, red = saved and wrong, "blank" = saved as left blank, dashed blue = the right answer.` : `Compare each blue circle (the saved answer) and "blank" with what the student marked on the sheet.`} If something is wrong, fix it yourself (✎) or send it back to the entry team.</p>
-      <div id="vf-sheet" style="border:1px solid var(--border); border-radius:8px; background:#fff; overflow:auto;">${loadingState("Loading the scanned sheet…")}</div>
-      <div id="vf-fix"></div>
+      <div id="vf-work"><div id="vf-sheet" style="border:1px solid var(--border); border-radius:8px; background:#fff; overflow:auto;">${loadingState("Loading the scanned sheet…")}</div>
+      <div id="vf-fix"></div></div>
       <div class="re-entry-bottom" id="vf-actions">
         <button class="btn" id="vf-issue" style="color:var(--red); flex:1; justify-content:center;" title="Send back to the entry team">✗ Send back</button>
         <button class="btn" id="vf-edit" style="flex:1; justify-content:center;" title="Correct the saved answers yourself">✎ Fix it</button>
@@ -8786,13 +8797,28 @@ function openVfFix(c, sub, onDone){
   box.innerHTML = `<div class="cd-card" style="margin-top:8px;">
     <div class="cd-card-title">Fix the saved answers <span class="hint" style="font-weight:400;">(tap the letter the student actually marked; — = left blank)</span></div>
     <div id="vfx-grid">${qs.map((_,i)=>row(i)).join("")}</div>
-    <div style="display:flex; gap:8px; margin-top:10px;">
+    <div class="vfx-bar" style="display:flex; gap:8px; margin-top:10px;">
       <button class="btn ghost" id="vfx-cancel" style="flex:1; justify-content:center;">Cancel</button>
       <button class="btn primary" id="vfx-save" style="flex:2; justify-content:center;" disabled>No changes yet</button>
     </div></div>`;
   wire(box);
-  box.scrollIntoView({block:"start", behavior:"smooth"});
-  document.getElementById("vfx-cancel").addEventListener("click", ()=>{ box.innerHTML = ""; document.getElementById("vf-actions").hidden = false; });
+  // Sheet and answers side by side (stacked with the sheet pinned on top on
+  // a phone); tapping a row scrolls the sheet to that question.
+  const work = document.getElementById("vf-work");
+  work?.classList.add("vf-split");
+  work?.scrollIntoView({block:"start", behavior:"smooth"});
+  const items = responseSheetLayout(c).items;
+  const showOnSheet = i=>{
+    const sheet = document.getElementById("vf-sheet"), cv = sheet?.querySelector("canvas"), it = items.find(x=>x.i===i);
+    if(!sheet || !cv || !it) return;
+    const k = cv.clientWidth/RS.W;
+    sheet.scrollTo({top: Math.max(0, cv.offsetTop + it.y*k - sheet.clientHeight/2 + it.rowH*k/2), left: Math.max(0, cv.offsetLeft + it.x*k - 20), behavior:"smooth"});
+    box.querySelectorAll(".re-row.current").forEach(r=>r.classList.remove("current"));
+    box.querySelector(`[data-vfx-row="${i}"]`)?.classList.add("current");
+  };
+  box.addEventListener("pointerdown", e=>{ const r = e.target.closest("[data-vfx-row]"); if(r) showOnSheet(+r.dataset.vfxRow); });
+  box.addEventListener("focusin", e=>{ const r = e.target.closest("[data-vfx-row]"); if(r) showOnSheet(+r.dataset.vfxRow); });
+  document.getElementById("vfx-cancel").addEventListener("click", ()=>{ box.innerHTML = ""; work?.classList.remove("vf-split"); document.getElementById("vf-actions").hidden = false; });
   document.getElementById("vfx-save").addEventListener("click", async ()=>{
     const btn = document.getElementById("vfx-save"); btn.disabled = true; btn.textContent = "Saving…";
     const list = changes();
