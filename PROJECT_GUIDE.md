@@ -206,3 +206,4 @@ This whole app is one file, `index.html`, with no build step — anyone with rep
 - **No answers or scores for the entry team.** Invigilators and response reviewers never see scores or the answer key, and can't print papers or sheets.
 - **Response reviewers can fix or send back.** In Verify Responses: **✓ Correct**, **✎ Fix it** (the sheet and the answers sit side by side — on a phone the sheet stays pinned at the top — and tapping a question scrolls the sheet to it; tap the right letters; the entry is re-marked and marked verified, with a note of what changed), or **✗ Send back** to the entry team.
 - **Already in VSS, many at once.** In the merit list, one click can mark all undecided flagged students of a category as Count or Don't count.
+- **Day and slot only when needed.** If a round has just one day and one slot, papers, sheets and menus show only the category (e.g. "PMC-6"), not "Day 1 · Slot 1".

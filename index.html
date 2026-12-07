@@ -4169,10 +4169,10 @@ function paperRoundGroup(c){
 async function renderAnswerKeyCanvas(c, qs){
   const node = document.createElement("div");
   node.style.cssText = "position:fixed; left:-9999px; top:0; width:800px; background:#fff; color:#161b19; padding:24px; font-family:'Public Sans',sans-serif;";
-  const heading = c.contestLevel ? `${c.contestLevel} · Day ${c.day} · Slot ${c.slot}` : "";
+  const heading = c.contestLevel ? paperShortLabel(c) : "";
   node.innerHTML = `
     <div style="font-size:20px; font-weight:700; margin-bottom:4px;">Answer key${heading?` — ${escapeHtml(heading)}`:""}</div>
-    <div style="font-size:13px; color:#555; margin-bottom:16px;">${escapeHtml(c.name)} · ${qs.length} question${qs.length===1?"":"s"}</div>
+    <div style="font-size:13px; color:#555; margin-bottom:16px;">${escapeHtml(paperDisplayName(c))} · ${qs.length} question${qs.length===1?"":"s"}</div>
     <div style="display:grid; grid-template-columns:repeat(5,1fr); gap:8px 12px; font-size:16px;">
       ${qs.map((q,i)=>`<div style="border:1px solid #ddd; border-radius:6px; padding:6px 10px; word-break:break-word;"><b>Q${i+1}.</b> <span style="font-family:'IBM Plex Mono',monospace; font-weight:700;">${escapeHtml(correctOptionLetter(q))}</span></div>`).join("")}
     </div>`;
@@ -5196,7 +5196,7 @@ async function commitSessionBuild(session, build){
     // A paper deleted from the Papers table leaves a dangling id here --
     // updating it would fail the whole batch, so recreate it instead.
     const existingId = contests.some(c=>c.id===contestIds[p.key]) ? contestIds[p.key] : null;
-    const name = `${session.name} — Day ${p.day}, Slot ${p.slot}`;
+    const name = sessionPaperName(session, p.day, p.slot);
     if(existingId){
       batch.update(doc(db,"contests",existingId), { questionIds: ids });
     } else {
@@ -5216,7 +5216,7 @@ async function commitSessionBuild(session, build){
   // and where" is answerable without re-deriving it from placements.
   build.newlyPlaced.forEach(({questionId, day, slot})=>{
     const contestId = contestIds[paperKey(day,slot)];
-    const name = `${session.name} — Day ${day}, Slot ${slot}`;
+    const name = contests.find(c=>c.id===contestId)?.name || sessionPaperName(session, day, slot);
     batch.update(doc(db,"questions",questionId), {
       usedIn: arrayUnion(name),
       usageHistory: arrayUnion({
@@ -5250,7 +5250,7 @@ async function commitSessionBuild(session, build){
 async function deleteSession(s){
   const ownIds = new Set(Object.values(s.contestIds||{}));
   const ownNames = new Set();
-  for(let d=1; d<=s.days; d++) for(let sl=1; sl<=s.slotsPerDay; sl++) ownNames.add(`${s.name} — Day ${d}, Slot ${sl}`);
+  for(let d=1; d<=s.days; d++) for(let sl=1; sl<=s.slotsPerDay; sl++){ ownNames.add(`${s.name} — Day ${d}, Slot ${sl}`); ownNames.add(sessionPaperName(s, d, sl)); }
   contests.filter(c=>ownIds.has(c.id)).forEach(c=>ownNames.add(c.name));
   const others = contests.filter(c=>!ownIds.has(c.id));
   const writes = [];
@@ -5879,7 +5879,7 @@ function renderContests(){
           <td class="mono">${escapeHtml(c.contestLevel||"—")}</td>
           <td class="mono">${c.day??"—"}</td>
           <td class="mono">${c.slot??"—"}</td>
-          <td>${escapeHtml(c.name)}${isContestPhysical(c)?` <span class="pill">🏫 Physical</span>`:""}${contestSectionsOf(c)?` <span class="pill" title="${escapeHtml(contestSectionsOf(c).map(x=>x.title||"Untitled").join(" · "))}">§ ${contestSectionsOf(c).length} sections${(c.sections||[]).length?"":" (from session)"}</span>`:""}</td>
+          <td>${escapeHtml(paperDisplayName(c))}${isContestPhysical(c)?` <span class="pill">🏫 Physical</span>`:""}${contestSectionsOf(c)?` <span class="pill" title="${escapeHtml(contestSectionsOf(c).map(x=>x.title||"Untitled").join(" · "))}">§ ${contestSectionsOf(c).length} sections${(c.sections||[]).length?"":" (from session)"}</span>`:""}</td>
           <td class="mono">${fmtDate(c.createdAt)}</td>
           <td class="mono">${(c.questionIds||[]).length}</td>
           <td class="mono">${c.durationMinutes?c.durationMinutes+" min":"—"}</td>
@@ -6032,7 +6032,7 @@ function openCopyToCategory(papers, sourceLabel){
   </div></div>`;
   const levelSel = document.getElementById("cp-level");
   const other = LEVELS.find(l=>l!==src.contestLevel); if(other) levelSel.value = other;
-  const nameFor = (c, level, round)=>c.day!=null && c.slot!=null ? `${round} — ${level} — Day ${c.day}, Slot ${c.slot}` : `${round} — ${level}`;
+  const nameFor = (c, level, round)=>c.day!=null && c.slot!=null && !isSingleSitting(c) ? `${round} — ${level} — Day ${c.day}, Slot ${c.slot}` : `${round} — ${level}`;
   const preview = ()=>{
     const level = levelSel.value, round = document.getElementById("cp-round").value.trim()||defRound;
     const clash = papers.filter(c=>contests.some(x=>x.name===nameFor(c, level, round)));
@@ -6171,7 +6171,7 @@ function renderArchive(){
       <td class="mono">${escapeHtml(c.contestLevel||"—")}</td>
       <td class="mono">${c.day??"—"}</td>
       <td class="mono">${c.slot??"—"}</td>
-      <td>${escapeHtml(c.name)}</td>
+      <td>${escapeHtml(paperDisplayName(c))}</td>
       <td class="mono">${(c.questionIds||[]).length}</td>
       <td class="mono">${uploadedCount(c)}</td>
       <td class="mono">${c.resultsImportedAt?`${c.submissionCount??"—"} students`:`<span class="hint">not imported</span>`}</td>
@@ -6332,8 +6332,22 @@ async function loadContestSubmissions(contestIds){
   }
   return out;
 }
+// Day/slot are only worth showing when the round actually has more than
+// one sitting (Dec 2026: "don't mention day and slot if there is 1 day and
+// 1 slot"). A round = the paper's round group; if every paper in it is Day 1
+// Slot 1, labels drop "Day 1 · Slot 1" and names drop a trailing
+// " — Day 1, Slot 1".
+function isSingleSitting(c){
+  if(!c) return true;
+  const g = paperRoundGroup(c);
+  return contests.every(x=>(x.day==null || +x.day<=1) && (x.slot==null || +x.slot<=1) || paperRoundGroup(x)!==g);
+}
+function sittingText(c, sep){ return (c?.day==null || isSingleSitting(c)) ? "" : `Day ${c.day}${sep??" · "}Slot ${c.slot}`; }
+function paperShortLabel(c){ return [c.contestLevel, sittingText(c)].filter(Boolean).join(" · "); }
+function paperDisplayName(c){ const n = c?.name||""; return isSingleSitting(c) ? n.replace(/\s*[—-]\s*Day 1,?\s*Slot 1\s*$/i, "") : n; }
+function sessionPaperName(session, day, slot){ return (+session.days<=1 && +session.slotsPerDay<=1) ? session.name : `${session.name} — Day ${day}, Slot ${slot}`; }
 function contestPaperLabel(c){
-  return c.contestLevel ? `${c.contestLevel} · Day ${c.day} · Slot ${c.slot} — ${c.name}` : c.name;
+  return c.contestLevel ? `${paperShortLabel(c)} — ${paperDisplayName(c)}` : c.name;
 }
 // Marks one entered response. MCQ values are the printed letter (physical
 // papers always print options in the saved order, so letter N = option N).
@@ -6443,7 +6457,7 @@ function renderResponseEntry(){
   const centers = c ? Object.entries(sum?.centersByCategory?.[c.contestLevel]||{}).sort((a,b)=>a[0].localeCompare(b[0])) : [];
   if(reCenter && centers.length && !centers.some(([k])=>k===reCenter)) reCenter = "";
   const groups = Array.from(new Set(papers.map(paperRoundGroup)));
-  const opt = p=>`<option value="${p.id}" ${p.id===reContestId?"selected":""}>${escapeHtml(p.contestLevel ? `${p.contestLevel} · Day ${p.day} · Slot ${p.slot}` : p.name)}</option>`;
+  const opt = p=>`<option value="${p.id}" ${p.id===reContestId?"selected":""}>${escapeHtml(p.contestLevel ? paperShortLabel(p) : p.name)}</option>`;
   main.innerHTML = `
     <div class="re-head">
       <div class="re-head-row">
@@ -7181,7 +7195,7 @@ function renderDashOverview(body){
     ${cdProgressTable("By centre", P.byCenter, "Centre")}
     <div class="cd-card"><div class="cd-card-title">Papers in this round${cdLevel?` — ${escapeHtml(cdLevel)}`:""}</div>
       <div class="table-wrap"><table class="data cd-table"><thead><tr><th>Category</th><th>Paper</th><th>Questions</th><th>Results</th><th>Held</th></tr></thead><tbody>
-      ${P.papers.slice().sort((a,b)=>LEVELS.indexOf(a.contestLevel)-LEVELS.indexOf(b.contestLevel)||(a.day-b.day)||(a.slot-b.slot)).map(c=>`<tr><td>${escapeHtml(c.contestLevel)}</td><td>${escapeHtml(c.name)}</td><td class="mono">${paperQuestions(c).length}</td><td class="mono">${P.subs.filter(s=>s.contestId===c.id).length}</td><td>${isContestPhysical(c)?"🏫 On paper":"Quilgo"}</td></tr>`).join("")}
+      ${P.papers.slice().sort((a,b)=>LEVELS.indexOf(a.contestLevel)-LEVELS.indexOf(b.contestLevel)||(a.day-b.day)||(a.slot-b.slot)).map(c=>`<tr><td>${escapeHtml(c.contestLevel)}</td><td>${escapeHtml(paperDisplayName(c))}</td><td class="mono">${paperQuestions(c).length}</td><td class="mono">${P.subs.filter(s=>s.contestId===c.id).length}</td><td>${isContestPhysical(c)?"🏫 On paper":"Quilgo"}</td></tr>`).join("")}
       </tbody></table></div></div>
     ${Object.keys(P.byPerson).length ? `<div class="cd-card"><div class="cd-card-title">Entries by person</div><div class="cd-people">${Object.entries(P.byPerson).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<span class="pill">${escapeHtml(k)} · <b>${n}</b></span>`).join(" ")}</div></div>` : ""}`;
   body.querySelector("[data-goto-students]")?.addEventListener("click", e=>{ e.preventDefault(); cdTab = "students"; renderContestDashboard(); });
@@ -7932,8 +7946,8 @@ function responseSheetHtml(c, who){
       ${RS_MARKER_CENTERS.map(m=>`<div style="${box(m.x-RS.marker/2, m.y-RS.marker/2, RS.marker, RS.marker, "background:#000;")}"></div>`).join("")}
       <img src="sundarstem_logo.png" alt="SundarSTEM" style="${box(12, 1.5, 13, 13, "object-fit:contain;")}" />
       ${who ? sheetPersonalHeader(c, who, box) : `
-      <div style="${box(28, 2, RS.W-56, 9, "text-align:center; font-weight:700; font-size:13pt; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;")}">Response sheet — ${escapeHtml(c.headerText||c.name)}</div>
-      <div style="${box(28, 10, RS.W-56, 5, "text-align:center; font-size:9pt;")}">${escapeHtml(c.contestLevel ? `${c.contestLevel} · Day ${c.day} · Slot ${c.slot}` : "")} · ${paperQuestions(c).length} questions</div>
+      <div style="${box(28, 2, RS.W-56, 9, "text-align:center; font-weight:700; font-size:13pt; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;")}">Response sheet — ${escapeHtml(c.headerText||paperDisplayName(c))}</div>
+      <div style="${box(28, 10, RS.W-56, 5, "text-align:center; font-size:9pt;")}">${escapeHtml(c.contestLevel ? paperShortLabel(c) : "")} · ${paperQuestions(c).length} questions</div>
       <div style="${box(10, 17, 112, 7, "font-size:10pt; border-bottom:0.3mm solid #000;")}">Name:</div>
       <div style="${box(126, 17, 54, 7, "font-size:10pt; border-bottom:0.3mm solid #000;")}">Roll no:</div>
       <div style="${box(10, 26, 26, 7, "font-size:10pt;")}">Form B:</div>
@@ -7956,9 +7970,9 @@ function responseSheetHtml(c, who){
 function sheetPersonalHeader(c, who, box){
   const s = who.student || {};
   const field = (x, y, w, label, value, big)=>`<div style="${box(x, y, w, 6.5, `font-size:${big?11:9.5}pt; border-bottom:0.3mm solid #000; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:flex; align-items:flex-end; gap:1.5mm;`)}"><span style="font-size:8pt; color:#444;">${label}</span><b>${escapeHtml(value||"")}</b></div>`;
-  const paperLine = `${c.contestLevel ? `${c.contestLevel} · Day ${c.day} · Slot ${c.slot}` : ""} · ${paperQuestions(c).length} questions`;
+  const paperLine = `${c.contestLevel ? paperShortLabel(c) : ""} · ${paperQuestions(c).length} questions`;
   return `
-    <div style="${box(28, 2, 120, 8, "text-align:center; font-weight:700; font-size:12pt; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;")}">Response sheet — ${escapeHtml(c.headerText||c.name)}</div>
+    <div style="${box(28, 2, 120, 8, "text-align:center; font-weight:700; font-size:12pt; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;")}">Response sheet — ${escapeHtml(c.headerText||paperDisplayName(c))}</div>
     <div style="${box(28, 9.5, 120, 5, "text-align:center; font-size:8.5pt;")}">${who.spare ? `<b>SPARE SHEET</b> · ` : ""}${escapeHtml(paperLine)}</div>
     ${who.spare ? `
       ${field(10, 16, 137, "Name:", "")}
@@ -8646,7 +8660,7 @@ function renderVerify(){
     <div class="re-head">
       <div class="re-head-row"><h1 style="margin:0; font-size:18px;">Verify Responses</h1><button class="btn small" id="vf-refresh" title="Reload">↻</button></div>
       ${papers.length ? `<div class="re-pickers">
-        <select id="vf-paper">${(()=>{ const gs = Array.from(new Set(papers.map(paperRoundGroup))); const o = p=>`<option value="${p.id}" ${p.id===vfContestId?"selected":""}>${escapeHtml(p.contestLevel ? `${p.contestLevel} · Day ${p.day} · Slot ${p.slot}` : p.name)}</option>`; return gs.length>1 ? gs.map(g=>`<optgroup label="${escapeHtml(g)}">${papers.filter(p=>paperRoundGroup(p)===g).map(o).join("")}</optgroup>`).join("") : papers.map(o).join(""); })()}</select>
+        <select id="vf-paper">${(()=>{ const gs = Array.from(new Set(papers.map(paperRoundGroup))); const o = p=>`<option value="${p.id}" ${p.id===vfContestId?"selected":""}>${escapeHtml(p.contestLevel ? paperShortLabel(p) : p.name)}</option>`; return gs.length>1 ? gs.map(g=>`<optgroup label="${escapeHtml(g)}">${papers.filter(p=>paperRoundGroup(p)===g).map(o).join("")}</optgroup>`).join("") : papers.map(o).join(""); })()}</select>
         <select id="vf-center"><option value="">All centres</option>${centers.map(([k,n])=>`<option value="${escapeHtml(k)}" ${k===vfCenter?"selected":""}>${escapeHtml(k)} (${n})</option>`).join("")}</select>
       </div>` : ""}
     </div>
@@ -11236,7 +11250,7 @@ function renderPrintView(contestId, opts){
             <img src="sundarstem_logo.png" alt="SundarSTEM" />
           </div>
           <div style="text-align:right;">
-            <h1>${escapeHtml(c.headerText || c.name)}</h1>
+            <h1>${escapeHtml(c.headerText || paperDisplayName(c))}</h1>
             <p class="mono" style="margin:0;">${c.durationMinutes?"Time: "+c.durationMinutes+" Minutes":""}${c.durationMinutes && qs.length ? " | " : ""}${qs.length?"Total Questions: "+qs.length:""}${c.totalMarks?" | Total Marks: "+c.totalMarks:""}</p>
           </div>
         </div>
@@ -11267,13 +11281,13 @@ function renderPrintView(contestId, opts){
           ${showWorking ? workingSpaceHtml(q) : ""}
         </div>`).join("")}
         <div class="answer-key">
-          <h2>Answer Key — ${escapeHtml(c.name)}</h2>
+          <h2>Answer Key — ${escapeHtml(paperDisplayName(c))}</h2>
           <div class="answer-key-grid">
             ${qs.map((q,i)=>`<div style="word-break:break-word;"><b>Q${i+1}.</b> ${escapeHtml(isMcq(q) ? answerKeyText(q, printOptions[i]).replace("?","—") : answerKeyFull(q))}</div>`).join("")}
           </div>
         </div>
         <div class="answer-key">
-          <h2>Solution Manual — ${escapeHtml(c.name)}</h2>
+          <h2>Solution Manual — ${escapeHtml(paperDisplayName(c))}</h2>
           ${qs.map((q,i)=>`<div class="question-container"><b>Q${i+1}.</b> ${q.solutionEn ? renderRichText(escapeHtml(q.solutionEn)) : `<span class="hint">No solution provided yet.</span>`}${q.solutionImage?`<img src="${q.solutionImage}" alt="Solution image" style="max-width:100%; width:300px; border-radius:6px; display:block; margin-top:6px;" />`:""}</div>`).join("")}
         </div>
       </div>
@@ -12621,7 +12635,7 @@ function renderQuilgo(){
               <td class="mono">${escapeHtml(c.contestLevel)}</td>
               <td class="mono">${c.day}</td>
               <td class="mono">${c.slot}</td>
-              <td>${escapeHtml(c.name)}</td>
+              <td>${escapeHtml(paperDisplayName(c))}</td>
               <td class="mono">${uploaded}</td>
               <td class="mono" style="${pending>0?"color:var(--gold); font-weight:700;":""}">${pending}</td>
               <td class="mono">${total}</td>
@@ -12717,7 +12731,7 @@ function renderQuilgoBody(){
   const repeats = [];
   const firstPos = {};
   items.forEach(t=>{ if(firstPos[t.q.id]) repeats.push(`Q${firstPos[t.q.id]} = Q${t.num}`); else firstPos[t.q.id] = t.num; });
-  const paperLabel = c.contestLevel ? `${c.contestLevel} — Day ${c.day}, Slot ${c.slot} — ${escapeHtml(c.name)}` : escapeHtml(c.name);
+  const paperLabel = c.contestLevel ? `${[c.contestLevel, sittingText(c, ", ")].filter(Boolean).join(" — ")} — ${escapeHtml(paperDisplayName(c))}` : escapeHtml(c.name);
   body.innerHTML = `
     <div class="section-label" style="margin-top:0;">${paperLabel}</div>
     ${qs.length>0 ? `<button class="btn small" id="quilgo-zip" style="margin-bottom:12px;">⬇ Download all as ZIP (${qs.length})</button>` : ""}
@@ -13131,7 +13145,7 @@ function renderResultsImportBody(box, contest){
   const targetN = paperOrder.length;
   let parsed = null, headerInfo = null, mapping = null;
   box.innerHTML = `
-    <div class="section-label" style="margin-top:0;">${escapeHtml(contest.contestLevel||"")} — Day ${contest.day}, Slot ${contest.slot} — ${escapeHtml(contest.name)}</div>
+    <div class="section-label" style="margin-top:0;">${escapeHtml([contest.contestLevel||"", sittingText(contest, ", ")].filter(Boolean).join(" — "))} — ${escapeHtml(paperDisplayName(contest))}</div>
     ${contest.resultsImportedAt ? `<div class="callout">Results already imported: <b>${contest.submissionCount||0}</b> submission(s), by ${escapeHtml(contest.resultsImportedBy||"—")} on ${fmtDate(contest.resultsImportedAt)}. Re-importing overwrites matching rows (same Form B) — it won't duplicate.</div>` : ""}
     <p class="hint">This paper has <b>${targetN}</b> question(s). Quilgo's export may reserve more question-column slots than this paper used — only the first ${targetN} detected question block(s) are imported, matched to this paper's question order.</p>
     <div class="field"><label>Quilgo results CSV</label><input type="file" id="pp-res-file" accept=".csv,text/csv" /></div>
@@ -13309,7 +13323,7 @@ function renderItemAnalysis(body){
         ${withResults.length===0 ? `<span class="hint">No papers have imported results yet — use "Import results" first.</span>` : withResults.map(c=>`
           <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; border:1px solid var(--border); border-radius:8px; padding:4px 10px; cursor:pointer;">
             <input type="checkbox" data-item-contest="${c.id}" ${ppItemSelectedIds.has(c.id)?"checked":""} />
-            ${escapeHtml(c.contestLevel)} D${c.day}S${c.slot} — ${escapeHtml(c.name)} (${c.submissionCount||0})
+            ${escapeHtml(paperShortLabel(c))} — ${escapeHtml(paperDisplayName(c))} (${c.submissionCount||0})
           </label>`).join("")}
       </div>
       <button class="btn primary" id="pp-item-load" style="margin-top:10px;" ${ppItemSelectedIds.size===0?"disabled":""}>Load</button>
@@ -13492,7 +13506,7 @@ async function renderStudentPerformance(body){
         ${withResults.length===0 ? `<span class="hint">No papers have imported results yet — use "Import results" first.</span>` : withResults.map(c=>`
           <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; border:1px solid var(--border); border-radius:8px; padding:4px 10px; cursor:pointer;">
             <input type="checkbox" data-stud-contest="${c.id}" ${ppStudSelectedIds.has(c.id)?"checked":""} />
-            ${escapeHtml(c.contestLevel)} D${c.day}S${c.slot} — ${escapeHtml(c.name)} (${c.submissionCount||0})
+            ${escapeHtml(paperShortLabel(c))} — ${escapeHtml(paperDisplayName(c))} (${c.submissionCount||0})
           </label>`).join("")}
       </div>
       <button class="btn primary" id="pp-stud-load" style="margin-top:10px;" ${ppStudSelectedIds.size===0?"disabled":""}>Load</button>
