@@ -472,6 +472,7 @@
   .re-overlay{ width:120px; border:1px solid var(--border); border-radius:4px; cursor:zoom-in; background:#fff; }
   .re-review-grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(78px,1fr)); gap:4px 10px; font-size:13px; margin-top:6px; }
   .rs-page{ display:flex; justify-content:center; }
+  @page rs{ size:A4; margin:0; }
   .rs-sheet{ position:relative; width:190mm; height:270mm; background:#fff; color:#000; font-family:'Public Sans',sans-serif; }
   .print-opt-item .k{ font-weight:700; width:20px; height:20px; border-radius:50%; background:#eef1ee; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; font-size:11px; }
   .answer-key{ page-break-before:always; }
@@ -483,6 +484,9 @@
     .print-page{ margin:0 auto; box-shadow:none; border-radius:0; }
     .print-toolbar{ display:none; }
     @page{ size:A4; margin:1.2cm; }
+    /* Response sheet: exactly one A4 page, no browser margins (the 190×270mm
+       sheet + 1.2cm margins used to spill onto a second page). */
+    .print-page.rs-page{ page:rs; width:210mm; height:296mm; padding:13mm 10mm 0 10mm !important; margin:0 !important; box-sizing:border-box; overflow:hidden; display:block; break-after:avoid; }
   }
 </style>
 </head>
@@ -6408,7 +6412,9 @@ function reRowHtml(q, i){
   const v = reDraft[i];
   let inner;
   if(isMcq(q)){
-    const n = getQuestionOptions(q).length;
+    // Bubble sheets give every row the paper's largest option count, so a
+    // scan can read a letter beyond this question's options; show it.
+    const n = Math.max(getQuestionOptions(q).length, (typeof v==="string" && /^[A-Z]$/.test(v)) ? v.charCodeAt(0)-64 : 0);
     inner = Array.from({length:n}, (_,k)=>String.fromCharCode(65+k)).map(L=>`<button type="button" class="btn small re-opt ${v===L?"sel":""}" data-re-set="${i}|${L}">${L}</button>`).join("")
       + `<button type="button" class="btn small re-opt re-blank ${!v?"sel":""}" data-re-set="${i}|" title="Left blank">—</button>`;
   } else {
@@ -7244,13 +7250,18 @@ function responseSheetLayout(c){
   if(!placed){ cols = 4; rowH = 4.5; placed = place(4.5, 99) || []; }
   const gap = 6, left = 6, usable = RS.W-12;
   const colW = (usable-(cols-1)*gap)/cols;
+  // Every multiple-choice row gets the SAME number of bubbles -- the most
+  // options any question on this paper has (Dec 2026: "if one MCQ has 6
+  // options then every MCQ contains 6 options in the bubble sheet"). A
+  // letter beyond a question's real options is graded wrong and flagged.
+  const nOptAll = Math.max(2, ...qs.filter(isMcq).map(q=>getQuestionOptions(q).length));
   const items = [], headBoxes = [];
   placed.forEach(e=>{
     const x = left+e.col*(colW+gap), y = e.top;
     if(e.kind==="head"){ headBoxes.push({x, y, w:colW, h:HEAD_H, h0:e.h}); return; }
     const {q, i} = e, cy = y+rowH/2;
     if(isMcq(q)){
-      const nOpt = getQuestionOptions(q).length;
+      const nOpt = nOptAll;
       const d = Math.min(5.2, rowH-1.6);
       const spacing = Math.min(8, (colW-12)/nOpt);
       items.push({q, i, x, y, rowH, type:"mcq", bubbles: Array.from({length:nOpt}, (_,k)=>({label:String.fromCharCode(65+k), cx:x+12+spacing*k+spacing/2, cy, r:d/2}))});
@@ -7261,7 +7272,7 @@ function responseSheetLayout(c){
     items.push({q, i, x, y, rowH, type:"typed", boxes: parts.map((p,k)=>({x:bx+k*pw+0.6, y:y+0.8, w:pw-1.2, h:rowH-1.6, label: answerTypeOf(q)==="numeric_multi" ? (p.label||String(k+1)) : ""}))});
   });
   items.sort((p,q)=>p.i-q.i);
-  return {cols, colW, rowH, items, headBoxes};
+  return {cols, colW, rowH, items, headBoxes, nOptAll};
 }
 function responseSheetHtml(c){
   const L = responseSheetLayout(c);
@@ -7270,8 +7281,9 @@ function responseSheetHtml(c){
   return `
     <div class="rs-sheet">
       ${RS_MARKER_CENTERS.map(m=>`<div style="${box(m.x-RS.marker/2, m.y-RS.marker/2, RS.marker, RS.marker, "background:#000;")}"></div>`).join("")}
-      <div style="${box(12, 2, RS.W-24, 9, "text-align:center; font-weight:700; font-size:13pt;")}">Response sheet — ${escapeHtml(c.headerText||c.name)}</div>
-      <div style="${box(12, 10, RS.W-24, 5, "text-align:center; font-size:9pt;")}">${escapeHtml(c.contestLevel ? `${c.contestLevel} · Day ${c.day} · Slot ${c.slot}` : "")} · ${paperQuestions(c).length} questions</div>
+      <img src="sundarstem_logo.png" alt="SundarSTEM" style="${box(12, 1.5, 13, 13, "object-fit:contain;")}" />
+      <div style="${box(28, 2, RS.W-56, 9, "text-align:center; font-weight:700; font-size:13pt; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;")}">Response sheet — ${escapeHtml(c.headerText||c.name)}</div>
+      <div style="${box(28, 10, RS.W-56, 5, "text-align:center; font-size:9pt;")}">${escapeHtml(c.contestLevel ? `${c.contestLevel} · Day ${c.day} · Slot ${c.slot}` : "")} · ${paperQuestions(c).length} questions</div>
       <div style="${box(10, 17, 112, 7, "font-size:10pt; border-bottom:0.3mm solid #000;")}">Name:</div>
       <div style="${box(126, 17, 54, 7, "font-size:10pt; border-bottom:0.3mm solid #000;")}">Roll no:</div>
       <div style="${box(10, 26, 26, 7, "font-size:10pt;")}">Form B:</div>
@@ -7285,7 +7297,7 @@ function responseSheetHtml(c){
       ${L.items.map(it=>`
         <div style="${box(it.x, it.y, 9, it.rowH, `font-size:${Math.min(10, it.rowH*1.6)}pt; font-weight:700; display:flex; align-items:center;`)}">${it.i+1}</div>
         ${it.type==="mcq"
-          ? it.bubbles.map(b=>`<div style="${box(b.cx-b.r, b.cy-b.r, b.r*2, b.r*2, `border:0.3mm solid #444; border-radius:50%; box-sizing:border-box; display:flex; align-items:center; justify-content:center; font-size:${Math.max(5, b.r*2.6)}pt; color:#aaa;`)}">${b.label}</div>`).join("")
+          ? it.bubbles.map(b=>`<div style="${box(b.cx-b.r, b.cy-b.r, b.r*2, b.r*2, `border:0.3mm solid #444; border-radius:50%; box-sizing:border-box; display:flex; align-items:center; justify-content:center; font-size:${Math.max(5, b.r*2.2)}pt; color:#bbb;`)}">${b.label}</div>`).join("")
           : it.boxes.map(b=>`<div style="${box(b.x, b.y, b.w, b.h, "border:0.35mm solid #222; box-sizing:border-box; font-size:6pt; color:#888; padding:0 0.6mm;")}">${escapeHtml(b.label)}</div>`).join("")}`).join("")}
     </div>`;
 }
@@ -7448,13 +7460,28 @@ function diskDarkness(warped, cx, cy, r, white, ringIn, ringOut){
 // so 0.12+ is "some mark", 0.33+ "filled", and anything in between is
 // flagged for the invigilator rather than guessed.
 const RS_FILLED = 0.33, RS_FAINT = 0.12, RS_MARGIN = 0.15;
+// Dec 2026 rewrite after real scans showed both misses (a filled bubble left
+// unread) and false marks (a blank row read as answered): the decision is
+// now made RELATIVE TO THE ROW'S OWN EMPTY BUBBLES. `base` is the second-
+// lightest bubble in the row (an empty bubble, even if the student filled
+// two), so printing, letters, paper tone and shadow over that row cancel
+// out. A bubble counts as filled when it is clearly darker than base
+// (lift ≥ 0.22), or very dark outright with some lift. Lighter marks are
+// flagged for the invigilator, never guessed.
+const RS_LIFT_FILLED = 0.22, RS_LIFT_FAINT = 0.10;
 function readBubbles(darks){
   const order = darks.map((d,k)=>({d,k})).sort((a,b)=>b.d-a.d);
-  const top = order[0], second = order[1] || {d:0};
-  if(top.d < RS_FAINT) return {k:-1, flag:null};
-  if(top.d < RS_FILLED) return {k:-1, flag:"faint mark — check"};
-  if(second.d >= RS_FILLED && top.d-second.d < RS_MARGIN) return {k:top.k, flag:"two bubbles filled — check"};
-  if(second.d >= RS_FILLED) return {k:top.k, flag:"second mark — check"};
+  const asc = darks.slice().sort((a,b)=>a-b);
+  const base = asc[Math.min(1, asc.length-1)];
+  const top = order[0], second = order[1] || {d:base};
+  const lift = top.d-base, lift2 = second.d-base;
+  const filled = lift>=RS_LIFT_FILLED || (top.d>=0.45 && lift>=0.15);
+  if(!filled){
+    if(lift>=RS_LIFT_FAINT && top.d>=RS_FAINT) return {k:-1, flag:"light mark — check"};
+    return {k:-1, flag:null};
+  }
+  if(lift2>=RS_LIFT_FILLED && second.d>=top.d*0.6) return {k:top.k, flag:"two bubbles filled — check"};
+  if(lift2>=RS_LIFT_FAINT+0.04 && second.d>=top.d*0.45) return {k:top.k, flag:"second mark — check"};
   return {k:top.k, flag:null};
 }
 function cropToCanvas(warped, b, white){
@@ -7771,15 +7798,63 @@ function ringInk(warped, cx, cy, r){
   }
   return n ? 255-sum/n : 0;
 }
-function bestRowOffset(warped, it){
-  let best = {dx:0, dy:0, sc:-Infinity};
-  for(let dy=-1.5; dy<=1.501; dy+=0.25) for(let dx=-1.5; dx<=1.501; dx+=0.25){
+function bestRowOffset(warped, it, center, range, pen){
+  const c0 = center||{dx:0, dy:0}, R = range??1.5, P = pen??1.5;
+  let best = {dx:c0.dx, dy:c0.dy, sc:-Infinity};
+  for(let dy=-R; dy<=R+0.001; dy+=0.25) for(let dx=-R; dx<=R+0.001; dx+=0.25){
     let sc = 0;
-    for(const b of it.bubbles) sc += ringInk(warped, b.cx+dx, b.cy+dy, b.r);
-    sc -= (Math.abs(dx)+Math.abs(dy))*1.5*it.bubbles.length;
-    if(sc>best.sc) best = {dx, dy, sc};
+    for(const b of it.bubbles) sc += ringInk(warped, b.cx+c0.dx+dx, b.cy+c0.dy+dy, b.r);
+    sc -= (Math.abs(dx)+Math.abs(dy))*P*it.bubbles.length;
+    if(sc>best.sc) best = {dx:c0.dx+dx, dy:c0.dy+dy, sc};
   }
   return best;
+}
+// Curled paper and phone lenses bend the sheet smoothly, so rows can drift
+// 2–3 mm from where the four corners alone put them (Dec 2026: real scans
+// left some filled bubbles unread). Each row's printed outlines are found
+// in a wide search, a smooth surface (quadratic in x and y) is fitted
+// through those per-row shifts with outliers dropped, and each row is then
+// re-searched narrowly around the surface -- so one badly-fitting row can't
+// pull itself onto a neighbour. Typed-answer boxes use the surface too.
+function solveLinear(A, b){
+  const n = b.length, M = A.map((r,i)=>[...r, b[i]]);
+  for(let c=0;c<n;c++){
+    let p = c; for(let r=c+1;r<n;r++) if(Math.abs(M[r][c])>Math.abs(M[p][c])) p = r;
+    [M[c],M[p]] = [M[p],M[c]];
+    if(Math.abs(M[c][c])<1e-9) return null;
+    for(let r=0;r<n;r++){ if(r===c) continue; const f = M[r][c]/M[c][c]; for(let k=c;k<=n;k++) M[r][k] -= f*M[c][k]; }
+  }
+  return M.map((r,i)=>r[n]/r[i]);
+}
+function fitSurface(pts){
+  // pts: [{x,y,v,w}] -> f(x,y); quadratic if enough points, else linear/constant
+  const basis = pts.length>=10 ? (x,y)=>[1,x,y,x*x,x*y,y*y] : pts.length>=4 ? (x,y)=>[1,x,y] : ()=>[1];
+  const k = basis(0,0).length;
+  const A = Array.from({length:k}, ()=>new Array(k).fill(0)), B = new Array(k).fill(0);
+  pts.forEach(p=>{ const f = basis(p.x,p.y); for(let i=0;i<k;i++){ B[i] += p.w*f[i]*p.v; for(let j=0;j<k;j++) A[i][j] += p.w*f[i]*f[j]; } });
+  const c = solveLinear(A, B);
+  if(!c){ const m = pts.length ? pts.reduce((t,p)=>t+p.v,0)/pts.length : 0; return ()=>m; }
+  return (x,y)=>basis(x,y).reduce((t,f,i)=>t+f*c[i], 0);
+}
+function alignSheetRows(warped, layout){
+  const rows = layout.items.filter(it=>it.type==="mcq");
+  const out = new Map();
+  if(!rows.length) return {offsets:out, at:()=>({dx:0, dy:0})};
+  const ctr = it=>({x:(it.bubbles[0].cx+it.bubbles[it.bubbles.length-1].cx)/2/RS.W, y:it.bubbles[0].cy/RS.H});
+  const first = rows.map(it=>{
+    const sp = it.bubbles.length>1 ? Math.abs(it.bubbles[1].cx-it.bubbles[0].cx) : 6;
+    const R = Math.max(1, Math.min(2.5, it.rowH*0.45, sp*0.45));
+    return {it, o: bestRowOffset(warped, it, null, R, 0.6)};
+  });
+  let ptsX = first.map(f=>({...ctr(f.it), v:f.o.dx, w:1})), ptsY = first.map(f=>({...ctr(f.it), v:f.o.dy, w:1}));
+  let fx = fitSurface(ptsX), fy = fitSurface(ptsY);
+  for(let pass=0; pass<2; pass++){
+    first.forEach((f,i)=>{ const c = ctr(f.it); const bad = Math.hypot(f.o.dx-fx(c.x,c.y), f.o.dy-fy(c.x,c.y))>0.9; ptsX[i].w = ptsY[i].w = bad ? 0 : 1; });
+    if(ptsX.filter(p=>p.w).length<3) break;
+    fx = fitSurface(ptsX.filter(p=>p.w)); fy = fitSurface(ptsY.filter(p=>p.w));
+  }
+  rows.forEach(it=>{ const c = ctr(it); out.set(it, bestRowOffset(warped, it, {dx:fx(c.x,c.y), dy:fy(c.x,c.y)}, 0.75, 1.5)); });
+  return {offsets:out, at:(xmm, ymm)=>({dx:fx(xmm/RS.W, ymm/RS.H), dy:fy(xmm/RS.W, ymm/RS.H)})};
 }
 // Scanned-copy viewer (Contest Dashboard merit list, and Response Entry for
 // an entry that was scanned): the flattened sheet with what was saved drawn
@@ -7972,8 +8047,20 @@ function openLiveScanner(c){
     st.busy = true;
     msg(manual ? "Reading this frame…" : "Got it — reading the sheet…");
     try{
-      const full = scaledCanvas(video, 3000);
-      const res = await scanFromCanvas(c, full);
+      // Prefer a real full-resolution photo from the camera (ImageCapture,
+      // Android Chrome); a video frame is often only 1080p, which makes
+      // small bubbles harder to read. Fall back to the video frame.
+      let res = null;
+      const track = st.stream?.getVideoTracks?.()[0];
+      if(window.ImageCapture && track){
+        try{
+          msg("Got it — taking a sharp photo…");
+          const blob = await withTimeout(new ImageCapture(track).takePhoto(), 4000);
+          const bmp = await createImageBitmap(blob);
+          res = await scanFromCanvas(c, scaledCanvas(bmp, 2600));
+        }catch(e){ console.warn("full-res photo not used:", e?.message||e); res = null; }
+      }
+      if(!res) res = await scanFromCanvas(c, scaledCanvas(video, 3000));
       if(st.stopped) return;
       try{ navigator.vibrate?.(60); }catch(_){}
       close();
@@ -8052,7 +8139,7 @@ function layoutFit(warped, layout){
   }
   return tot ? good/tot : null;
 }
-const RS_FIT_MIN = 0.7;
+const RS_FIT_MIN = 0.8;
 // Every confirmed way of reading the photo, best first (used by the
 // scanner and by the live camera before it locks).
 function sheetSolutions(c, gray, W, H){
@@ -8081,28 +8168,26 @@ async function readResponseSheetPixels(c, gray, W, H, withOcr){
   let ocrAvailable = !!withOcr;
   // Per-row nudge (see bestRowOffset); typed-answer rows borrow the median
   // nudge of the multiple-choice rows in their column.
-  const offsets = new Map(), byCol = {};
-  layout.items.forEach(it=>{
-    if(it.type!=="mcq") return;
-    const o = bestRowOffset(warped, it);
-    offsets.set(it, o);
-    const col = Math.round(it.x); (byCol[col] = byCol[col]||[]).push(o);
-  });
-  const med = a=>{ const s = a.slice().sort((x,y)=>x-y); return s.length ? s[Math.floor(s.length/2)] : 0; };
+  const align = alignSheetRows(warped, layout), offsets = align.offsets;
+  // Each bubble is also sampled at a few positions 0.4 mm around its centre
+  // and the darkest kept, to absorb what alignment leaves over; empty
+  // bubbles rise equally, and readBubbles() judges against the row's own
+  // empty bubbles anyway.
+  const jit = [[0,0],[0.4,0],[-0.4,0],[0,0.4],[0,-0.4]];
   for(const it of layout.items){
     if(it.type==="mcq"){
       const o = offsets.get(it) || {dx:0, dy:0};
-      const darks = it.bubbles.map(b=>diskDarkness(warped, b.cx+o.dx, b.cy+o.dy, b.r*0.55, white, b.r*1.12, b.r*1.45));
+      const darks = it.bubbles.map(b=>Math.max(...jit.map(([jx,jy])=>diskDarkness(warped, b.cx+o.dx+jx, b.cy+o.dy+jy, b.r*0.55, white, b.r*1.12, b.r*1.45))));
       const r = readBubbles(darks);
       values[it.i] = r.k>=0 ? it.bubbles[r.k].label : "";
       if(r.flag) flags[it.i] = r.flag;
+      if(r.k>=getQuestionOptions(it.q).length) flags[it.i] = `${it.bubbles[r.k].label} isn't one of this question's options — check`;
       marks.push({it, k:r.k, darks, dx:o.dx, dy:o.dy});
     } else {
       const kind = answerTypeOf(it.q);
       const texts = [], imgs = [];
       let anyInk = false, read = false;
-      const colOffs = byCol[Math.round(it.x)] || [];
-      const dx = med(colOffs.map(o=>o.dx)), dy = med(colOffs.map(o=>o.dy));
+      const {dx, dy} = align.at(it.x+it.boxes[0].w/2, it.y+it.rowH/2);
       for(const b0 of it.boxes){
         const b = {...b0, x:b0.x+dx, y:b0.y+dy};
         const {canvas, inkFraction} = cropToCanvas(warped, b, white);
