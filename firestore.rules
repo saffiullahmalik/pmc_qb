@@ -211,6 +211,12 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // Events (Dec 2026): a round's student list, calls and desk without papers.
+    match /events/{id} {
+      allow read: if isTeacher();
+      allow write: if canManageContests();
+    }
+
     // Per-round result settings for the Contest Dashboard (merit basis,
     // weights, tie-break mode).
     match /resultSettings/{id} {

@@ -1872,6 +1872,7 @@ onAuthStateChanged(auth, user=>{
   if(unsubCurriculumExtra){ unsubCurriculumExtra(); unsubCurriculumExtra=null; }
   if(unsubActivityLog){ unsubActivityLog(); unsubActivityLog=null; }
   if(unsubSettings){ unsubSettings(); unsubSettings=null; }
+  if(unsubEvents){ unsubEvents(); unsubEvents=null; contestEvents = []; }
   if(unsubSop){ unsubSop(); unsubSop=null; }
   if(unsubComments){ unsubComments(); unsubComments=null; }
   if(unsubRatings){ unsubRatings(); unsubRatings=null; }
@@ -1921,9 +1922,13 @@ document.getElementById("mobile-tabbar").addEventListener("click", e=>{
 // 50k. This reads only: physical sessions + papers, and their questions.
 let leanUnsubs = [];
 function startLeanSubscriptions(){
+  subscribeEvents();
   let physSessions = [], physContests = [], sessContests = new Map(), sessKey = "";
-  let sessUnsubs = [];
+  let sessUnsubs = [], gotSessions = false, gotContests = false;
   const recompute = ()=>{
+    // Wait for both paper lists before saying papers are loaded, or a screen
+    // could pick its default round from half the data.
+    if(!gotSessions || !gotContests) return;
     const map = new Map(); [...physContests, ...[...sessContests.values()].flat()].forEach(c=>map.set(c.id, c));
     contests = [...map.values()];
     contestSessions = physSessions;
@@ -1943,11 +1948,11 @@ function startLeanSubscriptions(){
   };
   leanUnsubs.push(onSnapshot(query(collection(db,"contestSessions"), where("physical","==",true)), snap=>{
     physSessions = snap.docs.map(d=>({id:d.id, ...d.data()}));
-    resubSessionPapers(); recompute();
+    gotSessions = true; resubSessionPapers(); recompute();
   }, err=>{ console.error(err); toast("Couldn't load papers ("+err.code+")"); }));
   leanUnsubs.push(onSnapshot(query(collection(db,"contests"), where("physical","==",true)), snap=>{
     physContests = snap.docs.map(d=>({id:d.id, ...d.data()}));
-    recompute();
+    gotContests = true; recompute();
   }, err=>{ console.error(err); toast("Couldn't load papers ("+err.code+")"); }));
 }
 let leanLoading = false;
@@ -2027,6 +2032,7 @@ function startDataSubscriptions(){
     // tabs or reloads, since Bank is the default landing tab.
     if(currentTab==="workload" || currentTab==="bank") renderTab();
   }, err=>{ console.error(err); toast("Couldn't load assignments ("+err.code+")"); });
+  subscribeEvents();
   unsubSettings = onSnapshot(doc(db,"settings","limits"), snap=>{
     if(snap.exists()) dailyLimits = {...dailyLimits, ...snap.data()};
     renderGamifyBar();
@@ -7536,7 +7542,7 @@ function previewProfileImport({header, rows}){
 // Students already uploaded to a round's list (before profiles existed)
 // get a profile each; existing profiles only gain fields they're missing.
 function profilesFromRoundDialog(){
-  const rounds = Array.from(new Set(contests.filter(c=>c.contestLevel).map(paperRoundGroup))).sort();
+  const rounds = allRoundGroups(false);
   const root = document.getElementById("confirm-root");
   root.innerHTML = `<div class="overlay" style="z-index:220;"><div class="gate-card" style="width:min(460px,94vw); text-align:left;">
     <h2 style="margin-top:0; font-size:16px;">Profiles from a round's student list</h2>
@@ -7637,7 +7643,8 @@ async function importPhotoZip(file){
 // Rounds a student of this category can be enrolled in: round groups that
 // have an active paper for the category.
 function roundsForCategory(cat){
-  return Array.from(new Set(activeContests().filter(c=>c.contestLevel && (!cat || c.contestLevel===cat)).map(paperRoundGroup))).sort();
+  // Any active event or round -- a student list doesn't need a paper.
+  return allRoundGroups(true);
 }
 function enrolmentRecord(p, group, extra){
   const rec = {formB:p.formB, name:p.name||"", fatherName:p.fatherName||"", school:p.school||"", city:p.city||"", district:p.district||"", phone:p.phone||"",
@@ -7648,18 +7655,17 @@ function enrolmentRecord(p, group, extra){
 }
 function openEnrolDialog(list){
   const cats = new Set(list.map(p=>p.category).filter(Boolean));
-  const rounds = Array.from(new Set(activeContests().filter(c=>c.contestLevel && (!cats.size || cats.has(c.contestLevel))).map(paperRoundGroup))).sort();
+  const rounds = allRoundGroups(true);
   const root = document.getElementById("confirm-root");
   root.innerHTML = `<div class="overlay" style="z-index:220;"><div class="gate-card" style="width:min(480px,94vw); text-align:left;">
     <h2 style="margin-top:0; font-size:16px;">Enrol ${list.length} student(s) in a round</h2>
     ${rounds.length ? `<div class="field"><label>Round</label><select id="en-round">${rounds.map(r=>`<option>${escapeHtml(r)}</option>`).join("")}</select></div>
-    <p class="hint">Each student is enrolled for the paper of their own category in that round. Students already enrolled keep their roll number, centre and registration. Students whose category has no paper in the round are skipped.</p>` : `<div class="callout warn">No round has a paper for these categories yet. Build a paper (even a test one) in the Contests tab first.</div>`}
+    <p class="hint">Each student is enrolled with their own category. Students already enrolled keep their roll number, centre and registration. The event doesn't need papers yet — calls and the registration desk work straight away; response entry starts once a paper for their category exists.</p>` : `<div class="callout warn">No event yet. Create one in Contest Dashboard → “+ New event”.</div>`}
     <div style="display:flex; gap:8px; margin-top:10px;"><button class="btn ghost" id="en-cancel">Cancel</button><button class="btn primary" id="en-go" ${rounds.length?"":"disabled"}>Enrol</button></div></div></div>`;
   document.getElementById("en-cancel").addEventListener("click", ()=>{ root.innerHTML = ""; });
   document.getElementById("en-go")?.addEventListener("click", async ()=>{
     const group = document.getElementById("en-round").value, roster = roundSlug(group);
-    const catsInRound = new Set(cdPapers(group).map(c=>c.contestLevel));
-    const ok = list.filter(p=>!p.category || catsInRound.has(p.category)), skipped = list.length-ok.length;
+    const ok = list, skipped = 0;
     const btn = document.getElementById("en-go"); btn.disabled = true; btn.textContent = "Enrolling…";
     try{
       for(let i=0;i<ok.length;i+=400){ const batch = writeBatch(db); ok.slice(i,i+400).forEach(p=>batch.set(doc(db,"students",studentDocId(roster,p.formB)), enrolmentRecord(p, group, {enrolledAt:new Date().toISOString(), enrolledBy:currentUser.email}), {merge:true})); await batch.commit(); }
@@ -7776,12 +7782,12 @@ let rdGroup = (()=>{ try{ return localStorage.getItem("pmcqb-rd-group")||""; }ca
 let rdCenter = (()=>{ try{ return localStorage.getItem("pmcqb-rd-center")||""; }catch(e){ return ""; } })();
 let rdUnsub = null, rdFor = "", rdList = new Map(), rdReady = false, rdTab = "waiting", rdOpen = null, rdQuery = "", rdView = "desk";
 function stopRdSubs(){ if(rdUnsub){ rdUnsub(); rdUnsub = null; } rdFor = ""; rdReady = false; }
-function rdRounds(){ return Array.from(new Set(activeContests().filter(c=>c.contestLevel).map(paperRoundGroup))).sort(); }
+function rdRounds(){ return allRoundGroups(true); }
 function renderRegDesk(){
   const main = document.getElementById("main");
   if(!dataReady.contests){ main.innerHTML = `<div class="pagehead"><h1>Registration Desk</h1></div>${loadingState("Loading…")}`; return; }
   const rounds = rdRounds();
-  if(!rounds.includes(rdGroup)) rdGroup = rounds[0] || "";
+  if(!rounds.includes(rdGroup)) rdGroup = rounds.find(r=>physicalContests().some(c=>paperRoundGroup(c)===r)) || rounds[0] || "";
   const roster = rdGroup ? roundSlug(rdGroup) : "";
   const sum = roster ? studentSummaries[roster] : null;
   const centers = sum ? Array.from(new Set(Object.values(sum.centersByCategory||{}).flatMap(o=>Object.keys(o)))).sort() : [];
@@ -7840,7 +7846,7 @@ function renderRdList(){
 async function rdWalkIn(formB){
   let p = null;
   try{ const d = await getDoc(doc(db,"studentProfiles",formB)); p = d.exists() ? {...d.data(), formB} : null; }catch(_){}
-  const cats = Array.from(new Set(cdPapers(rdGroup).map(c=>c.contestLevel)));
+  const cats = (()=>{ const l = levelsInRound(rdGroup); return l.length ? l : LEVELS; })();
   const root = document.getElementById("confirm-root");
   root.innerHTML = `<div class="overlay" style="z-index:220;"><div class="gate-card" style="width:min(460px,94vw); text-align:left;">
     <h2 style="margin-top:0; font-size:16px;">${p ? "Not enrolled in this round" : "No profile found"}</h2>
@@ -8455,7 +8461,7 @@ async function openRoundStudentEditor(group, formB){
     }
   }catch(err){ console.error(err); const b = document.getElementById("rse-body"); if(b) b.innerHTML = `<div class="callout warn">Couldn't load (${escapeHtml(err.code||err.message)}).</div>`; return; }
   const cur = {...(prof||{}), ...(enr||{})};
-  const catsInRound = Array.from(new Set(cdPapers(group).map(c=>c.contestLevel))).sort((a,b)=>LEVELS.indexOf(a)-LEVELS.indexOf(b));
+  const catsInRound = levelsInRound(group);
   const body = document.getElementById("rse-body"); if(!body) return;
   body.innerHTML = `
     ${formB && !enr ? `<div class="callout warn">This student isn't on ${escapeHtml(group)}'s list yet — saving adds them.</div>` : ""}
@@ -8729,14 +8735,71 @@ function cdScheduleRender(){
 }
 function stopCdSubs(){ cdUnsubs.forEach(u=>u()); cdUnsubs = []; cdSubsFor = null; }
 function cdPapers(group, level){ return contests.filter(c=>c.contestLevel && paperRoundGroup(c)===group && (!level || c.contestLevel===level)); }
+/* Events (Dec 2026, real request: "student list, pre-contest calls and the
+   registration desk should be independent of contest preparation"). An
+   event = events/{slug} {name, categories[], date, archived}; it is a round
+   group just like the papers' round name, so papers named after the event
+   join it automatically. Student lists, calls and the desk work for an
+   event with no papers; response entry and results still need papers. */
+let contestEvents = [], unsubEvents = null;
+function subscribeEvents(){
+  if(unsubEvents) return;
+  unsubEvents = onSnapshot(collection(db,"events"), snap=>{
+    contestEvents = snap.docs.map(d=>({id:d.id, ...d.data()}));
+    if(["dashboard","regdesk","students"].includes(currentTab) && !rdOpen && !ctOpen && !document.getElementById("modal-root").hasChildNodes()) renderTab();
+  }, err=>console.warn("events", err));
+}
+// Every round / event name: events first, then rounds that only exist as papers.
+function allRoundGroups(activeOnly){
+  const ev = contestEvents.filter(e=>!activeOnly || !e.archived).map(e=>e.name).filter(Boolean);
+  const papers = (activeOnly ? activeContests() : contests).filter(c=>c.contestLevel).map(paperRoundGroup);
+  return Array.from(new Set([...ev, ...papers])).sort((a,b)=>a.localeCompare(b));
+}
+function eventFor(group){ return contestEvents.find(e=>e.name===group) || null; }
+// Categories of a round: its papers, the event's own list, and the students on its list.
+function levelsInRound(group){
+  const s = new Set(cdPapers(group).map(c=>c.contestLevel));
+  (eventFor(group)?.categories||[]).forEach(l=>s.add(l));
+  if(studentsCacheFor===roundSlug(group)) (studentsCache||[]).forEach(x=>{ if(x.category) s.add(x.category); });
+  return LEVELS.filter(l=>s.has(l)).concat([...s].filter(l=>l && !LEVELS.includes(l)));
+}
+function openEventDialog(ev){
+  const root = document.getElementById("confirm-root");
+  const cur = new Set(ev?.categories||[]);
+  root.innerHTML = `<div class="overlay" style="z-index:220;"><div class="gate-card" style="width:min(520px,94vw); text-align:left;">
+    <h2 style="margin-top:0; font-size:16px;">${ev?"Edit event":"New event"}</h2>
+    <p class="hint" style="margin-top:0;">An event holds the student list, the pre-contest calls and the registration desk — no paper needed. Papers whose name starts with the event name (e.g. "<i>${escapeHtml(ev?.name||"PMC Fall 2026 Round 3")}</i> — PMC-7") join it automatically for response entry and results.</p>
+    <div class="field"><label>Event name</label><input id="ev-name" value="${escapeHtml(ev?.name||"")}" ${ev?"readonly":""} placeholder="e.g. PMC Fall 2026 Round 3" /></div>
+    <div class="field"><label>Date (optional)</label><input id="ev-date" type="date" value="${escapeHtml(ev?.date||"")}" /></div>
+    <div class="field"><label>Categories taking part</label><div style="display:flex; gap:8px; flex-wrap:wrap;">${LEVELS.map(l=>`<label style="display:flex; gap:4px; align-items:center; font-size:13px;"><input type="checkbox" data-ev-cat="${l}" ${cur.has(l)?"checked":""} /> ${l}</label>`).join("")}</div></div>
+    ${ev ? `<label style="display:flex; gap:6px; align-items:center; font-size:13px;"><input type="checkbox" id="ev-arch" ${ev.archived?"checked":""} /> Archived (hidden from the desk and coordinators' round lists)</label>` : ""}
+    <div style="display:flex; gap:8px; margin-top:10px;"><button class="btn ghost" id="ev-cancel">Cancel</button><button class="btn primary" id="ev-save">${ev?"Save":"Create event"}</button></div></div></div>`;
+  document.getElementById("ev-cancel").addEventListener("click", ()=>{ root.innerHTML = ""; });
+  document.getElementById("ev-save").addEventListener("click", async ()=>{
+    const name = document.getElementById("ev-name").value.trim().replace(/\s+/g," ");
+    if(name.length<3){ toast("Enter the event name"); return; }
+    const slug = roundSlug(name);
+    if(!ev && (contestEvents.some(e=>e.id===slug) )){ toast("An event with this name already exists"); return; }
+    const data = {name, categories:[...root.querySelectorAll("[data-ev-cat]:checked")].map(x=>x.dataset.evCat), date:document.getElementById("ev-date").value||"", updatedAt:new Date().toISOString(), updatedBy:currentUser.email};
+    if(ev) data.archived = !!document.getElementById("ev-arch")?.checked; else Object.assign(data, {archived:false, createdAt:data.updatedAt, createdBy:currentUser.email});
+    try{
+      await setDoc(doc(db,"events",ev?ev.id:slug), data, {merge:true});
+      logActivity("event_saved", `${ev?"Updated":"Created"} event "${name}"`, slug);
+      root.innerHTML = ""; toast(ev?"Event saved":"Event created");
+      cdGroup = name; cdLevel = ""; stopCdSubs(); if(currentTab==="dashboard") renderContestDashboard();
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); }
+  });
+}
 function renderContestDashboard(){
   const main = document.getElementById("main");
   if(!dataReady.contests || !dataReady.questions){ main.innerHTML = `<div class="pagehead"><h1>Contest Dashboard</h1></div>${loadingState("Loading…")}`; return; }
-  const groupsAll = Array.from(new Set(contests.filter(c=>c.contestLevel).map(paperRoundGroup)));
-  const active = new Set(activeContests().filter(c=>c.contestLevel).map(paperRoundGroup));
+  const groupsAll = allRoundGroups(false);
+  const active = new Set(allRoundGroups(true));
   const groups = groupsAll.sort((a,b)=>(active.has(b)-active.has(a)) || a.localeCompare(b));
-  if(!groups.includes(cdGroup)){ cdGroup = (physicalContests().map(paperRoundGroup)[0]) || groups[0] || ""; cdLevel = ""; }
-  const levels = LEVELS.filter(l=>cdPapers(cdGroup, l).length);
+  if(!groups.includes(cdGroup)){ cdGroup = (physicalContests().map(paperRoundGroup)[0]) || contestEvents.filter(e=>!e.archived).map(e=>e.name)[0] || groups[0] || ""; cdLevel = ""; }
+  // Categories come from the papers, the event and the student list -- a
+  // category with students but no paper yet still shows (calls, desk).
+  const levels = levelsInRound(cdGroup);
   if(cdLevel && !levels.includes(cdLevel)) cdLevel = "";
   if((cdTab==="merit" || cdTab==="items") && !cdLevel) cdLevel = levels[0] || "";
   // Stages in contest order: calling students, the registration desk,
@@ -8747,13 +8810,14 @@ function renderContestDashboard(){
       <h1>Contest Dashboard</h1>
       <div class="cd-actions">
         <button class="btn small" id="cd-refresh" title="Reload students and results">↻</button>
+        ${canManageContests ? `<button class="btn small" id="cd-new-event">+ New event</button>${eventFor(cdGroup)?`<button class="btn small" id="cd-edit-event" title="Edit this event">✎ Event</button>`:""}` : ""}
         <button class="btn small" id="cd-add-student" ${cdGroup?"":"disabled"}>+ Add student</button>
-        <button class="btn small primary" id="cd-xlsx" ${levels.length?"":"disabled"}>⬇ Download${cdLevel?` — ${escapeHtml(cdLevel)}`:""}</button>
+        <button class="btn small primary" id="cd-xlsx" ${cdGroup?"":"disabled"}>⬇ Download${cdLevel?` — ${escapeHtml(cdLevel)}`:""}</button>
       </div>
     </div>
-    ${groups.length===0 ? emptyState("No contests yet. Build or copy papers in the Contests tab.") : `
+    ${groups.length===0 ? emptyState("No events yet. Click “+ New event” to start a student list, calls and the registration desk — papers can be built later.") : `
     <div class="cd-filters">
-      <select id="cd-group" aria-label="Round">${groups.map(g=>`<option value="${escapeHtml(g)}" ${g===cdGroup?"selected":""}>${escapeHtml(g)}${active.has(g)?"":" (archived)"}</option>`).join("")}</select>
+      <select id="cd-group" aria-label="Round">${groups.map(g=>`<option value="${escapeHtml(g)}" ${g===cdGroup?"selected":""}>${escapeHtml(g)}${active.has(g)?"":" (archived)"}${!cdPapers(g).length?" — no papers yet":""}</option>`).join("")}</select>
       <div class="cd-chips">${cdTab==="merit"||cdTab==="items" ? "" : `<button class="${!cdLevel?"active":""}" data-cd-level="">All</button>`}${levels.map(l=>`<button class="${l===cdLevel?"active":""}" data-cd-level="${escapeHtml(l)}">${escapeHtml(l)}</button>`).join("")}</div>
     </div>
     <div class="cd-tabs">${tabs.map(([k,l])=>`<button class="${cdTab===k?"active":""}" data-cd-tab="${k}">${l}</button>`).join("")}</div>
@@ -8764,6 +8828,8 @@ function renderContestDashboard(){
   main.querySelectorAll("[data-cd-tab]").forEach(b=>b.addEventListener("click", ()=>{ cdTab = b.dataset.cdTab; renderContestDashboard(); }));
   document.getElementById("cd-xlsx").addEventListener("click", openDashDownloads);
   document.getElementById("cd-add-student").addEventListener("click", ()=>openRoundStudentEditor(cdGroup, null));
+  document.getElementById("cd-new-event")?.addEventListener("click", ()=>openEventDialog(null));
+  document.getElementById("cd-edit-event")?.addEventListener("click", ()=>openEventDialog(eventFor(cdGroup)));
   if(cdGroup) loadAndRenderDashboard();
 }
 async function loadAndRenderDashboard(){
@@ -8799,6 +8865,9 @@ async function loadAndRenderDashboard(){
       return;
     }
     if(cdGroup!==want || !document.getElementById("cd-body")) return;
+    // The list may add categories that have no paper yet -- redraw the chips.
+    const chips = document.querySelector(".cd-chips");
+    if(chips && levelsInRound(want).some(l=>!chips.querySelector(`[data-cd-level="${CSS.escape(l)}"]`))){ renderContestDashboard(); return; }
   }
   renderDashboardBody();
 }
