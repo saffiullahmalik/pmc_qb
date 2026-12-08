@@ -215,6 +215,8 @@
   .co-card{ display:flex; gap:10px; align-items:center; border:1px solid var(--border); border-radius:10px; padding:10px 12px; background:var(--surface); cursor:pointer; }
   .co-main{ flex:1; min-width:0; }
   .co-name{ font-weight:600; font-size:15px; }
+  .co-when{ margin-top:3px; font-size:13px; font-weight:600; color:var(--accent); }
+  .ct-when{ margin-top:4px; font-size:14px; font-weight:700; color:var(--accent); }
   .co-reason{ margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .co-call{ min-width:52px; min-height:52px; justify-content:center; font-size:22px; text-decoration:none; border-radius:50%; }
   @media (max-width:640px){ .co-kpis .cd-kpi .n{ font-size:20px; } }
@@ -8022,6 +8024,8 @@ function attPill(c){
   return (c?.callCount ? `<span class="pill">Called, no status</span>` : `<span class="pill">Not called yet</span>`);
 }
 function accomText(c){ return c?.status!=="confirmed" ? "" : c.accommodation==="1" ? "1 day" : c.accommodation==="2" ? "2 days" : c.accommodation==="none" ? "Not needed" : "Not asked"; }
+// Test day and centre: what a coordinator tells the student.
+function dayCentreText(c){ return [c?.testDay ? `📅 ${c.testDay}` : "", c?.center ? `📍 ${c.center}` : (c?.testCity ? `📍 ${c.testCity}` : "")].filter(Boolean).join("  ·  "); }
 function wasContacted(c){ return !!(c && (c.callCount>0 || c.status)); }
 function phoneDigits(v){ return String(v||"").replace(/\D/g,""); }
 function waLink(v){
@@ -8037,6 +8041,7 @@ function contactFields(s, p){
   const pick = k=>s?.[k] || p[k] || "";
   return {formB:s.formB, name:pick("name"), fatherName:pick("fatherName"), phone:pick("phone"), whatsapp:pick("whatsapp"),
     city:pick("city"), district:pick("district"), category:pick("category"), center:pick("center"), school:pick("school"),
+    testDay:pick("testDay"), testCity:pick("testCity"),
     roster:s.roster || roundSlug(s.round||""), round:s.round||""};
 }
 function contactCounts(list){
@@ -8085,7 +8090,8 @@ function openContactPanel(getC, onChange){
     const noteDraft = document.getElementById("ct-note")?.value || "";
     root.innerHTML = `<div class="overlay" id="ct-ov"><div class="drawer ct-drawer">
       <div class="drawer-head"><div><h2 style="margin:0; font-size:17px;">${escapeHtml(c.name||c.formB)}</h2>
-        <div class="hint">${escapeHtml([c.category, c.city||c.district, c.school].filter(Boolean).join(" · "))}${c.fatherName?` · Father: ${escapeHtml(c.fatherName)}`:""}</div></div>
+        <div class="hint">${escapeHtml([c.category, c.city||c.district, c.school].filter(Boolean).join(" · "))}${c.fatherName?` · Father: ${escapeHtml(c.fatherName)}`:""}</div>
+        ${dayCentreText(c) ? `<div class="ct-when">${escapeHtml(dayCentreText(c))}</div>` : `<div class="hint" style="color:var(--gold);">Test day / centre not on the list — ask the admin</div>`}</div>
         <button class="btn small ghost" id="ct-close">Close</button></div>
       <div class="ct-contact">
         ${tel ? `<a class="btn primary ct-big" href="tel:${escapeHtml(tel)}">📞 Call ${escapeHtml(c.phone)}</a>` : `<span class="hint">No phone number on record.</span>`}
@@ -8157,7 +8163,7 @@ function openContactPanel(getC, onChange){
 
 /* --- Coordinator tab ("Calls & Attendance") --- */
 let coUnsub = null, coMap = new Map(), coReady = false, coRound = (()=>{ try{ return localStorage.getItem("pmcqb-co-round")||""; }catch(e){ return ""; } })();
-let coFilter = "tocall", coQuery = "", coDraw = null;
+let coFilter = "tocall", coQuery = "", coDraw = null, coDay = "";
 function stopCoSubs(){ if(coUnsub){ coUnsub(); coUnsub = null; } coReady = false; }
 function renderCoord(){
   const main = document.getElementById("main");
@@ -8184,7 +8190,9 @@ function renderCoord(){
   const qv = coQuery.trim().toLowerCase(), qd = qv.replace(/\D/g,"");
   const FILTERS = [["tocall","To call",c=>!wasContacted(c)],["no_response","No response",c=>c.status==="no_response" || (wasContacted(c) && !c.status)],["confirmed","Confirmed",c=>c.status==="confirmed"],["declined","Not coming",c=>c.status==="declined"],["all","All",()=>true]];
   const fn = (FILTERS.find(f=>f[0]===coFilter)||FILTERS[0])[2];
-  const list = mine.filter(c=>fn(c) && (!qv || String(c.name||"").toLowerCase().includes(qv) || (qd.length>=4 && (phoneDigits(c.phone).includes(qd) || String(c.formB).includes(qd))) || String(c.city||"").toLowerCase().includes(qv)))
+  const days = Array.from(new Set(mine.map(c=>c.testDay).filter(Boolean))).sort();
+  if(coDay && !days.includes(coDay)) coDay = "";
+  const list = mine.filter(c=>fn(c) && (!coDay || c.testDay===coDay) && (!qv || String(c.name||"").toLowerCase().includes(qv) || (qd.length>=4 && (phoneDigits(c.phone).includes(qd) || String(c.formB).includes(qd))) || String(c.city||"").toLowerCase().includes(qv)))
     .sort((a,b)=>String(a.name||"").localeCompare(String(b.name||"")));
   main.innerHTML = `
     <div class="cd-head"><h1>Calls &amp; Attendance</h1>
@@ -8192,11 +8200,13 @@ function renderCoord(){
     ${all.length===0 ? emptyState("No students are assigned to you yet. The contest manager will assign them.") : `
     <div class="cd-kpis co-kpis">${cdKpi(K.total,"Assigned")}${cdKpi(K.notCalled,"Not called yet",K.notCalled?"warn":"")}${cdKpi(K.confirmed,"Confirmed","good")}${cdKpi(K.declined,"Not coming",K.declined?"bad":"")}${cdKpi(K.noResponse,"No response",K.noResponse?"warn":"")}${cdKpi(K.acc1+" / "+K.acc2,"Stay 1 day / 2 days")}${cdKpi(K.guests,"Guests")}</div>
     <input type="search" id="co-q" placeholder="Search name, phone, city" value="${escapeHtml(coQuery)}" class="co-search" />
-    <div class="cd-chips co-chips">${FILTERS.map(([k,l,f])=>`<button class="${coFilter===k?"active":""}" data-co-filter="${k}">${l} (${mine.filter(f).length})</button>`).join("")}</div>
+    ${days.length>1 ? `<div class="cd-chips co-chips"><button class="${!coDay?"active":""}" data-co-day="">All days</button>${days.map(d=>`<button class="${coDay===d?"active":""}" data-co-day="${escapeHtml(d)}">📅 ${escapeHtml(d)} (${mine.filter(c=>c.testDay===d).length})</button>`).join("")}</div>` : ""}
+    <div class="cd-chips co-chips">${FILTERS.map(([k,l,f])=>`<button class="${coFilter===k?"active":""}" data-co-filter="${k}">${l} (${mine.filter(c=>f(c) && (!coDay || c.testDay===coDay)).length})</button>`).join("")}</div>
     <div class="co-list">${list.length===0 ? `<p class="hint" style="padding:12px;">Nobody here.</p>` : list.map(c=>{ const tel = phoneDigits(c.phone); return `
       <div class="co-card" data-co-open="${escapeHtml(c.id)}">
         <div class="co-main"><div class="co-name">${escapeHtml(c.name||c.formB)}</div>
           <div class="hint">${escapeHtml([c.category, c.city||c.district].filter(Boolean).join(" · "))}${c.lastContactAt?` · last call ${fmtDate(c.lastContactAt)}`:""}</div>
+          ${dayCentreText(c) ? `<div class="co-when">${escapeHtml(dayCentreText(c))}</div>` : ""}
           <div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">${attPill(c)}${c.status==="confirmed"&&c.accommodation&&c.accommodation!=="none"?`<span class="pill">🛏 ${accomText(c)}</span>`:""}${c.status==="confirmed"&&+c.guests===1?`<span class="pill">+1 guest</span>`:""}</div>
           ${c.reason?`<div class="hint co-reason">${escapeHtml(c.reason)}</div>`:""}</div>
         ${tel ? `<a class="btn co-call" href="tel:${escapeHtml(tel)}" data-co-call title="Call">📞</a>` : ""}
@@ -8205,6 +8215,7 @@ function renderCoord(){
   const q = document.getElementById("co-q");
   q?.addEventListener("input", ()=>{ coQuery = q.value; renderCoord(); const q2 = document.getElementById("co-q"); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); });
   main.querySelectorAll("[data-co-filter]").forEach(b=>b.addEventListener("click", ()=>{ coFilter = b.dataset.coFilter; renderCoord(); }));
+  main.querySelectorAll("[data-co-day]").forEach(b=>b.addEventListener("click", ()=>{ coDay = b.dataset.coDay; renderCoord(); }));
   main.querySelectorAll("[data-co-call]").forEach(a=>a.addEventListener("click", e=>e.stopPropagation()));
   main.querySelectorAll("[data-co-open]").forEach(el=>el.addEventListener("click", ()=>{
     const id = el.dataset.coOpen;
@@ -8214,7 +8225,7 @@ function renderCoord(){
 
 /* --- Contest Dashboard: Pre-contest tab (managers) --- */
 let cdContacts = new Map(), cdContactsFor = "", cdContactUnsub = null, cdContactsReady = false;
-let pcStatus = "", pcCoord = "", pcQuery = "", pcShow = 150, pcDraw = null;
+let pcStatus = "", pcCoord = "", pcQuery = "", pcShow = 150, pcDraw = null, pcDay = "";
 function stopCdContacts(){ if(cdContactUnsub){ cdContactUnsub(); cdContactUnsub = null; } cdContactsFor = ""; cdContactsReady = false; }
 function ensureCdContacts(group){
   const roster = roundSlug(group);
@@ -8248,7 +8259,10 @@ function renderDashPrecontest(body){
   const coordName = e=>allTeachers.find(t=>t.email===e)?.name || cdContacts.size && [...cdContacts.values()].find(c=>c.coordinatorEmail===e)?.coordinatorName || e || "—";
   const qv = pcQuery.trim().toLowerCase(), qd = qv.replace(/\D/g,"");
   const STAT = {"":()=>true, notcalled:c=>!wasContacted(c), confirmed:c=>c.status==="confirmed", declined:c=>c.status==="declined", no_response:c=>c.status==="no_response", pending:c=>c.status!=="confirmed"&&c.status!=="declined", accom:c=>c.status==="confirmed"&&(c.accommodation==="1"||c.accommodation==="2"), guests:c=>c.status==="confirmed"&&+c.guests===1};
-  const list = contacts.filter(c=>(STAT[pcStatus]||STAT[""])(c) && (!pcCoord || c.coordinatorEmail===pcCoord)
+  const pcDays = Array.from(new Set(contacts.map(c=>c.testDay).filter(Boolean))).sort();
+  if(pcDay && !pcDays.includes(pcDay)) pcDay = "";
+  const byDayCentre = {}; contacts.forEach(c=>{ const k = `${c.testDay||"(no day)"}|${c.center||c.testCity||"(no centre)"}`; (byDayCentre[k] = byDayCentre[k] || []).push(c); });
+  const list = contacts.filter(c=>(STAT[pcStatus]||STAT[""])(c) && (!pcCoord || c.coordinatorEmail===pcCoord) && (!pcDay || c.testDay===pcDay)
       && (!qv || String(c.name||"").toLowerCase().includes(qv) || String(c.city||"").toLowerCase().includes(qv) || (qd.length>=4 && (String(c.formB).includes(qd) || phoneDigits(c.phone).includes(qd)))))
     .sort((a,b)=>String(a.name||"").localeCompare(String(b.name||"")));
   const coordRow = (email, arr)=>{ const k = contactCounts(arr), pct = k.total ? Math.round(k.contacted/k.total*100) : 0;
@@ -8268,6 +8282,7 @@ function renderDashPrecontest(body){
     <p class="hint" style="margin:0 0 8px;">Pending = not yet confirmed or declined (${K.noResponse} no response, ${K.notCalled} not called yet). Accommodation and guests count confirmed students only${K.accAsk?`; ${K.accAsk} confirmed student(s) not yet asked about accommodation`:""}. Expected on the day: <b>${K.confirmed} students + ${K.guests} guests = ${K.confirmed+K.guests}</b>.</p>
     <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
       <button class="btn small primary" id="pc-assign">👥 Assign to coordinators…</button>
+      ${contacts.length ? `<button class="btn small" id="pc-refresh" title="Copy the latest phone, test day, centre etc. from the student list to the calling list (calls and statuses are kept)">⟳ Refresh contact details</button>` : ""}
       ${coords.length===0 ? `<span class="hint">No PMC Coordinator (focal person) accounts yet — an admin creates them in Admin → Manage teachers: pick the role "PMC Coordinator (focal person)", or add it with ＋ Roles.</span>` : ""}
     </div>
     ${Object.keys(byCoord).length ? `<div class="cd-card"><div class="cd-card-title">Coordinators</div><div class="table-wrap"><table class="data cd-table">
@@ -8276,14 +8291,18 @@ function renderDashPrecontest(body){
     ${!lvl && Object.keys(byCat).length>1 ? `<div class="cd-card"><div class="cd-card-title">By category</div><div class="table-wrap"><table class="data cd-table">
       <thead><tr><th>Category</th><th>Assigned</th><th>Confirmed</th><th>Declined</th><th>Pending</th><th>Stay 1 day</th><th>Stay 2 days</th><th>Guests</th></tr></thead>
       <tbody>${Object.entries(byCat).sort((a,b)=>(LEVELS.indexOf(a[0])+1||99)-(LEVELS.indexOf(b[0])+1||99)).map(([k,arr])=>{ const x = contactCounts(arr); return `<tr><td>${escapeHtml(k)}</td><td class="mono">${x.total}</td><td class="mono">${x.confirmed}</td><td class="mono">${x.declined}</td><td class="mono">${x.pending}</td><td class="mono">${x.acc1}</td><td class="mono">${x.acc2}</td><td class="mono">${x.guests}</td></tr>`; }).join("")}</tbody></table></div></div>` : ""}
+    ${Object.keys(byDayCentre).length>1 ? `<div class="cd-card"><div class="cd-card-title">By test day and centre</div><div class="table-wrap"><table class="data cd-table">
+      <thead><tr><th>Test day</th><th>Centre</th><th>Assigned</th><th>Confirmed</th><th>Declined</th><th>Pending</th><th>Stay 1 day</th><th>Stay 2 days</th><th>Guests</th><th>Expected people</th></tr></thead>
+      <tbody>${Object.entries(byDayCentre).sort((a,b)=>a[0].localeCompare(b[0])).map(([k,arr])=>{ const [d,ce] = k.split("|"), x = contactCounts(arr); return `<tr><td>${escapeHtml(d)}</td><td>${escapeHtml(ce)}</td><td class="mono">${x.total}</td><td class="mono">${x.confirmed}</td><td class="mono">${x.declined}</td><td class="mono ${x.pending?"cd-warn":""}">${x.pending}</td><td class="mono">${x.acc1}</td><td class="mono">${x.acc2}</td><td class="mono">${x.guests}</td><td class="mono"><b>${x.confirmed+x.guests}</b></td></tr>`; }).join("")}</tbody></table></div></div>` : ""}
     ${contacts.length ? `<div class="cd-filters" style="margin-bottom:6px;">
+      ${pcDays.length>1 ? `<select id="pc-day"><option value="">All test days</option>${pcDays.map(d=>`<option ${pcDay===d?"selected":""}>${escapeHtml(d)}</option>`).join("")}</select>` : ""}
       <input type="search" id="pc-q" placeholder="Search name, phone, city, Form B" value="${escapeHtml(pcQuery)}" style="min-width:220px;" />
       <select id="pc-status">${[["","All statuses"],["notcalled","Not called yet"],["pending","Pending"],["no_response","No response"],["confirmed","Confirmed"],["declined","Declined"],["accom","Needs accommodation"],["guests","Bringing a guest"]].map(([k,l])=>`<option value="${k}" ${pcStatus===k?"selected":""}>${l}</option>`).join("")}</select>
       <select id="pc-coord"><option value="">All coordinators</option>${Object.keys(byCoord).map(e=>`<option value="${escapeHtml(e)}" ${pcCoord===e?"selected":""}>${escapeHtml(coordName(e))}</option>`).join("")}</select>
       <span class="hint">${list.length} shown</span></div>
     <div class="cd-card" style="padding:0;"><div class="table-wrap"><table class="data cd-table">
-      <thead><tr><th>Name</th><th>Category</th><th>City</th><th>Phone</th><th>Coordinator</th><th>Status</th><th>Stay</th><th>Guest</th><th>Calls</th><th>Comment</th></tr></thead>
-      <tbody>${list.slice(0,pcShow).map(c=>`<tr data-pc-open="${escapeHtml(c.id)}" style="cursor:pointer;"><td><b>${escapeHtml(c.name||c.formB)}</b></td><td>${escapeHtml(c.category||"")}</td><td>${escapeHtml(c.city||c.district||"")}</td><td class="mono">${escapeHtml(c.phone||"")}</td><td>${escapeHtml(coordName(c.coordinatorEmail))}</td><td>${attPill(c)}</td><td>${escapeHtml(accomText(c))}</td><td class="mono">${c.status==="confirmed"?(+c.guests===1?"1":"0"):""}</td><td class="mono">${c.callCount||0}</td><td class="hint">${escapeHtml(String(c.reason||"").slice(0,80))}</td></tr>`).join("")}</tbody>
+      <thead><tr><th>Name</th><th>Category</th><th>Test day</th><th>Centre</th><th>City</th><th>Phone</th><th>Coordinator</th><th>Status</th><th>Stay</th><th>Guest</th><th>Calls</th><th>Comment</th></tr></thead>
+      <tbody>${list.slice(0,pcShow).map(c=>`<tr data-pc-open="${escapeHtml(c.id)}" style="cursor:pointer;"><td><b>${escapeHtml(c.name||c.formB)}</b></td><td>${escapeHtml(c.category||"")}</td><td>${escapeHtml(c.testDay||"")}</td><td>${escapeHtml(c.center||c.testCity||"")}</td><td>${escapeHtml(c.city||c.district||"")}</td><td class="mono">${escapeHtml(c.phone||"")}</td><td>${escapeHtml(coordName(c.coordinatorEmail))}</td><td>${attPill(c)}</td><td>${escapeHtml(accomText(c))}</td><td class="mono">${c.status==="confirmed"?(+c.guests===1?"1":"0"):""}</td><td class="mono">${c.callCount||0}</td><td class="hint">${escapeHtml(String(c.reason||"").slice(0,80))}</td></tr>`).join("")}</tbody>
     </table></div></div>
     ${list.length>pcShow ? `<button class="btn small" id="pc-more" style="margin-top:6px;">Show more (${list.length-pcShow})</button>` : ""}` : emptyState(roster.length ? "Nobody is on the calling list yet. Click “Assign to coordinators”." : "No student list for this round yet — upload it in the Students tab.")}`;
   document.getElementById("pc-assign").addEventListener("click", openCoordAssignDialog);
@@ -8291,6 +8310,24 @@ function renderDashPrecontest(body){
   q?.addEventListener("input", ()=>{ pcQuery = q.value; pcShow = 150; renderDashPrecontest(body); const q2 = document.getElementById("pc-q"); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); });
   document.getElementById("pc-status")?.addEventListener("change", e=>{ pcStatus = e.target.value; pcShow = 150; renderDashPrecontest(body); });
   document.getElementById("pc-coord")?.addEventListener("change", e=>{ pcCoord = e.target.value; pcShow = 150; renderDashPrecontest(body); });
+  document.getElementById("pc-day")?.addEventListener("change", e=>{ pcDay = e.target.value; pcShow = 150; renderDashPrecontest(body); });
+  document.getElementById("pc-refresh")?.addEventListener("click", async e=>{
+    // Re-copy contact details (phone, test day, centre, ...) from the round
+    // list + profile; coordinator, calls and statuses are not touched.
+    const btn = e.target; btn.disabled = true;
+    try{
+      const profiles = await loadProfiles().catch(()=>new Map());
+      const byF = new Map((studentsCache||[]).map(s=>[s.formB, s])), now = new Date().toISOString();
+      const ups = [];
+      [...cdContacts.values()].forEach(c=>{ const s = byF.get(c.formB); if(!s) return;
+        const cf = contactFields({...s, roster:c.roster, round:c.round}, profiles.get(c.formB)), patch = {};
+        ["name","fatherName","phone","whatsapp","city","district","category","center","school","testDay","testCity"].forEach(k=>{ if(String(c[k]??"")!==String(cf[k]??"")) patch[k] = cf[k]; });
+        if(Object.keys(patch).length) ups.push([c.id, {...patch, updatedAt:now, updatedBy:currentUser.email}]); });
+      for(let i=0;i<ups.length;i+=400){ const b = writeBatch(db); ups.slice(i,i+400).forEach(([id,d])=>b.update(doc(db,"contactList",id), d)); await b.commit(); }
+      toast(ups.length ? `Updated ${ups.length} record(s)` : "Already up to date");
+    }catch(err){ console.error(err); toast("Couldn't refresh ("+(err.code||err.message)+")"); }
+    btn.disabled = false;
+  });
   document.getElementById("pc-more")?.addEventListener("click", ()=>{ pcShow += 300; renderDashPrecontest(body); });
   body.querySelectorAll("[data-pc-open]").forEach(tr=>tr.addEventListener("click", ()=>{
     const id = tr.dataset.pcOpen;
@@ -8515,7 +8552,7 @@ async function openRoundStudentEditor(group, formB){
       const ct = cdContacts.get(studentDocId(roster, rec.formB));
       if(ct){
         const cf = contactFields({...rec, roster, round:group}, profilesCache?.get(rec.formB)); const cPatch = {};
-        ["name","fatherName","phone","whatsapp","city","district","category","center","school"].forEach(k=>{ if(String(ct[k]??"")!==String(cf[k]??"")) cPatch[k] = cf[k]; });
+        ["name","fatherName","phone","whatsapp","city","district","category","center","school","testDay","testCity"].forEach(k=>{ if(String(ct[k]??"")!==String(cf[k]??"")) cPatch[k] = cf[k]; });
         if(Object.keys(cPatch).length) await updateDoc(doc(db,"contactList",ct.id), {...cPatch, updatedAt:now, updatedBy:currentUser.email});
       }
       auditStudent({kind: isNew ? "enrol" : "profile_updated", formB:rec.formB, roster, round:group, summary: isNew ? `Added to "${group}" from the Contest Dashboard` : `"${group}" list: ${changes.join("; ")}`.slice(0,900)});
@@ -8551,8 +8588,8 @@ async function exportAttendanceExcel(){
   const byF = new Map(contacts.map(c=>[c.formB, c]));
   const unassigned = (studentsCache||[]).filter(s=>(!cdLevel || s.category===cdLevel) && !byF.has(s.formB));
   const coordName = e=>allTeachers.find(t=>t.email===e)?.name || e || "";
-  const head = ["Form B","Name","Father Name","Category","City","District","School","Phone","WhatsApp","Coordinator","Attendance","Reason / comment","Accommodation","Guests","Calls","Last call","Last call result","Updated by","Updated at"];
-  const rowOf = c=>[c.formB, c.name||"", c.fatherName||"", c.category||"", c.city||"", c.district||"", c.school||"", c.phone||"", c.whatsapp||"", coordName(c.coordinatorEmail), c.status?attLabel(c.status):(c.callCount?"Called, no status":"Not called yet"), c.reason||"", accomText(c), c.status==="confirmed"?(+c.guests||0):"", c.callCount||0, c.lastContactAt||"", CALL_OUTCOMES.find(o=>o.k===c.lastOutcome)?.l||"", c.updatedByName||"", c.updatedAt||""];
+  const head = ["Form B","Name","Father Name","Category","Test day","Test centre","City","District","School","Phone","WhatsApp","Coordinator","Attendance","Reason / comment","Accommodation","Guests","Calls","Last call","Last call result","Updated by","Updated at"];
+  const rowOf = c=>[c.formB, c.name||"", c.fatherName||"", c.category||"", c.testDay||"", c.center||c.testCity||"", c.city||"", c.district||"", c.school||"", c.phone||"", c.whatsapp||"", coordName(c.coordinatorEmail), c.status?attLabel(c.status):(c.callCount?"Called, no status":"Not called yet"), c.reason||"", accomText(c), c.status==="confirmed"?(+c.guests||0):"", c.callCount||0, c.lastContactAt||"", CALL_OUTCOMES.find(o=>o.k===c.lastOutcome)?.l||"", c.updatedByName||"", c.updatedAt||""];
   const K = contactCounts(contacts);
   const summary = [["Round", cdGroup], ["Category", cdLevel||"All"], ["Downloaded", new Date().toLocaleString()], [],
     ["On the student list", contacts.length+unassigned.length], ["Assigned to a coordinator", contacts.length], ["Contacted", K.contacted], ["Confirmed", K.confirmed], ["Declined (not coming)", K.declined], ["Pending", K.pending], ["  of which no response", K.noResponse], ["  of which not called yet", K.notCalled],
@@ -8564,8 +8601,11 @@ async function exportAttendanceExcel(){
   calls.sort((a,b)=>String(b[0]).localeCompare(String(a[0])));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summary), "Summary");
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...contacts.map(rowOf), ...unassigned.map(s=>[s.formB, s.name||"", s.fatherName||"", s.category||"", s.city||"", s.district||"", s.school||"", s.phone||"", "", "(not assigned)", "Not called yet"])]), "Attendance");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...contacts.map(rowOf), ...unassigned.map(s=>[s.formB, s.name||"", s.fatherName||"", s.category||"", s.testDay||"", s.center||s.testCity||"", s.city||"", s.district||"", s.school||"", s.phone||"", "", "(not assigned)", "Not called yet"])]), "Attendance");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...contacts.filter(c=>c.status==="confirmed" && (c.accommodation==="1"||c.accommodation==="2")).map(rowOf)]), "Accommodation");
+  const dc = {}; contacts.forEach(c=>{ const k = `${c.testDay||"(no day)"}|${c.center||c.testCity||"(no centre)"}`; (dc[k] = dc[k] || []).push(c); });
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Test day","Centre","Assigned","Confirmed","Declined","Pending","Stay 1 day","Stay 2 days","Guests","Expected people"],
+    ...Object.entries(dc).sort((a,b)=>a[0].localeCompare(b[0])).map(([k,arr])=>{ const [d,ce] = k.split("|"), x = contactCounts(arr); return [d, ce, x.total, x.confirmed, x.declined, x.pending, x.acc1, x.acc2, x.guests, x.confirmed+x.guests]; })]), "By day and centre");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["When","Form B","Student","By","Result","Note"], ...calls]), "Call log");
   XLSX.writeFile(wb, xlsxName("attendance_accommodation"));
 }
