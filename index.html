@@ -8262,7 +8262,7 @@ function renderDashPrecontest(body){
     <p class="hint" style="margin:0 0 8px;">Pending = not yet confirmed or declined (${K.noResponse} no response, ${K.notCalled} not called yet). Accommodation and guests count confirmed students only${K.accAsk?`; ${K.accAsk} confirmed student(s) not yet asked about accommodation`:""}. Expected on the day: <b>${K.confirmed} students + ${K.guests} guests = ${K.confirmed+K.guests}</b>.</p>
     <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
       <button class="btn small primary" id="pc-assign">👥 Assign to coordinators…</button>
-      ${coords.length===0 ? `<span class="hint">No Event Coordinator accounts yet — an admin creates them in Admin → Manage teachers (role "Event Coordinator").</span>` : ""}
+      ${coords.length===0 ? `<span class="hint">No PMC Coordinator (focal person) accounts yet — an admin creates them in Admin → Manage teachers: pick the role "PMC Coordinator (focal person)", or add it with ＋ Roles.</span>` : ""}
     </div>
     ${Object.keys(byCoord).length ? `<div class="cd-card"><div class="cd-card-title">Coordinators</div><div class="table-wrap"><table class="data cd-table">
       <thead><tr><th>Coordinator</th><th>Assigned</th><th>Contacted</th><th>Progress</th><th>Confirmed</th><th>Declined</th><th>No response</th><th>Not called</th><th>Calls logged</th><th>Calls today</th><th>Last activity</th></tr></thead>
@@ -8315,7 +8315,7 @@ function planCoordSplit(students, coordEmails, mode, existingLoad){
 function openCoordAssignDialog(){
   const coords = coordinatorsList();
   const root = document.getElementById("confirm-root");
-  if(!coords.length){ toast("Create Event Coordinator accounts first (Admin → Manage teachers)"); return; }
+  if(!coords.length){ toast("Create PMC Coordinator (focal person) accounts first (Admin → Manage teachers)"); return; }
   const all = (studentsCache||[]);
   const centers = Array.from(new Set(all.map(s=>s.center).filter(Boolean))).sort();
   const levels = Array.from(new Set(all.map(s=>s.category).filter(Boolean))).sort((a,b)=>LEVELS.indexOf(a)-LEVELS.indexOf(b));
@@ -9429,7 +9429,7 @@ function renderDemoSection(){
    studentAudit is append-only by design, so the history stays, plus one
    "round reset" entry. */
 const TEST_ROLES = [
-  ["event_coordinator","Event Coordinator"], ["registration_manager","Registration desk"], ["invigilator","Response entry (invigilator)"],
+  ["event_coordinator","PMC Coordinator (focal person)"], ["registration_manager","Registration desk"], ["invigilator","Response entry (invigilator)"],
   ["response_reviewer","Response reviewer"], ["contest_manager","Contest manager"],
 ];
 function renderResetSection(){
@@ -17888,7 +17888,7 @@ function renderActivityLog(){
       </div>`).join("")}</div>`;
 }
 
-const ROLE_LABEL = {teacher:"Teacher", qb_lead:"QB Lead", admin:"Admin", external_reviewer:"External Reviewer", uploader:"Uploader", automation:"Automation", student_reviewer:"Student Reviewer", invigilator:"Invigilator", contest_manager:"Contest Manager", response_reviewer:"Response Reviewer", registration_manager:"Contest Registration Manager", event_coordinator:"Event Coordinator"};
+const ROLE_LABEL = {teacher:"Teacher", qb_lead:"QB Lead", admin:"Admin", external_reviewer:"External Reviewer", uploader:"Uploader", automation:"Automation", student_reviewer:"Student Reviewer", invigilator:"Invigilator", contest_manager:"Contest Manager", response_reviewer:"Response Reviewer", registration_manager:"Contest Registration Manager", event_coordinator:"PMC Coordinator (focal person)"};
 
 function renderTeachersTable(list){
   allTeachers = list;
@@ -18024,7 +18024,7 @@ async function addTeacher(){
 // What each role gives, shown in the roles dialog.
 const ROLE_HELP = {teacher:"writes and reviews questions", qb_lead:"locks questions", admin:"everything, incl. managing staff", external_reviewer:"reads and comments on questions",
   uploader:"Upload tab", automation:"service account", student_reviewer:"Review Students tab", invigilator:"Response Entry", contest_manager:"contests, dashboard, results",
-  response_reviewer:"Verify Responses", registration_manager:"Registration Desk", event_coordinator:"Calls & Attendance (pre-contest)"};
+  response_reviewer:"Verify Responses", registration_manager:"Registration Desk", event_coordinator:"focal person — calls students before contest day (Calls & Attendance tab)"};
 function openRolesDialog(email){
   const t = allTeachers.find(x=>x.email===email); if(!t) return;
   const root = document.getElementById("confirm-root");

@@ -1642,6 +1642,8 @@ The harder part of this bug: an already-affected session was saved with `status:
   - **Rules** (deploy needed): in `questions` update, `isTextReviewByMe()` lets the assigned reviewer change only `promptEn, promptUr, textReview, updatedAt, editHistory`, even on a locked question; `isTextReviewAssign()` lets admins/contest managers write only `textReview`/`updatedAt` (contest managers aren't content teachers).
   - Verified e2e 102/102: assignment of a paper's 3 IQ questions; teacher edits English+Urdu of a locked question (status stays finalized, history logged) and marks another fine with a note; a teacher with 30 old-round reviews sees them as "Earlier rounds", not against the cap.
 
+**Coordinator role label (Dec 2026, real report: "I am unable to find role PMC coordinator / focal person")**: `ROLE_LABEL.event_coordinator` is now "PMC Coordinator (focal person)" (was "Event Coordinator"), with matching wording in the roles dialog, the test-logins list and the "no coordinators yet" hints. The stored role id stays `event_coordinator`, so rules and existing accounts are unaffected.
+
 ## Files in this repo
 
 - `index.html` — the entire app (UI + Firebase config + all logic). Real Firebase config values are already filled in (project `pmc-qb`) — not placeholders.
