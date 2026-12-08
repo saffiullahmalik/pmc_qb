@@ -222,6 +222,7 @@
   .rd-bio span{ display:block; font-size:11px; color:var(--ink-dim); }
   .rd-bio b{ color:var(--ink); font-weight:600; }
   .rd-done{ text-align:center; padding:30px 10px; }
+  .rd-vss{ margin-top:10px; padding:10px; border:1px solid var(--gold); background:var(--gold-soft); border-radius:8px; font-size:14px; }
   .ceremony h2{ font-size:20px; border-bottom:2px solid #000; margin:18px 0 6px; padding-bottom:4px; }
   .cs-cat{ break-inside:avoid-page; }
   .cs-row{ display:grid; grid-template-columns:90px 1fr 150px; gap:12px; padding:8px 0; border-bottom:1px solid #ccc; break-inside:avoid; }
@@ -7616,7 +7617,7 @@ const REG_CHECKS = [
 function auditText(r){
   if(r.kind==="registration"){
     const ch = REG_CHECKS.map(c=>`${c.l.split(" —")[0]}: ${r.checks?.[c.k]==="ok"?"✓":r.checks?.[c.k]==="no"?"✗":"—"}`).join(", ");
-    return `${r.status==="verified"?"Verified":"Not verified"} at the desk (${r.round||r.roster})${r.rollNo?` — roll no ${r.rollNo}`:""}. ${ch}${r.remark?`. Remark: ${r.remark}`:""}`;
+    return `${r.status==="verified"?"Verified":"Not verified"} at the desk (${r.round||r.roster})${r.rollNo?` — roll no ${r.rollNo}`:""}. ${ch}${r.vssClasses!=null?`. VSS classes taken: ${r.vssClasses}`:""}${r.remark?`. Remark: ${r.remark}`:""}`;
   }
   if(r.kind==="photo") return `Photo ${r.source==="registration desk"?"captured at the registration desk":"changed"} (${r.source||""})`;
   return r.summary || r.kind;
@@ -7687,7 +7688,7 @@ function renderRdList(){
   body.innerHTML = `
     <div class="re-tabs">${[["waiting","Waiting"],["verified","Verified"],["flagged","Not verified"]].map(([k,l])=>`<button type="button" class="${rdTab===k&&!qv?"active":""}" data-rd-tab="${k}">${l} <b>${rdReady?groups[k].length:"…"}</b></button>`).join("")}</div>
     <input type="search" id="rd-q" placeholder="Form B (13 digits), roll no or name" value="${escapeHtml(rdQuery)}" inputmode="search" autocomplete="off" style="font-size:16px;" />
-    <div id="rd-results">${list.length ? list.slice(0,80).map(s=>`<button type="button" class="re-card" data-rd-open="${escapeHtml(s.formB)}">${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}<div class="re-card-main"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span><div class="hint">${escapeHtml([s.fatherName?"s/o "+s.fatherName:"", s.category, s.center].filter(Boolean).join(" · "))}</div></div><div class="re-card-status">${regStatusPill(s)}</div></button>`).join("")
+    <div id="rd-results">${list.length ? list.slice(0,80).map(s=>`<button type="button" class="re-card" data-rd-open="${escapeHtml(s.formB)}">${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}<div class="re-card-main"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span><div class="hint">${escapeHtml([s.fatherName?"s/o "+s.fatherName:"", s.category, s.center].filter(Boolean).join(" · "))}</div>${s.vssFlag?`<div class="hint" style="color:var(--gold); font-weight:600;">⚑ Already in VSS — ask how many classes${s.registration?.vssClasses!=null?` (said ${s.registration.vssClasses})`:""}</div>`:""}</div><div class="re-card-status">${regStatusPill(s)}</div></button>`).join("")
       : `<div class="hint" style="margin:12px 2px;">${qv ? (d.length===13 ? `Form B ${d} is not enrolled in this round${rdCenter?" at this centre":""}. <button class="btn small" id="rd-walkin">Look up the profile</button>` : "No match. Type all 13 digits of the Form B to look the student up.") : rdTab==="waiting" ? "Nobody waiting. 🎉" : "None."}</div>`}</div>`;
   body.querySelectorAll("[data-rd-tab]").forEach(b=>b.addEventListener("click", ()=>{ rdTab = b.dataset.rdTab; rdQuery = ""; renderRdList(); }));
   const q = document.getElementById("rd-q");
@@ -7749,6 +7750,8 @@ async function openRdStudent(formB){
       <div class="cd-card" style="margin-top:8px;"><div class="cd-card-title">Details</div><div id="rd-bio" class="hint">${loadingState("")}</div></div>
       <div class="cd-card"><div class="cd-card-title">Checks</div>
         ${REG_CHECKS.map(c=>`<div class="rd-check" data-rd-check="${c.k}"><span class="rd-check-l">${escapeHtml(c.l)}</span><button type="button" class="btn rd-yes" data-v="ok">✓</button><button type="button" class="btn rd-no" data-v="no">✗</button></div>`).join("")}
+        ${s.vssFlag ? `<div class="rd-vss"><div><b>⚑ Already in VSS.</b> Ask the student: <b>“How many VSS classes did you take?”</b></div>
+          <div style="display:flex; gap:8px; align-items:center; margin-top:6px;"><input type="number" id="rd-vss-classes" inputmode="numeric" min="0" max="999" step="1" placeholder="Number of classes" value="${prev?.vssClasses ?? ""}" style="width:170px; min-height:44px; font-size:16px;" /><span class="hint">Enter 0 if none. Needed to verify.</span></div></div>` : ""}
         <div class="field" style="margin-top:8px;"><label>Remark (optional; required if something is ✗)</label><textarea id="rd-remark" rows="2" placeholder="e.g. Smart card forgotten, father's CNIC copy seen"></textarea></div>
       </div>
       <div class="re-entry-bottom">
@@ -7758,11 +7761,14 @@ async function openRdStudent(formB){
     </div>`;
   const paintChecks = ()=>{
     body.querySelectorAll("[data-rd-check]").forEach(row=>{ const v = rdChecks[row.dataset.rdCheck]; row.querySelector(".rd-yes").classList.toggle("on", v==="ok"); row.querySelector(".rd-no").classList.toggle("on", v==="no"); row.classList.toggle("bad", v==="no"); });
-    const allOk = REG_CHECKS.every(c=>rdChecks[c.k]==="ok");
+    const vssIn = document.getElementById("rd-vss-classes");
+    const vssOk = !vssIn || /^\d{1,3}$/.test(vssIn.value.trim());
+    const allOk = REG_CHECKS.every(c=>rdChecks[c.k]==="ok") && vssOk;
     document.getElementById("rd-verify").disabled = !allOk;
   };
   body.querySelectorAll("[data-rd-check] button").forEach(b=>b.addEventListener("click", ()=>{ const k = b.closest("[data-rd-check]").dataset.rdCheck; rdChecks[k] = rdChecks[k]===b.dataset.v ? undefined : b.dataset.v; paintChecks(); }));
   document.getElementById("rd-remark").addEventListener("input", e=>{ rdRemark = e.target.value; });
+  document.getElementById("rd-vss-classes")?.addEventListener("input", ()=>paintChecks());
   document.getElementById("rd-back").addEventListener("click", ()=>{ rdOpen = null; renderRdList(); });
   document.getElementById("rd-verify").addEventListener("click", ()=>rdSave(s, "verified"));
   document.getElementById("rd-reject").addEventListener("click", ()=>{ if(!document.getElementById("rd-remark").value.trim()){ toast("Write a remark saying what is wrong"); document.getElementById("rd-remark").focus(); return; } rdSave(s, "rejected"); });
@@ -7793,6 +7799,10 @@ async function rdSave(s, status){
   const knownMax = Math.max(studentSummaries[roster]?.maxRoll||0, ...[...rdList.values()].map(x=>+x.rollNo||0));
   const now = new Date().toISOString(), by = currentUser.email, byName = currentUser.displayName || currentUser.email;
   const checks = {}; REG_CHECKS.forEach(c=>{ checks[c.k] = rdChecks[c.k] || null; });
+  // Already-in-VSS students: the number of VSS classes they say they took.
+  const vssRaw = (document.getElementById("rd-vss-classes")?.value||"").trim();
+  const vssClasses = /^\d{1,3}$/.test(vssRaw) ? +vssRaw : null;
+  if(s.vssFlag && status==="verified" && vssClasses==null){ toast("Enter how many VSS classes the student took"); btns.forEach(b=>b && (b.disabled = false)); return; }
   try{
     const res = await runTransaction(db, async tx=>{
       const cur = (await tx.get(ref)).data() || {};
@@ -7803,11 +7813,11 @@ async function rdSave(s, status){
         tx.set(cref, {next:roll+1, updatedAt:now, updatedBy:by}, {merge:true});
         assigned = true;
       }
-      const reg = {status, checks, remark, by, byName, at:now, ...(roll!=null?{rollNo:roll}:{})};
+      const reg = {status, checks, remark, by, byName, at:now, ...(roll!=null?{rollNo:roll}:{}), ...(vssClasses!=null?{vssClasses}:{})};
       tx.update(ref, {registration:reg, ...(assigned?{rollNo:roll}:{}), updatedAt:now, regHistory:[...(cur.regHistory||[]).slice(-9), reg]});
       return {roll, assigned};
     });
-    auditStudent({kind:"registration", formB:s.formB, roster, round:rdGroup, center:s.center||rdCenter||"", status, checks, remark, rollNo:res.roll, rollAssigned:res.assigned});
+    auditStudent({kind:"registration", formB:s.formB, roster, round:rdGroup, center:s.center||rdCenter||"", status, checks, remark, rollNo:res.roll, rollAssigned:res.assigned, ...(vssClasses!=null?{vssClasses}:{})});
     if(status!=="verified"){ toast("Saved as not verified"); rdOpen = null; renderRdList(); return; }
     const body = document.getElementById("rd-body");
     body.innerHTML = `<div class="rd-done"><div class="hint">Roll number for</div><div style="font-size:18px; font-weight:700;">${escapeHtml(s.name||s.formB)}</div><div class="rd-big-roll mono">${res.roll}</div>
@@ -8273,7 +8283,7 @@ function renderDashRegistration(body){
     ${list.length===0 ? emptyState(all.length ? "Nobody matches." : "No student list for this round yet.") : `
     <div class="cd-card" style="padding:0;"><div class="table-wrap"><table class="data cd-table">
       <thead><tr><th>Roll</th><th>Name</th><th>Form B</th><th>Category</th><th>Centre</th><th>Desk</th><th title="${escapeHtml(REG_CHECKS.map(c=>c.l).join(" · "))}">Checks</th><th>Remark</th><th>By</th><th>When</th>${cdContacts.size?"<th>Attendance call</th>":""}</tr></thead>
-      <tbody>${list.slice(0,rgShow).map(s=>`<tr data-cd-edit="${escapeHtml(s.formB)}" style="cursor:pointer;"><td class="mono">${s.rollNo??""}</td><td><b>${escapeHtml(s.name||"")}</b></td><td class="mono">${escapeHtml(s.formB)}</td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.center||"")}</td><td>${regStatusPill(s)}</td><td class="mono">${s.registration?checks(s):""}</td><td class="hint">${escapeHtml(s.registration?.remark||"")}</td><td>${escapeHtml(s.registration?.byName||s.registration?.by||"")}</td><td class="mono hint">${s.registration?.at?fmtDate(s.registration.at):""}</td>${cdContacts.size?`<td>${contactsBy.get(s.formB)?attPill(contactsBy.get(s.formB)):`<span class="hint">—</span>`}</td>`:""}</tr>`).join("")}</tbody>
+      <tbody>${list.slice(0,rgShow).map(s=>`<tr data-cd-edit="${escapeHtml(s.formB)}" style="cursor:pointer;"><td class="mono">${s.rollNo??""}</td><td><b>${escapeHtml(s.name||"")}</b></td><td class="mono">${escapeHtml(s.formB)}</td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.center||"")}</td><td>${regStatusPill(s)}</td><td class="mono">${s.registration?checks(s):""}</td><td class="hint">${s.vssFlag?`<b style="color:var(--gold);">⚑ VSS${s.registration?.vssClasses!=null?` · ${s.registration.vssClasses} classes`:""}</b> `:""}${escapeHtml(s.registration?.remark||"")}</td><td>${escapeHtml(s.registration?.byName||s.registration?.by||"")}</td><td class="mono hint">${s.registration?.at?fmtDate(s.registration.at):""}</td>${cdContacts.size?`<td>${contactsBy.get(s.formB)?attPill(contactsBy.get(s.formB)):`<span class="hint">—</span>`}</td>`:""}</tr>`).join("")}</tbody>
     </table></div></div>
     ${list.length>rgShow ? `<button class="btn small" id="rg-more" style="margin-top:6px;">Show more (${list.length-rgShow})</button>` : ""}`}`;
   const q = document.getElementById("rg-q");
@@ -8415,8 +8425,8 @@ async function exportRegistrationExcel(){
   const all = (studentsCache||[]).filter(s=>!cdLevel || s.category===cdLevel).sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name).localeCompare(String(b.name)));
   const contactsBy = new Map([...cdContacts.values()].map(c=>[c.formB, c]));
   const st = s=>s.registration?.status==="verified" ? "Verified" : s.registration ? "Not verified" : "Not at the desk yet";
-  const ws = XLSX.utils.aoa_to_sheet([["Roll No","Form B","Name","Father Name","Category","Test Center","School","Desk status",...REG_CHECKS.map(c=>c.l),"Remark","By","When","Attendance call"],
-    ...all.map(s=>[s.rollNo??"", s.formB, s.name||"", s.fatherName||"", s.category||"", s.center||"", s.school||"", st(s), ...REG_CHECKS.map(c=>s.registration?.checks?.[c.k]==="ok"?"✓":s.registration?.checks?.[c.k]==="no"?"✗":""), s.registration?.remark||"", s.registration?.byName||s.registration?.by||"", s.registration?.at||"", contactsBy.get(s.formB)?attLabel(contactsBy.get(s.formB).status):""])]);
+  const ws = XLSX.utils.aoa_to_sheet([["Roll No","Form B","Name","Father Name","Category","Test Center","School","Desk status",...REG_CHECKS.map(c=>c.l),"Already in VSS","VSS classes taken","Remark","By","When","Attendance call"],
+    ...all.map(s=>[s.rollNo??"", s.formB, s.name||"", s.fatherName||"", s.category||"", s.center||"", s.school||"", st(s), ...REG_CHECKS.map(c=>s.registration?.checks?.[c.k]==="ok"?"✓":s.registration?.checks?.[c.k]==="no"?"✗":""), s.vssFlag?"Yes":"", s.vssFlag?(s.registration?.vssClasses??""):"", s.registration?.remark||"", s.registration?.byName||s.registration?.by||"", s.registration?.at||"", contactsBy.get(s.formB)?attLabel(contactsBy.get(s.formB).status):""])]);
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Registration");
   XLSX.writeFile(wb, xlsxName("registration_status"));
 }
@@ -8537,7 +8547,7 @@ function computeCategoryResults(group, level, subsAll, settings){
     // "Already in VSS" students count only if an admin decides so; until
     // then they're ranked provisionally and marked as needing a decision.
     const vssFlag = !!sd?.vssFlag, decision = sd?.meritDecision || "";
-    return {...r, rollNo: sd?.rollNo ?? null, studentId: sd?.id || null, fatherName: sd?.fatherName || "", enteredBy:[...r.enteredBy].join(", "), name: sd?.name||r.name, school: sd?.school||r.school, city: sd?.city||r.city, district: sd?.district||r.district, testCity: sd?.testCity||r.testCity||"", center: sd?.center||r.center||"", phone: sd?.phone||"", vssFlag, decision, notCounted: decision==="exclude", r1, r2, final: Math.round(final*100)/100};
+    return {...r, rollNo: sd?.rollNo ?? null, studentId: sd?.id || null, fatherName: sd?.fatherName || "", enteredBy:[...r.enteredBy].join(", "), name: sd?.name||r.name, school: sd?.school||r.school, city: sd?.city||r.city, district: sd?.district||r.district, testCity: sd?.testCity||r.testCity||"", center: sd?.center||r.center||"", phone: sd?.phone||"", vssFlag, decision, vssClasses: sd?.registration?.vssClasses ?? null, notCounted: decision==="exclude", r1, r2, final: Math.round(final*100)/100};
   });
   const key = r=>[Math.round(r.final*1000), st.tieBreak==="hardest" ? Math.round(r.hard*10000) : 0, st.tieBreak==="hardest" ? Math.round(r.dsum*10000) : 0];
   const cmp = (a,b)=>{ const ka=key(a), kb=key(b); for(let i=0;i<3;i++){ if(ka[i]!==kb[i]) return kb[i]-ka[i]; } return 0; };
@@ -8790,7 +8800,7 @@ function renderDashMerit(body){
         <td class="mono">${r.excluded?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Excluded</span>`:r.notCounted?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Not counted</span>`:`<b>${r.rank}</b>${r.tied?" =":""}`}</td>
         <td class="mono">${r.rollNo??""}</td><td><a href="#" data-cd-edit="${escapeHtml(r.formB)}" title="Edit student details">${escapeHtml(r.name||"—")}</a></td><td class="mono">${escapeHtml(r.formB)}</td><td>${escapeHtml(r.school||"")}</td><td>${escapeHtml(r.center||r.testCity||"")}</td>
         <td class="mono">${fmt(r.r1)}</td><td class="mono">${fmt(r.r2)}</td><td class="mono">${r.r3}</td><td class="mono"><b>${fmt(r.final)}</b></td><td class="mono">${fmt(r.hard)}</td>
-        <td>${r.vssFlag ? (canManageContests ? `<select data-vss-decision="${escapeHtml(r.formB)}" style="font-size:12px; ${r.decision?"":"border-color:var(--gold);"}"><option value="" ${!r.decision?"selected":""}>⚑ Decide…</option><option value="count" ${r.decision==="count"?"selected":""}>Count</option><option value="exclude" ${r.decision==="exclude"?"selected":""}>Don't count</option></select>` : (r.decision==="count"?"Counted":r.decision==="exclude"?"Not counted":"⚑ Pending")) : ""}</td>
+        <td>${r.vssFlag && r.vssClasses!=null ? `<div class="hint" style="white-space:nowrap;">${r.vssClasses} VSS class${r.vssClasses===1?"":"es"}</div>` : r.vssFlag ? `<div class="hint">classes not asked</div>` : ""}${r.vssFlag ? (canManageContests ? `<select data-vss-decision="${escapeHtml(r.formB)}" style="font-size:12px; ${r.decision?"":"border-color:var(--gold);"}"><option value="" ${!r.decision?"selected":""}>⚑ Decide…</option><option value="count" ${r.decision==="count"?"selected":""}>Count</option><option value="exclude" ${r.decision==="exclude"?"selected":""}>Don't count</option></select>` : (r.decision==="count"?"Counted":r.decision==="exclude"?"Not counted":"⚑ Pending")) : ""}</td>
         <td>${(r.scans||[]).map(cid=>{ const p = R.papers.find(x=>x.id===cid); return `<button class="btn small" data-scan-proof="${escapeHtml(cid)}|${escapeHtml(r.formB)}" title="View the scanned sheet">📄${R.papers.length>1&&p?` D${p.day}S${p.slot}`:""}</button>`; }).join(" ")}</td>
       </tr>`).join("")}</tbody></table></div></div>
     ${filtered.length>100 && !cdShowAll ? `<button class="btn small" id="cd-show-all" style="margin-top:6px;">Show all ${filtered.length}</button>` : ""}`}
@@ -9426,8 +9436,8 @@ async function exportResultsExcel(levels){
     levels.forEach(level=>{
       const R = computeCategoryResults(cdGroup, level, cdSubs, cdSettings);
       if(!R.papers.length) return;
-      const merit = [["Rank","Tied","Roll no","Name","Form B","School","City","District","Test center","Test city","Phone","Already in VSS","VSS decision","Round 1","Round 2",`Round 3 (of ${R.r3Max})`,"Final score","Tie-break points","Status","Entered by","Scanned copy"],
-        ...R.rows.map(r=>[r.rank??"", r.tied?"tie":"", r.rollNo??"", r.name, r.formB, r.school, r.city, r.district, r.center||"", r.testCity||"", r.phone, r.vssFlag?"Yes":"", r.vssFlag?(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending"):"", r.r1??"", r.r2??"", r.r3, r.final, Math.round(r.hard*100)/100, r.excluded?"Excluded":r.notCounted?"Not counted (VSS)":"", r.enteredBy, (r.scans||[]).length?"Yes":""])];
+      const merit = [["Rank","Tied","Roll no","Name","Form B","School","City","District","Test center","Test city","Phone","Already in VSS","VSS classes taken","VSS decision","Round 1","Round 2",`Round 3 (of ${R.r3Max})`,"Final score","Tie-break points","Status","Entered by","Scanned copy"],
+        ...R.rows.map(r=>[r.rank??"", r.tied?"tie":"", r.rollNo??"", r.name, r.formB, r.school, r.city, r.district, r.center||"", r.testCity||"", r.phone, r.vssFlag?"Yes":"", r.vssFlag?(r.vssClasses??""):"", r.vssFlag?(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending"):"", r.r1??"", r.r2??"", r.r3, r.final, Math.round(r.hard*100)/100, r.excluded?"Excluded":r.notCounted?"Not counted (VSS)":"", r.enteredBy, (r.scans||[]).length?"Yes":""])];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(merit), `${level} Merit`);
       const items = [["#","Section","Question","Chapter","Difficulty","Attempts","Correct","p-value","Discrimination","Quality"],
         ...R.items.map((it,i)=>[i+1, it.section||"", it.q.titleEn||"", it.q.unit||"", it.q.difficulty||"", it.attempts, it.correct, it.p==null?"":Math.round(it.p*100)/100, it.d==null?"":Math.round(it.d*100)/100, it.p!=null?qualityLabel(it.p,it.d).l:""])];
