@@ -215,6 +215,7 @@
   .co-card{ display:flex; gap:10px; align-items:center; border:1px solid var(--border); border-radius:10px; padding:10px 12px; background:var(--surface); cursor:pointer; }
   .co-main{ flex:1; min-width:0; }
   .co-name{ font-weight:600; font-size:15px; }
+  .ca-bulk{ display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:6px; padding:6px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2,#f6f8f7); }
   .co-when{ margin-top:3px; font-size:13px; font-weight:600; color:var(--accent); }
   .ct-when{ margin-top:4px; font-size:14px; font-weight:700; color:var(--accent); }
   .co-reason{ margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -8337,11 +8338,12 @@ function renderDashPrecontest(body){
 // Split students between coordinators. Contiguous blocks keep each city
 // with one person where possible; "by city"/"by category" hand whole groups
 // to whoever has the fewest so far.
-const COORD_GROUP_MODES = {city:"City", district:"District", center:"Test centre", category:"Category"};
+const COORD_GROUP_MODES = {city:"City", district:"District", center:"Test centre", day:"Test day", category:"Category"};
 function coordGroupKey(s, mode){
   if(mode==="district") return s.district || s.city || "(no district)";
   if(mode==="city") return s.city || s.district || "(no city)";
   if(mode==="center") return s.center || s.testCity || "(no centre)";
+  if(mode==="day") return s.testDay || "(no test day)";
   return s.category || "(no category)";
 }
 function planCoordSplit(students, coordEmails, mode, existingLoad){
@@ -8369,9 +8371,10 @@ function openCoordAssignDialog(){
   const all = (studentsCache||[]);
   const centers = Array.from(new Set(all.map(s=>s.center).filter(Boolean))).sort();
   const levels = Array.from(new Set(all.map(s=>s.category).filter(Boolean))).sort((a,b)=>LEVELS.indexOf(a)-LEVELS.indexOf(b));
-  const st = {coords:new Set(coords.map(t=>t.email)), level:cdLevel||"", center:"", onlyNew:true, mode:"even", groupPick:{}};
+  const days = Array.from(new Set(all.map(s=>s.testDay).filter(Boolean))).sort();
+  const st = {coords:new Set(coords.map(t=>t.email)), level:cdLevel||"", center:"", day:"", onlyNew:true, mode:"even", groupPick:{}, ticked:new Set(), evenPool:"others"};
   const draw = ()=>{
-    const pool = all.filter(s=>(!st.level || s.category===st.level) && (!st.center || s.center===st.center));
+    const pool = all.filter(s=>(!st.level || s.category===st.level) && (!st.center || s.center===st.center) && (!st.day || s.testDay===st.day));
     const assigned = new Set([...cdContacts.values()].filter(c=>c.coordinatorEmail).map(c=>c.formB));
     const todo = st.onlyNew ? pool.filter(s=>!assigned.has(s.formB)) : pool;
     const emails = [...st.coords];
@@ -8381,44 +8384,68 @@ function openCoordAssignDialog(){
     const grouped = COORD_GROUP_MODES[st.mode];
     const groups = {};
     if(grouped) todo.forEach(s=>{ const k = coordGroupKey(s, st.mode); (groups[k] = groups[k] || []).push(s); });
-    if(grouped){
-      Object.keys(st.groupPick).forEach(k=>{ if(!emails.includes(st.groupPick[k])) delete st.groupPick[k]; });
-      const gl = {...load}; emails.forEach(e=>{ gl[e] = gl[e]||0; });
-      Object.entries(groups).forEach(([k,arr])=>{ if(st.groupPick[k]) gl[st.groupPick[k]] += arr.length; });
-      Object.entries(groups).filter(([k])=>!st.groupPick[k]).sort((a,b)=>b[1].length-a[1].length).forEach(([k,arr])=>{
-        const e = emails.slice().sort((a,b)=>gl[a]-gl[b] || a.localeCompare(b))[0]; if(e){ st.groupPick[k] = e; gl[e] += arr.length; } });
-    }
-    const plan = !emails.length ? new Map() : grouped
-      ? new Map(todo.map(s=>[s.formB, st.groupPick[coordGroupKey(s, st.mode)]]))
-      : planCoordSplit(todo, emails, st.mode, load);
+    // By district (etc.): give chosen districts to a chosen coordinator; every
+    // district left on "Split evenly" is shared out evenly -- by default among
+    // the coordinators who didn't get a district of their own.
+    let evenEmails = [];
+    let plan = new Map();
+    if(grouped && emails.length){
+      Object.keys(st.groupPick).forEach(k=>{ if(!groups[k] || !emails.includes(st.groupPick[k])) delete st.groupPick[k]; });
+      [...st.ticked].forEach(k=>{ if(!groups[k]) st.ticked.delete(k); });
+      const picked = new Set(Object.values(st.groupPick));
+      const others = emails.filter(e=>!picked.has(e));
+      evenEmails = st.evenPool==="all" || !others.length ? emails : others;
+      const evenStudents = [];
+      todo.forEach(s=>{ const k = coordGroupKey(s, st.mode), em = st.groupPick[k]; if(em) plan.set(s.formB, em); else evenStudents.push({...s, city: k}); });
+      if(evenStudents.length) planCoordSplit(evenStudents, evenEmails, "even", st.onlyNew ? load : {}).forEach((em,f)=>plan.set(f, em));
+    } else if(emails.length) plan = planCoordSplit(todo, emails, st.mode, load);
     const per = {}; plan.forEach(e=>{ if(e) per[e] = (per[e]||0)+1; });
     root.innerHTML = `<div class="overlay" style="z-index:220;"><div class="gate-card" style="width:min(560px,95vw); text-align:left; max-height:90vh; overflow:auto;">
       <h2 style="margin-top:0; font-size:16px;">Assign students to coordinators — ${escapeHtml(cdGroup)}</h2>
       <div class="field"><label>Coordinators</label>${coords.map(t=>`<label style="display:flex; gap:6px; align-items:center; font-size:13px;"><input type="checkbox" data-ca-coord="${escapeHtml(t.email)}" ${st.coords.has(t.email)?"checked":""} /> ${escapeHtml(t.name||t.email)} <span class="hint">${per[t.email]?`gets ${per[t.email]}`:""}${load[t.email]?` · already has ${load[t.email]}`:""}</span></label>`).join("")}</div>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+      <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:8px;">
+        ${days.length ? `<div class="field"><label>Test day</label><select id="ca-day"><option value="">All days</option>${days.map(d=>`<option ${st.day===d?"selected":""}>${escapeHtml(d)}</option>`).join("")}</select></div>` : ""}
         <div class="field"><label>Category</label><select id="ca-level"><option value="">All categories</option>${levels.map(l=>`<option ${st.level===l?"selected":""}>${escapeHtml(l)}</option>`).join("")}</select></div>
         <div class="field"><label>Test centre</label><select id="ca-center"><option value="">All centres</option>${centers.map(c=>`<option ${st.center===c?"selected":""}>${escapeHtml(c)}</option>`).join("")}</select></div>
       </div>
       <div class="field"><label>How to split</label><select id="ca-mode">
         <option value="even" ${st.mode==="even"?"selected":""}>Evenly (students of one city kept together where possible)</option>
-        <option value="district" ${st.mode==="district"?"selected":""}>By district — you choose a coordinator for each district</option>
-        <option value="city" ${st.mode==="city"?"selected":""}>By city — you choose a coordinator for each city</option>
-        <option value="center" ${st.mode==="center"?"selected":""}>By test centre — you choose a coordinator for each centre</option>
-        <option value="category" ${st.mode==="category"?"selected":""}>By category — you choose a coordinator for each category</option></select></div>
-      ${grouped && emails.length ? `<div class="field"><label>${COORD_GROUP_MODES[st.mode]}: who calls whom <button type="button" class="link-btn" id="ca-resuggest" style="margin-left:6px;">↻ suggest again</button></label>
-        <div class="table-wrap" style="max-height:260px; overflow:auto;"><table class="data cd-table"><thead><tr><th>${COORD_GROUP_MODES[st.mode]}</th><th>Students</th><th>Coordinator</th></tr></thead><tbody>
-        ${Object.entries(groups).sort((a,b)=>b[1].length-a[1].length || a[0].localeCompare(b[0])).map(([k,arr])=>`<tr><td>${escapeHtml(k)}</td><td class="mono">${arr.length}</td><td><select data-ca-group="${escapeHtml(k)}">${emails.map(em=>`<option value="${escapeHtml(em)}" ${st.groupPick[k]===em?"selected":""}>${escapeHtml(allTeachers.find(t=>t.email===em)?.name||em)}</option>`).join("")}</select></td></tr>`).join("")}
-        </tbody></table></div></div>` : ""}
+        <option value="district" ${st.mode==="district"?"selected":""}>By district — give some districts to a coordinator, split the rest evenly</option>
+        <option value="city" ${st.mode==="city"?"selected":""}>By city — give some cities to a coordinator, split the rest evenly</option>
+        <option value="center" ${st.mode==="center"?"selected":""}>By test centre — give some centres to a coordinator, split the rest evenly</option>
+        <option value="day" ${st.mode==="day"?"selected":""}>By test day — give a day to a coordinator, split the rest evenly</option>
+        <option value="category" ${st.mode==="category"?"selected":""}>By category — give some categories to a coordinator, split the rest evenly</option></select></div>
+      ${grouped && emails.length ? (()=>{ const name = em=>allTeachers.find(t=>t.email===em)?.name||em; const rows = Object.entries(groups).sort((a,b)=>b[1].length-a[1].length || a[0].localeCompare(b[0]));
+        return `<div class="field"><label>${COORD_GROUP_MODES[st.mode]}s — tick some and give them to one coordinator; the rest are split evenly</label>
+        <div class="ca-bulk">
+          <span class="hint">${st.ticked.size} ticked</span>
+          <select id="ca-bulk-to">${emails.map(em=>`<option value="${escapeHtml(em)}">${escapeHtml(name(em))}</option>`).join("")}</select>
+          <button type="button" class="btn small primary" id="ca-bulk-give" ${st.ticked.size?"":"disabled"}>Give ticked to this coordinator</button>
+          <button type="button" class="btn small" id="ca-bulk-even" ${st.ticked.size?"":"disabled"}>Ticked → split evenly</button>
+          <button type="button" class="link-btn" id="ca-tick-all">${st.ticked.size===rows.length?"Untick all":"Tick all"}</button>
+        </div>
+        <div class="table-wrap" style="max-height:280px; overflow:auto;"><table class="data cd-table"><thead><tr><th></th><th>${COORD_GROUP_MODES[st.mode]}</th><th>Students</th><th>Goes to</th></tr></thead><tbody>
+        ${rows.map(([k,arr])=>`<tr><td><input type="checkbox" data-ca-tick="${escapeHtml(k)}" ${st.ticked.has(k)?"checked":""} /></td><td>${escapeHtml(k)}</td><td class="mono">${arr.length}</td><td><select data-ca-group="${escapeHtml(k)}"><option value="" ${!st.groupPick[k]?"selected":""}>Split evenly</option>${emails.map(em=>`<option value="${escapeHtml(em)}" ${st.groupPick[k]===em?"selected":""}>${escapeHtml(name(em))}</option>`).join("")}</select></td></tr>`).join("")}
+        </tbody></table></div>
+        <div class="field" style="margin-top:6px;"><label>“Split evenly” shares among</label><select id="ca-evenpool">
+          <option value="others" ${st.evenPool==="others"?"selected":""}>Coordinators who didn't get a ${COORD_GROUP_MODES[st.mode].toLowerCase()} of their own</option>
+          <option value="all" ${st.evenPool==="all"?"selected":""}>All ticked coordinators</option></select>
+          <span class="hint">Now: ${evenEmails.map(name).map(escapeHtml).join(", ")||"—"}</span></div></div>`; })() : ""}
       <label style="display:flex; gap:6px; align-items:center; font-size:13px;"><input type="checkbox" id="ca-onlynew" ${st.onlyNew?"checked":""} /> Only students not yet assigned (untick to re-split everyone — calls and statuses are kept)</label>
-      <p class="hint">${todo.length} student(s) will be assigned. Their contact details (phone, WhatsApp, city, category, school) are copied to the calling list; scores are never shared with coordinators.</p>
+      <p class="hint">${[st.center, st.day, st.level].filter(Boolean).length ? `Only ${escapeHtml([st.center, st.day, st.level].filter(Boolean).join(" · "))} — run Assign again for the others. ` : ""}${todo.length} student(s) will be assigned. Their contact details (phone, WhatsApp, city, category, school) are copied to the calling list; scores are never shared with coordinators.</p>
       <div style="display:flex; gap:8px; margin-top:10px;"><button class="btn ghost" id="ca-cancel">Cancel</button><button class="btn primary" id="ca-go" ${todo.length&&emails.length?"":"disabled"}>Assign ${todo.length}</button></div>
     </div></div>`;
     root.querySelectorAll("[data-ca-coord]").forEach(b=>b.addEventListener("change", ()=>{ b.checked ? st.coords.add(b.dataset.caCoord) : st.coords.delete(b.dataset.caCoord); draw(); }));
     document.getElementById("ca-level").addEventListener("change", e=>{ st.level = e.target.value; draw(); });
     document.getElementById("ca-center").addEventListener("change", e=>{ st.center = e.target.value; draw(); });
-    document.getElementById("ca-mode").addEventListener("change", e=>{ st.mode = e.target.value; st.groupPick = {}; draw(); });
-    root.querySelectorAll("[data-ca-group]").forEach(sel=>sel.addEventListener("change", ()=>{ st.groupPick[sel.dataset.caGroup] = sel.value; draw(); }));
-    document.getElementById("ca-resuggest")?.addEventListener("click", ()=>{ st.groupPick = {}; draw(); });
+    document.getElementById("ca-day")?.addEventListener("change", e=>{ st.day = e.target.value; draw(); });
+    document.getElementById("ca-mode").addEventListener("change", e=>{ st.mode = e.target.value; st.groupPick = {}; st.ticked.clear(); draw(); });
+    root.querySelectorAll("[data-ca-group]").forEach(sel=>sel.addEventListener("change", ()=>{ if(sel.value) st.groupPick[sel.dataset.caGroup] = sel.value; else delete st.groupPick[sel.dataset.caGroup]; draw(); }));
+    root.querySelectorAll("[data-ca-tick]").forEach(cb=>cb.addEventListener("change", ()=>{ cb.checked ? st.ticked.add(cb.dataset.caTick) : st.ticked.delete(cb.dataset.caTick); draw(); }));
+    document.getElementById("ca-tick-all")?.addEventListener("click", ()=>{ const keys = [...root.querySelectorAll("[data-ca-tick]")].map(x=>x.dataset.caTick); if(st.ticked.size===keys.length) st.ticked.clear(); else keys.forEach(k=>st.ticked.add(k)); draw(); });
+    document.getElementById("ca-bulk-give")?.addEventListener("click", ()=>{ const em = document.getElementById("ca-bulk-to").value; st.ticked.forEach(k=>{ st.groupPick[k] = em; }); st.ticked.clear(); draw(); });
+    document.getElementById("ca-bulk-even")?.addEventListener("click", ()=>{ st.ticked.forEach(k=>{ delete st.groupPick[k]; }); st.ticked.clear(); draw(); });
+    document.getElementById("ca-evenpool")?.addEventListener("change", e=>{ st.evenPool = e.target.value; draw(); });
     document.getElementById("ca-onlynew").addEventListener("change", e=>{ st.onlyNew = e.target.checked; draw(); });
     document.getElementById("ca-cancel").addEventListener("click", ()=>{ root.innerHTML = ""; });
     document.getElementById("ca-go").addEventListener("click", async e=>{
