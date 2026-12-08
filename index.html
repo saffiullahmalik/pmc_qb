@@ -8298,6 +8298,7 @@ const ROUND_EDIT_FIELDS = [
   {k:"formB", l:"Form B *"}, {k:"name", l:"Name *"}, {k:"fatherName", l:"Father name"}, {k:"category", l:"Category"},
   {k:"school", l:"School"}, {k:"city", l:"City"}, {k:"district", l:"District"}, {k:"phone", l:"Phone"}, {k:"whatsapp", l:"WhatsApp"},
   {k:"center", l:"Test centre"}, {k:"testDay", l:"Test day"}, {k:"testCity", l:"Test city"}, {k:"rollNo", l:"Roll no"},
+  {k:"vssFlag", l:"Already in VSS"},
 ];
 const PROFILE_SYNC_KEYS = ["name","fatherName","category","school","city","district","phone","whatsapp","center"];
 async function openRoundStudentEditor(group, formB){
@@ -8322,7 +8323,8 @@ async function openRoundStudentEditor(group, formB){
   body.innerHTML = `
     ${formB && !enr ? `<div class="callout warn">This student isn't on ${escapeHtml(group)}'s list yet — saving adds them.</div>` : ""}
     <form id="rse-form" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:8px;">
-      ${ROUND_EDIT_FIELDS.map(f=>f.k==="category" ? `<div class="field" style="margin:0;"><label>${f.l}</label><select name="category"><option value="">—</option>${(catsInRound.length?catsInRound:LEVELS).map(l=>`<option ${cur.category===l?"selected":""}>${l}</option>`).join("")}</select></div>`
+      ${ROUND_EDIT_FIELDS.map(f=>f.k==="vssFlag" ? `<div class="field" style="margin:0;"><label>${f.l}</label><select name="vssFlag"><option value="" ${cur.vssFlag?"":"selected"}>No</option><option value="1" ${cur.vssFlag?"selected":""}>Yes — desk asks how many VSS classes</option></select></div>`
+        : f.k==="category" ? `<div class="field" style="margin:0;"><label>${f.l}</label><select name="category"><option value="">—</option>${(catsInRound.length?catsInRound:LEVELS).map(l=>`<option ${cur.category===l?"selected":""}>${l}</option>`).join("")}</select></div>`
         : `<div class="field" style="margin:0;"><label>${f.l}</label><input name="${f.k}" value="${escapeHtml(cur[f.k]??"")}" ${f.k==="formB"&&formB?"readonly":""} ${f.k==="formB"||f.k==="rollNo"?'inputmode="numeric"':""} /></div>`).join("")}
     </form>
     <p class="hint">Saved to this round's list and the student's profile${cdContacts.size?", and to the calling list if they're on it":""}. Every change is recorded in the student's history.</p>
@@ -8339,6 +8341,7 @@ async function openRoundStudentEditor(group, formB){
   document.getElementById("rse-save").addEventListener("click", async e=>{
     const fd = new FormData(formEl), rec = {};
     ROUND_EDIT_FIELDS.forEach(f=>{ rec[f.k] = String(fd.get(f.k)??"").trim(); });
+    rec.vssFlag = rec.vssFlag==="1";
     rec.formB = normalizeFormB(rec.formB);
     if(rec.formB.length<5){ toast("Enter the Form B number"); return; }
     if(rec.formB.length!==13 && !(await confirmDialog(`Form B "${rec.formB}" has ${rec.formB.length} digits, not 13. Save anyway?`))) return;
@@ -8349,8 +8352,11 @@ async function openRoundStudentEditor(group, formB){
     if(rec.rollNo && studentsCacheFor===roster && (studentsCache||[]).some(s=>s.formB!==rec.formB && String(s.rollNo)===rec.rollNo)){ toast(`Roll number ${rec.rollNo} already belongs to another student`); return; }
     const btn = e.target; btn.disabled = true;
     const now = new Date().toISOString();
-    const enrPatch = {}; ROUND_EDIT_FIELDS.forEach(f=>{ const v = f.k==="rollNo" ? (rec.rollNo ? +rec.rollNo : null) : rec[f.k]; if(String(cur[f.k]??"")!==String(v??"")) enrPatch[f.k] = v; });
-    const changes = Object.keys(enrPatch).filter(k=>k!=="formB").map(k=>`${ROUND_EDIT_FIELDS.find(f=>f.k===k).l.replace(" *","")}: "${cur[k]??""}" → "${enrPatch[k]??""}"`);
+    const enrPatch = {}; ROUND_EDIT_FIELDS.forEach(f=>{ const v = f.k==="rollNo" ? (rec.rollNo ? +rec.rollNo : null) : rec[f.k];
+      if(f.k==="vssFlag"){ if(!!cur.vssFlag!==v) enrPatch.vssFlag = v; return; }
+      if(String(cur[f.k]??"")!==String(v??"")) enrPatch[f.k] = v; });
+    const yn = v=>v===true?"Yes":v===false?"No":v;
+    const changes = Object.keys(enrPatch).filter(k=>k!=="formB").map(k=>`${ROUND_EDIT_FIELDS.find(f=>f.k===k).l.replace(" *","")}: "${yn(k==="vssFlag"?!!cur[k]:cur[k])??""}" → "${yn(enrPatch[k])??""}"`);
     if(!isNew && !changes.length){ toast("No changes"); btn.disabled = false; return; }
     try{
       const enrDoc = {...enrPatch, formB:rec.formB, roster, round:group, updatedAt:now, updatedBy:currentUser.email};
