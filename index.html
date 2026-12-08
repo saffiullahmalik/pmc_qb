@@ -1684,7 +1684,7 @@ function renderSignedOut(){
         <p>Sign in with the email and password your admin gave you.</p>
         <div style="text-align:left;">
           <div class="field"><label>Email</label><input type="email" id="login-email" autocomplete="username" /></div>
-          <div class="field"><label>Password</label><input type="password" id="login-password" autocomplete="current-password" /></div>
+          <div class="field"><label>Password</label><div style="position:relative;"><input type="password" id="login-password" autocomplete="current-password" style="width:100%; box-sizing:border-box; padding-right:44px;" /><button type="button" id="login-pw-toggle" aria-label="Show password" title="Show password" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); background:none; border:0; cursor:pointer; padding:6px 8px; color:var(--ink-dim); line-height:0;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/><line class="pw-slash" x1="3" y1="3" x2="21" y2="21" style="display:none"/></svg></button></div></div>
         </div>
         <button class="btn primary" id="login-btn" style="width:100%; justify-content:center;"><span id="login-btn-label">Sign in</span></button>
         <button class="btn ghost" id="forgot-btn" style="width:100%; justify-content:center; margin-top:6px;">Forgot password?</button>
@@ -1694,6 +1694,14 @@ function renderSignedOut(){
   const emailEl = document.getElementById("login-email");
   const passEl = document.getElementById("login-password");
   const loginBtn = document.getElementById("login-btn");
+  // Eye icon: show / hide the password while typing it.
+  document.getElementById("login-pw-toggle").addEventListener("click", e=>{
+    const btn = e.currentTarget, show = passEl.type==="password";
+    passEl.type = show ? "text" : "password";
+    btn.querySelector(".pw-slash").style.display = show ? "" : "none";
+    btn.setAttribute("aria-label", show ? "Hide password" : "Show password"); btn.title = btn.getAttribute("aria-label");
+    passEl.focus();
+  });
   const doLogin = async ()=>{
     const email = emailEl.value.trim().toLowerCase();
     const password = passEl.value;
