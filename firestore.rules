@@ -309,7 +309,17 @@ service cloud.firestore {
       // can't edit content while it stays locked; admin can always edit.
       // The content-edit branch requires isContentTeacher() -- an external
       // reviewer can still flip isMetadataOnlyChange() (e.g. a like).
-      allow update: if isTeacher() && (
+      // IQ text review (Dec 2026): the assigned reviewer may change only the
+      // English / Urdu question text and their review record -- even on a
+      // locked question; admins / contest managers may assign reviews.
+      function isTextReviewByMe() {
+        return resource.data.get("textReview", {}).get("reviewerEmail", "") == request.auth.token.email.lower() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["promptEn", "promptUr", "textReview", "updatedAt", "editHistory"]);
+      }
+      function isTextReviewAssign() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(["textReview", "updatedAt"]);
+      }
+      allow update: if (canManageContests() && isTextReviewAssign()) || (isTeacher() && isTextReviewByMe()) || isTeacher() && (
         isMetadataOnlyChange() ||
         (isContentTeacher() && (resource.data.status != "finalized"
           ? (request.resource.data.status != "finalized" || isQBLeadOrAdmin())

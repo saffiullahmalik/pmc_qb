@@ -183,6 +183,15 @@
   .pill.role-contest_manager{ background:var(--blue-soft); color:var(--blue); }
   .pill.role-response_reviewer{ background:var(--accent-soft); color:var(--accent); }
   .pill.role-registration_manager{ background:var(--accent-soft); color:var(--accent); }
+  .tr-nav{ display:flex; gap:4px; flex-wrap:wrap; margin-bottom:10px; }
+  .tr-dot{ width:30px; height:30px; border-radius:50%; border:1px solid var(--border); background:var(--surface); cursor:pointer; font-size:12px; color:var(--ink); }
+  .tr-dot.cur{ outline:2px solid var(--accent); }
+  .tr-dot.ok{ background:var(--accent-soft); color:var(--accent); }
+  .tr-dot.edited{ background:var(--blue-soft); color:var(--blue); }
+  .tr-grid{ display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:14px; align-items:start; }
+  .tr-grid textarea{ width:100%; box-sizing:border-box; font:inherit; padding:8px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--ink); }
+  .tr-preview{ border:1px solid var(--border); border-radius:8px; padding:8px; background:#fff; color:#161b19; max-height:70vh; overflow:auto; }
+  @media (max-width:800px){ .tr-grid{ grid-template-columns:1fr; } }
   .duty-cell{ font-size:12px; max-width:260px; }
   .duty-cell .pill{ margin:1px 0; }
   .pill.role-event_coordinator{ background:var(--violet-soft); color:var(--violet); }
@@ -2122,8 +2131,16 @@ function renderInsightsRail(){
   if(currentTab!=="bank" || !isTeacherApproved || !currentUser || isExternalReviewerUser || !dataReady.questions){ rail.innerHTML = ""; return; }
   const mine = questions.filter(q=>q.authorEmail===currentUser.email);
   const week = last7DaysCounts(currentUser.email);
-  const rv = myReviewStats(currentUser.email);
-  const pending = pendingReviewsFor(currentUser.email);
+  // Reviews card (Dec 2026, real report: "290 / 24 total reviews" on a
+  // teacher whose current round has 24 questions): count only reviews of
+  // questions from the active round(s), like the fairness cap does. Pending
+  // reviews from earlier rounds still show on the "to do" button.
+  const activeIds = new Set(activeAssignmentQuestions().map(q=>q.id));
+  const rv = myReviewStats(currentUser.email, activeIds);
+  const rvAll = myReviewStats(currentUser.email);
+  const pendingAll = pendingReviewsFor(currentUser.email);
+  const pending = pendingAll.filter(q=>activeIds.has(q.id));
+  const myTextReviews = textReviewsFor(currentUser.email);
   // Same fairness cap the Admin "Review workload" panel shows, surfaced
   // here too so a teacher can see for themselves why they've stopped
   // getting new reviews once they're at it.
@@ -2270,8 +2287,9 @@ function renderInsightsRail(){
     <div class="dash-chart-card">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; width:100%;">
         <b>Reviews</b>
-        <button class="btn small ${pending.length?"primary":"ghost"}" id="dash-review-now">${pending.length ? `${pending.length} to do` : "My reviews"}</button>
+        <button class="btn small ${pendingAll.length?"primary":"ghost"}" id="dash-review-now">${pendingAll.length ? `${pendingAll.length} to do` : "My reviews"}</button>
       </div>
+      <div class="hint" style="margin-top:2px;">Current round${pendingAll.length>pending.length?` · ${pendingAll.length-pending.length} still to do from earlier rounds`:""}</div>
       ${(rv.total+pending.length)>0 ? `
         <div style="display:flex; flex-direction:column; align-items:center; text-align:center;">
           ${donutChartSvg([{value:rv.total,cls:"bar-done"},{value:pending.length,cls:"bar-inreview"}], rv.total+pending.length, "done")}
@@ -2285,11 +2303,19 @@ function renderInsightsRail(){
           </div>
           ${myReviewCap!==Infinity ? `<p class="hint" style="margin:6px 0 0;">${rv.total+pending.length} / ${myReviewCap} total reviews${(rv.total+pending.length)>=myReviewCap?` — at the fairness cap, won't get more until others catch up`:""}</p>` : ""}
           ${rv.avgTime ? `<p class="hint" style="margin:4px 0 0;">Avg. time per review: ${rv.avgTime} min</p>` : ""}
-        </div>` : `<p class="hint" style="margin-top:8px;">No reviews assigned yet.</p>`}
+        </div>` : `<p class="hint" style="margin-top:8px;">No reviews assigned in the current round yet.</p>`}
+      ${rvAll.total>rv.total ? `<p class="hint" style="margin:6px 0 0;">Earlier rounds: ${rvAll.total-rv.total} reviews done</p>` : ""}
     </div>
+    ${myTextReviews.length ? (()=>{ const d = myTextReviews.filter(q=>q.textReview.status==="done").length, left = myTextReviews.length-d; return `
+    <div class="dash-chart-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; width:100%;"><b>IQ text review</b>
+        <button class="btn small ${left?"primary":"ghost"}" id="dash-textreview">${left?`${left} to check`:"Open"}</button></div>
+      <p class="hint" style="margin:6px 0 0;">${escapeHtml(Array.from(new Set(myTextReviews.map(q=>q.textReview.contestName))).join(", "))} — ${d} of ${myTextReviews.length} checked. Correct the English or Urdu wording if needed.</p>
+    </div>`; })() : ""}
   `;
   document.getElementById("dash-start-now")?.addEventListener("click", openNewQuestionGuarded);
   document.getElementById("dash-review-now")?.addEventListener("click", ()=>openMyReviewsPanel());
+  document.getElementById("dash-textreview")?.addEventListener("click", ()=>openTextReviewPanel());
   rail.querySelectorAll("[data-sentback-open]").forEach(b=>b.addEventListener("click", ()=>{
     const q = questions.find(x=>x.id===b.dataset.sentbackOpen);
     if(q) openForm(q);
@@ -4664,6 +4690,141 @@ function openReviewForm(q){
 // first), and separates what's still pending from what they've already
 // reviewed -- a "To review"/"Reviewed" tab toggle, same two buckets
 // myReviewStats() already counts for the donut above it.
+/* ===================== IQ text review (Dec 2026) =====================
+   Real request: "build review for IQ questions generated automatically --
+   send one contest to each teacher, 15 questions for review, with authority
+   to edit the Urdu or English of the question". An admin / contest manager
+   gives a paper's IQ questions to a teacher; the teacher reads each one
+   (figure, options, answer) and may correct the English and Urdu question
+   text, or confirm it's fine. Stored on the question:
+   textReview = {contestId, contestName, reviewerEmail, reviewerName,
+     assignedAt, assignedBy, status "pending"|"done", doneAt, changed, note}.
+   firestore.rules let that reviewer change only promptEn / promptUr /
+   textReview / updatedAt / editHistory, even on a locked question. */
+function paperIqQuestions(c){ return paperQuestions(c).filter(q=>q.qType==="iq_puzzle"); }
+function textReviewsFor(email){ return questions.filter(q=>q.textReview?.reviewerEmail===email); }
+function textReviewProgress(c){
+  const qs = paperIqQuestions(c), assigned = qs.filter(q=>q.textReview?.contestId===c.id);
+  const who = Array.from(new Set(assigned.map(q=>q.textReview.reviewerName||q.textReview.reviewerEmail)));
+  return {total:qs.length, assigned:assigned.length, done:assigned.filter(q=>q.textReview.status==="done").length, changed:assigned.filter(q=>q.textReview.changed).length, who};
+}
+function openIqTextReviewAssign(){
+  const papers = activeContests().filter(c=>paperIqQuestions(c).length).sort((a,b)=>paperRoundGroup(a).localeCompare(paperRoundGroup(b)) || LEVELS.indexOf(a.contestLevel)-LEVELS.indexOf(b.contestLevel));
+  const teachers = allTeachers.filter(t=>isAuthorRole(t)).sort((a,b)=>String(a.name||a.email).localeCompare(String(b.name||b.email)));
+  const root = document.getElementById("modal-root");
+  if(!papers.length){ toast("No active paper has IQ questions"); return; }
+  const pick = {}; papers.forEach(c=>{ const p = textReviewProgress(c); const cur = paperIqQuestions(c).find(q=>q.textReview?.contestId===c.id)?.textReview?.reviewerEmail; pick[c.id] = cur || ""; });
+  const draw = ()=>{
+    root.innerHTML = `<div class="overlay" id="ov"><div class="drawer wide">
+      <div class="drawer-head"><h2 style="margin:0; font-size:16px;">IQ text review — give each paper to a teacher</h2><button class="btn small ghost" id="tr-close">Close</button></div>
+      <p class="desc" style="margin-top:0;">Each teacher reads the IQ questions of their paper and corrects the English or Urdu wording if needed (they can't change figures, options or answers). Locked questions stay locked; only the text can change.</p>
+      <div style="display:flex; gap:8px; margin-bottom:8px; flex-wrap:wrap;"><button class="btn small" id="tr-auto">Auto: one paper per teacher</button><span class="hint">${teachers.length} teacher(s) · ${papers.length} paper(s) with IQ questions</span></div>
+      <div class="table-wrap"><table class="data cd-table"><thead><tr><th>Round</th><th>Category</th><th>IQ questions</th><th>Review so far</th><th>Teacher</th></tr></thead><tbody>
+        ${papers.map(c=>{ const p = textReviewProgress(c); return `<tr><td>${escapeHtml(paperRoundGroup(c))}</td><td>${escapeHtml(paperShortLabel(c))}</td><td class="mono">${p.total}</td>
+          <td>${p.assigned ? `<span class="mono">${p.done}/${p.assigned}</span> done${p.changed?` · ${p.changed} edited`:""} <span class="hint">${escapeHtml(p.who.join(", "))}</span>` : `<span class="hint">not sent</span>`}</td>
+          <td><select data-tr-pick="${escapeHtml(c.id)}"><option value="">—</option>${teachers.map(t=>`<option value="${escapeHtml(t.email)}" ${pick[c.id]===t.email?"selected":""}>${escapeHtml(t.name||t.email)}</option>`).join("")}</select></td></tr>`; }).join("")}
+      </tbody></table></div>
+      <label style="display:flex; gap:6px; align-items:center; font-size:13px; margin-top:8px;"><input type="checkbox" id="tr-reset" /> Send again even if a question was already reviewed (starts its review over)</label>
+      <div style="display:flex; gap:8px; margin-top:10px;"><span style="flex:1;"></span><button class="btn primary" id="tr-save">Send for review</button></div>
+    </div></div>`;
+    document.getElementById("tr-close").addEventListener("click", closeModal);
+    root.querySelectorAll("[data-tr-pick]").forEach(s=>s.addEventListener("change", ()=>{ pick[s.dataset.trPick] = s.value; }));
+    document.getElementById("tr-auto").addEventListener("click", ()=>{
+      // Fewest papers first, so it spreads one paper per teacher.
+      const load = Object.fromEntries(teachers.map(t=>[t.email, 0]));
+      Object.values(pick).forEach(e=>{ if(e in load) load[e]++; });
+      papers.filter(c=>!pick[c.id]).forEach(c=>{
+        const authors = new Set(paperIqQuestions(c).map(q=>q.authorEmail));
+        const cand = teachers.filter(t=>!authors.has(t.email)).sort((a,b)=>load[a.email]-load[b.email] || Math.random()-0.5)[0] || teachers.sort((a,b)=>load[a.email]-load[b.email])[0];
+        if(cand){ pick[c.id] = cand.email; load[cand.email]++; }
+      });
+      draw();
+    });
+    document.getElementById("tr-save").addEventListener("click", async e=>{
+      const reset = document.getElementById("tr-reset").checked, now = new Date().toISOString();
+      const writes = [];
+      papers.forEach(c=>{ const em = pick[c.id]; if(!em) return; const t = allTeachers.find(x=>x.email===em);
+        paperIqQuestions(c).forEach(q=>{
+          const tr = q.textReview;
+          if(tr && tr.contestId===c.id && tr.reviewerEmail===em && (tr.status==="pending" || !reset)) return;
+          if(tr && tr.status==="done" && tr.contestId===c.id && !reset && tr.reviewerEmail===em) return;
+          writes.push([q.id, {textReview:{contestId:c.id, contestName:paperDisplayName(c), reviewerEmail:em, reviewerName:t?.name||em, assignedAt:now, assignedBy:currentUser.email, status:"pending", changed:false, note:""}, updatedAt:now}]);
+        }); });
+      if(!writes.length){ toast("Nothing new to send"); return; }
+      e.target.disabled = true;
+      try{
+        for(let i=0;i<writes.length;i+=400){ const b = writeBatch(db); writes.slice(i,i+400).forEach(([id,d])=>b.update(doc(db,"questions",id), d)); await b.commit(); }
+        logActivity("iq_text_review_sent", `Sent ${writes.length} IQ question(s) for text review`, null);
+        toast(`Sent ${writes.length} question(s) for review`); closeModal();
+      }catch(err){ console.error(err); toast("Couldn't send ("+(err.code||err.message)+")"); e.target.disabled = false; }
+    });
+  };
+  draw();
+}
+// Teacher side: the questions given to me, one at a time.
+function openTextReviewPanel(startId){
+  const root = document.getElementById("modal-root");
+  const email = currentUser.email;
+  const list = ()=>textReviewsFor(email).sort((a,b)=>String(a.textReview.contestName).localeCompare(String(b.textReview.contestName)) || String(a.textReview.assignedAt).localeCompare(String(b.textReview.assignedAt)) || String(a.id).localeCompare(String(b.id)));
+  let curId = startId || (list().find(q=>q.textReview.status!=="done") || list()[0])?.id;
+  const draw = ()=>{
+    const all = list(), idx = all.findIndex(q=>q.id===curId), q = all[idx];
+    if(!q){ root.innerHTML = ""; toast("Nothing to review"); return; }
+    const done = all.filter(x=>x.textReview.status==="done").length;
+    root.innerHTML = `<div class="overlay" id="ov"><div class="drawer wide">
+      <div class="drawer-head"><div><h2 style="margin:0; font-size:16px;">IQ text review — ${escapeHtml(q.textReview.contestName||"")}</h2><div class="hint">Question ${idx+1} of ${all.length} · ${done} done</div></div><button class="btn small ghost" id="tr-close">Close</button></div>
+      <div class="tr-nav">${all.map((x,i)=>`<button class="tr-dot ${x.id===q.id?"cur":""} ${x.textReview.status==="done"?(x.textReview.changed?"edited":"ok"):""}" data-tr-go="${x.id}" title="Question ${i+1}">${i+1}</button>`).join("")}</div>
+      <div class="tr-grid">
+        <div><div class="ct-label">How it looks</div><div id="tr-preview" class="tr-preview">${questionPreviewHtml(q, {includeAnswer:true})}</div></div>
+        <div>
+          <div class="ct-label">English question text</div>
+          <textarea id="tr-en" rows="5">${escapeHtml(q.promptEn||"")}</textarea>
+          <div class="ct-label" style="margin-top:8px;">Urdu question text</div>
+          <textarea id="tr-ur" rows="5" dir="rtl" style="font-family:'Noto Nastaliq Urdu',serif; line-height:2;">${escapeHtml(q.promptUr||"")}</textarea>
+          <div class="ct-label" style="margin-top:8px;">Note for the admin (optional)</div>
+          <input id="tr-note" value="${escapeHtml(q.textReview.note||"")}" placeholder="e.g. option C is also correct; figure unclear" style="width:100%;" />
+          <p class="hint">You can change the English and Urdu wording only. If the figure, options or answer are wrong, say so in the note.</p>
+          ${q.textReview.status==="done" ? `<div class="callout" style="margin:6px 0;">Reviewed ${fmtDate(q.textReview.doneAt)}${q.textReview.changed?" — text was edited":" — no change needed"}.</div>` : ""}
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+            <button class="btn" id="tr-ok">✓ Fine as it is</button>
+            <button class="btn primary" id="tr-save">Save text changes</button>
+            <span style="flex:1;"></span>
+            <button class="btn ghost" id="tr-prev" ${idx>0?"":"disabled"}>←</button><button class="btn ghost" id="tr-next" ${idx<all.length-1?"":"disabled"}>→</button>
+          </div>
+        </div>
+      </div>
+    </div></div>`;
+    document.getElementById("tr-close").addEventListener("click", ()=>{ closeModal(); renderInsightsRail(); });
+    root.querySelectorAll("[data-tr-go]").forEach(b=>b.addEventListener("click", ()=>{ curId = b.dataset.trGo; draw(); }));
+    document.getElementById("tr-prev").addEventListener("click", ()=>{ curId = all[idx-1].id; draw(); });
+    document.getElementById("tr-next").addEventListener("click", ()=>{ curId = all[idx+1].id; draw(); });
+    const en = document.getElementById("tr-en"), ur = document.getElementById("tr-ur");
+    const preview = ()=>{ const box = document.getElementById("tr-preview"); box.innerHTML = questionPreviewHtml({...q, promptEn:en.value, promptUr:ur.value}, {includeAnswer:true}); if(window.MathJax?.typesetPromise) MathJax.typesetPromise([box]).catch(()=>{}); };
+    en.addEventListener("input", preview); ur.addEventListener("input", preview);
+    const save = async (btn, keepText)=>{
+      const newEn = keepText ? (q.promptEn||"") : en.value.trim(), newUr = keepText ? (q.promptUr||"") : ur.value.trim();
+      if(!newEn){ toast("The English text can't be empty"); return; }
+      const changed = newEn!==(q.promptEn||"") || newUr!==(q.promptUr||"");
+      if(!keepText && !changed){ toast("No change — use “Fine as it is”"); return; }
+      btn.disabled = true;
+      const now = new Date().toISOString(), note = document.getElementById("tr-note").value.trim();
+      const patch = {textReview:{...q.textReview, status:"done", doneAt:now, changed: changed || !!q.textReview.changed, note}, updatedAt:now};
+      if(changed){ patch.promptEn = newEn; patch.promptUr = newUr; patch.editHistory = arrayUnion({ts:now, by:currentUser.displayName||currentUser.email, note:`IQ text review: ${[newEn!==(q.promptEn||"")?"English":"", newUr!==(q.promptUr||"")?"Urdu":""].filter(Boolean).join(" and ")} text edited`}); }
+      try{
+        await updateDoc(doc(db,"questions",q.id), patch);
+        Object.assign(q, patch, changed ? {editHistory:[...(q.editHistory||[]), {ts:now, by:currentUser.displayName||currentUser.email, note:"IQ text review"}]} : {});
+        if(note) addDoc(collection(db,"questions",q.id,"comments"), {authorName:currentUser.displayName||currentUser.email, authorEmail:currentUser.email, text:`IQ text review note: ${note}`, createdAt:now}).catch(()=>{});
+        const next = list().find(x=>x.textReview.status!=="done");
+        toast(changed ? "Text saved" : "Marked fine");
+        curId = next ? next.id : q.id; draw();
+      }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); btn.disabled = false; }
+    };
+    document.getElementById("tr-ok").addEventListener("click", e=>save(e.target, true));
+    document.getElementById("tr-save").addEventListener("click", e=>save(e.target, false));
+    if(window.MathJax?.typesetPromise) MathJax.typesetPromise([document.getElementById("tr-preview")]).catch(()=>{});
+  };
+  draw();
+}
 function openMyReviewsPanel(){
   const root = document.getElementById("modal-root");
   const email = currentUser.email;
@@ -5858,7 +6019,7 @@ function renderContests(){
   main.innerHTML = `
     <div class="pagehead"><h1>Contests</h1>
       <div style="display:flex; gap:8px;">
-        ${canManageContests ? `<button class="btn primary" id="auto-build">⚡ Auto-build papers</button>` : ""}
+        ${canManageContests ? `<button class="btn primary" id="auto-build">⚡ Auto-build papers</button><button class="btn" id="iq-textreview" title="Give each paper's IQ questions to a teacher to check the English / Urdu wording">📝 IQ text review</button>` : ""}
         <button class="btn" id="new-session">Build session (blueprint)</button>
         <button class="btn" id="new-contest">+ Create contest by hand</button>
         ${isAdminUser && contests.some(c=>c.test) ? `<button class="btn" id="del-tests" style="color:var(--red);">🗑 Delete test papers (${contests.filter(c=>c.test).length})</button>` : ""}
@@ -6088,6 +6249,7 @@ function renderContests(){
   document.getElementById("new-contest").addEventListener("click", ()=>openContestForm());
   document.getElementById("new-session").addEventListener("click", ()=>openSessionForm());
   document.getElementById("auto-build")?.addEventListener("click", openAutoBuilder);
+  document.getElementById("iq-textreview")?.addEventListener("click", openIqTextReviewAssign);
   document.getElementById("del-tests")?.addEventListener("click", deleteTestPapers);
   main.querySelectorAll("[data-view-session]").forEach(b=>b.addEventListener("click", ()=>{
     const s = contestSessions.find(x=>x.id===b.dataset.viewSession);
@@ -14353,8 +14515,8 @@ function last7DaysCounts(email){
   for(let i=6;i>=0;i--){ const d=new Date(); d.setDate(d.getDate()-i); days.push(d); }
   return { labels: days.map(d=>d.toLocaleDateString(undefined,{weekday:"narrow"})), values: days.map(d=>countCreatedOn(email,d)) };
 }
-function myReviewStats(email){
-  const mine = questions.filter(q=>q.peerReview?.reviewerEmail===email && q.peerReview.submittedAt);
+function myReviewStats(email, onlyIds){
+  const mine = questions.filter(q=>q.peerReview?.reviewerEmail===email && q.peerReview.submittedAt && (!onlyIds || onlyIds.has(q.id)));
   const agree = mine.filter(q=>q.peerReview.outcome==="agree").length;
   const disagree = mine.filter(q=>q.peerReview.outcome==="disagree").length;
   const times = mine.map(q=>q.peerReview.reviewTimeMinutes).filter(Boolean);
@@ -17168,10 +17330,11 @@ function renderAdmin(){
   const reviewCandidates = eligibleReviewerCandidates(null, null);
   const reviewLoad = reviewLoadFor(reviewCandidates);
   const reviewCap = reviewCapFor(reviewCandidates);
+  const activeReviewIds = new Set(activeAssignmentQuestions().map(q=>q.id));
   const reviewWorkloadRows = reviewCandidates.map(t=>{
     const tr = teamRows.find(r=>r.email===t.email) || {draft:0, inReview:0, reviewed:0, done:0};
-    const rv = myReviewStats(t.email);
-    const pendingCount = pendingReviewsFor(t.email).length;
+    const rv = myReviewStats(t.email, activeReviewIds);
+    const pendingCount = pendingReviewsFor(t.email).filter(q=>activeReviewIds.has(q.id)).length;
     return { t, load: reviewLoad[t.email]||0, tr, rv, pendingCount, authorTotal: tr.draft+tr.inReview+tr.reviewed+tr.done };
   }).sort((a,b)=> b.load-a.load);
   main.innerHTML = `
