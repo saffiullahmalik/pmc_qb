@@ -475,12 +475,28 @@
   .print-overlay{ position:fixed; inset:0; background:var(--bg); z-index:200; overflow-y:auto; }
   .print-toolbar{ position:sticky; top:0; background:var(--surface); border-bottom:1px solid var(--border); padding:10px 16px; display:flex; gap:10px; align-items:center; z-index:5; color:var(--ink); }
   .print-page{ max-width:900px; margin:26px auto 60px; padding:26px 22px 60px; background:#fff; color:#161b19; border-radius:6px; box-shadow:0 4px 8px rgba(0,0,0,0.12), 0 30px 60px -20px rgba(0,0,0,0.35); }
-  .print-header{ display:flex; justify-content:space-between; align-items:flex-start; border-bottom:3px solid #0f6b5c; padding-bottom:12px; margin-bottom:16px; }
-  .print-header img{ height:70px; }
-  .print-header h1{ font-size:1.4rem; margin:0 0 4px; }
-  .print-student-info{ display:grid; grid-template-columns:1fr 1fr; gap:6px 24px; margin-top:14px; font-size:13px; }
-  .print-student-info span{ display:inline-block; border-bottom:1px solid #999; min-width:160px; }
-  .question-container{ border:0.75pt solid #333; border-radius:8px; padding:14px 16px; margin-bottom:16px; page-break-inside:avoid; box-shadow:0 1px 3px rgba(0,0,0,0.06); }
+  .print-header{ display:flex; align-items:center; gap:14px; border-bottom:2.5px solid #0f6b5c; padding-bottom:10px; margin-bottom:10px; }
+  .print-header img{ height:58px; flex:0 0 auto; }
+  .print-header .ph-main{ flex:1; min-width:0; }
+  .print-header .ph-org{ font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:#0f6b5c; font-weight:700; }
+  .print-header h1{ font-size:1.35rem; margin:2px 0 4px; line-height:1.2; }
+  .print-header .ph-sub{ display:flex; gap:6px; flex-wrap:wrap; font-size:12.5px; }
+  .print-header .ph-sub span{ border:1px solid #0f6b5c; border-radius:999px; padding:1px 9px; font-weight:600; }
+  .print-header .ph-sub .ph-doc{ color:#0f6b5c; border-width:1.5px; font-weight:800; text-transform:uppercase; letter-spacing:.04em; }
+  .print-header, .paper-section-head, .print-instructions, .print-opt-item .k{ -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  .print-header .ph-meta{ font-family:'IBM Plex Mono',monospace; font-size:11.5px; text-align:right; line-height:1.6; flex:0 0 auto; border-left:1px solid #ccd; padding-left:12px; }
+  .print-student-info{ display:grid; grid-template-columns:1fr 1fr; gap:10px 24px; margin:6px 0 8px; font-size:13px; }
+  .print-student-info > div{ display:flex; align-items:flex-end; gap:6px; }
+  .print-student-info span{ flex:1; border-bottom:1px solid #777; height:16px; }
+  .print-instructions{ font-size:12px; color:#333; border:1px solid #d6dbd8; background:#f6f8f7; border-radius:6px; padding:6px 10px; margin-bottom:12px; }
+  .paper-end{ text-align:center; font-size:12px; color:#666; margin-top:14px; letter-spacing:.08em; }
+  .print-toolbar{ flex-wrap:wrap; }
+  .pt-opt{ display:flex; align-items:center; gap:5px; font-size:12.5px; margin-left:10px; }
+  .staff-doc .staff-section h2{ font-size:1.1rem; margin:8px 0 10px; }
+  .staff-section.new-page{ page-break-before:always; break-before:page; }
+  .question-container.sol{ font-size:13px; padding:8px 12px; margin-bottom:8px; }
+  .sec-start{ break-inside:avoid; page-break-inside:avoid; }
+  .question-container{ border:0.75pt solid #333; border-radius:8px; padding:10px 14px; margin-bottom:10px; page-break-inside:avoid; break-inside:avoid; box-shadow:0 1px 3px rgba(0,0,0,0.06); }
   .print-page.compact .q-list{ column-count:2; column-gap:12px; }
   .print-page.compact .question-container{ padding:8px 10px; margin-bottom:8px; break-inside:avoid; display:inline-block; width:100%; box-sizing:border-box; box-shadow:none; }
   .print-page.compact .paper-section-head{ column-span:all; }
@@ -510,8 +526,8 @@
   .answer-blank{ flex:0 1 320px; border-bottom:2px solid currentColor; height:24px; }
   .working-space{ border:1.5px dashed currentColor; border-radius:6px; margin-top:12px; padding:4px 8px; opacity:.75; }
   .working-space span{ font-size:11px; }
-  .paper-section-head{ margin:18px 0 8px; padding:6px 10px; border-left:4px solid currentColor; background:rgba(0,0,0,.04); font-weight:700; font-size:14px; break-after:avoid; page-break-after:avoid; }
-  .paper-section-head .hint{ font-weight:400; font-size:12px; }
+  .paper-section-head{ margin:14px 0 8px; padding:5px 10px; border-left:4px solid #0f6b5c; background:#eef4f2; font-weight:700; font-size:13.5px; break-inside:avoid; page-break-inside:avoid; }
+  .paper-section-head .hint, .paper-section-head .psh-note{ font-weight:400; font-size:12px; color:#444; }
   .re-row{ display:flex; align-items:center; gap:8px; padding:4px 6px; border-radius:6px; flex-wrap:wrap; }
   .re-row.current{ background:var(--accent-soft); }
   .re-row.flagged{ outline:2px solid var(--gold); background:var(--gold-soft); }
@@ -603,13 +619,12 @@
   @page rs{ size:A4; margin:0; }
   .rs-sheet{ position:relative; width:190mm; height:270mm; background:#fff; color:#000; font-family:'Public Sans',sans-serif; }
   .print-opt-item .k{ font-weight:700; width:20px; height:20px; border-radius:50%; background:#eef1ee; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; font-size:11px; }
-  .answer-key{ page-break-before:always; }
   .answer-key-grid{ display:grid; grid-template-columns:repeat(4,1fr); gap:8px; font-size:13.5px; }
   @media print{
     body *{ visibility:hidden; }
     .print-overlay, .print-overlay *{ visibility:visible; }
     .print-overlay{ position:absolute; inset:0; overflow:visible; background:#fff; }
-    .print-page{ margin:0 auto; box-shadow:none; border-radius:0; }
+    .print-page{ margin:0 auto; box-shadow:none; border-radius:0; padding:0; max-width:none; }
     .print-toolbar{ display:none; }
     @page{ size:A4; margin:1.2cm; }
     /* Response sheet: exactly one A4 page, no browser margins (the 190×270mm
@@ -9745,7 +9760,7 @@ function renderResponseSheetPrint(c, pages){
     </div>`;
   document.body.classList.add("rs-printing");
   document.getElementById("close-print").addEventListener("click", closeModal);
-  document.getElementById("do-print").addEventListener("click", ()=>window.print());
+  document.getElementById("do-print").addEventListener("click", ()=>printWithTitle(printFileTitle(c, blank ? "Blank Response Sheet" : "Response Sheets", blank ? "" : `${pages.length} sheets`)));
 }
 
 /* --- scanner: image maths, all in the browser --- */
@@ -13885,6 +13900,25 @@ async function deleteTestPapers(){
 // generator, so the Curriculum Map and the question editor leave them out
 // (Dec 2026 request). The generator and the Assignment tab still use them.
 function isIqChapter(ch){ return /\biq\b/i.test(ch?.title||"") || /^iq/i.test(ch?.code||""); }
+// What a print run is, for its title and the saved PDF's file name.
+const PRINT_DOCS = {paper:"Question Paper", key:"Answer Key", solutions:"Solution Manual", keysol:"Answer Key and Solutions"};
+// Full, file-safe name for a printed/saved document, e.g.
+// "PMC Fall 2026 Round 3 - PMC-7 - Day 1 Slot 1 - Question Paper - 30 Qs 60 min - 2026-12-12".
+function printFileTitle(c, docLabel, extra){
+  const round = paperRoundGroup(c) || paperDisplayName(c) || "Paper";
+  const parts = [round, c.contestLevel, sittingText(c, " "), docLabel, extra, new Date().toISOString().slice(0,10)].filter(Boolean);
+  return parts.join(" - ").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 180);
+}
+// The browser names a "Save as PDF" file after document.title, so set it for
+// the print and put the app's own title back afterwards.
+function printWithTitle(title){
+  const old = document.title;
+  document.title = title;
+  const restore = ()=>{ document.title = old; window.removeEventListener("afterprint", restore); };
+  window.addEventListener("afterprint", restore);
+  window.print();
+  setTimeout(restore, 4000);
+}
 function renderPrintView(contestId, opts){
   const c = contests.find(x=>x.id===contestId);
   if(!c){ toast("Contest not found"); return; }
@@ -13896,6 +13930,12 @@ function renderPrintView(contestId, opts){
   const shuffled = !physical && opts?.shuffled !== false;
   const showWorking = opts?.working !== false;
   const showUrdu = opts?.urdu !== false;
+  // What to print (Dec 2026, real report: the question paper used to carry
+  // the answer key and solution manual at the end). The question paper never
+  // contains answers; the key / solutions print as their own documents.
+  const what = PRINT_DOCS[opts?.what] ? opts.what : "paper";
+  const docLabel = PRINT_DOCS[what];
+  const withPaper = what==="paper";
   // Print layout (Dec 2026, real request: "let the contest builder adjust
   // the format for printing, saving paper, keeping clarity and space").
   // Compact = two columns, slightly smaller text, Urdu under English.
@@ -13905,50 +13945,34 @@ function renderPrintView(contestId, opts){
   const compact = layout==="compact";
   const fsK = compact ? 0.88 : 1;
   const wsFor = q=>({...q, workingSpace: wsMode==="teacher" ? q.workingSpace : wsMode});
-  const reopen = o=>renderPrintView(contestId, {shuffled, working: showWorking, urdu: showUrdu, layout, ws: wsMode, ...o});
+  const state = {shuffled, working: showWorking, urdu: showUrdu, layout, ws: wsMode, what, seed: opts?.seed};
+  const reopen = o=>renderPrintView(contestId, {...state, ...o});
   const keepLayout = (l, w)=>{ if(canManageContests && (c.printLayout?.layout!==l || c.printLayout?.ws!==w)) updateDoc(doc(db,"contests",c.id), {printLayout:{layout:l, ws:w}}).catch(()=>{}); };
   const qs = paperQuestions(c);
   const sectionHeads = paperSectionHeads(c);
   // Each question's option order for THIS print run — shuffled per printout
-  // (SOP-independent anti-copying measure) or the stored order, toggleable.
-  const printOptions = qs.map(q=>{
+  // (anti-copying) or the stored order. The order is kept while switching
+  // between the paper and its key, so a key printed alongside matches.
+  const printOptions = (state.seed && state.seed.length===qs.length) ? state.seed : qs.map(q=>{
     const base = getQuestionOptions(q);
     return shuffled ? shuffleArray(base) : base;
   });
-  const root = document.getElementById("modal-root");
-  root.innerHTML = `
-    <div class="print-overlay" id="print-overlay">
-      <div class="print-toolbar">
-        <button class="btn ghost small" id="close-print">Close</button>
-        <button class="btn primary small" id="do-print">Print / Save as PDF</button>
-        <label style="display:flex; align-items:center; gap:5px; font-size:12.5px; margin-left:14px;"><input type="checkbox" id="toggle-borders" checked/> Question box borders</label>
-        ${physical
-          ? `<span class="hint" style="margin-left:14px;">🏫 Physical paper — options print in the saved order so entered answers match the key</span><button class="btn small" id="print-response-sheet" style="margin-left:10px;">🖨 Response sheet</button>`
-          : `<label style="display:flex; align-items:center; gap:5px; font-size:12.5px; margin-left:14px;"><input type="checkbox" id="toggle-shuffle" ${shuffled?"checked":""}/> Shuffle option order</label>`}
-        <label style="display:flex; align-items:center; gap:5px; font-size:12.5px; margin-left:14px;"><input type="checkbox" id="toggle-working" ${showWorking?"checked":""}/> Working space</label>
-        <label style="display:flex; align-items:center; gap:5px; font-size:12.5px; margin-left:14px;"><input type="checkbox" id="toggle-urdu" ${showUrdu?"checked":""}/> Urdu</label>
-        <label style="display:flex; align-items:center; gap:5px; font-size:12.5px; margin-left:14px;">Layout <select id="print-layout"><option value="normal" ${!compact?"selected":""}>One column</option><option value="compact" ${compact?"selected":""}>Compact — two columns (saves paper)</option></select></label>
-        <label style="display:flex; align-items:center; gap:5px; font-size:12.5px; margin-left:14px;">Working space <select id="print-ws">${[["teacher","As set by each teacher"],["none","None"],["small","Small for all"],["medium","Medium for all"],["large","Large for all"]].map(([v,l])=>`<option value="${v}" ${wsMode===v?"selected":""}>${l}</option>`).join("")}</select></label>
-      </div>
-      <div class="print-page ${compact?"compact":""}">
+  state.seed = printOptions;
+  const round = paperRoundGroup(c) || paperDisplayName(c);
+  const sitting = sittingText(c);
+  const totalMarks = c.totalMarks || qs.length;
+  const metaBits = [c.durationMinutes ? `Time: ${c.durationMinutes} minutes` : "", qs.length ? `Questions: ${qs.length}` : "", totalMarks ? `Total marks: ${totalMarks}` : ""].filter(Boolean);
+  const header = `
         <div class="print-header">
-          <div>
-            <img src="sundarstem_logo.png" alt="SundarSTEM" />
+          <img src="sundarstem_logo.png" alt="SundarSTEM" />
+          <div class="ph-main">
+            <div class="ph-org">Pakistan Math Contest (PMC) · a SundarSTEM project</div>
+            <h1>${escapeHtml(round)}</h1>
+            <div class="ph-sub"><span class="ph-cat">${escapeHtml(c.contestLevel||"")}</span>${sitting?` <span class="ph-sit">${escapeHtml(sitting)}</span>`:""} <span class="ph-doc">${escapeHtml(docLabel)}</span></div>
           </div>
-          <div style="text-align:right;">
-            <h1>${escapeHtml(c.headerText || paperDisplayName(c))}</h1>
-            <p class="mono" style="margin:0;">${c.durationMinutes?"Time: "+c.durationMinutes+" Minutes":""}${c.durationMinutes && qs.length ? " | " : ""}${qs.length?"Total Questions: "+qs.length:""}${c.totalMarks?" | Total Marks: "+c.totalMarks:""}</p>
-          </div>
-        </div>
-        <div class="print-student-info">
-          <div>Name: <span>&nbsp;</span></div>
-          <div>Roll Number: <span>&nbsp;</span></div>
-          <div>School: <span>&nbsp;</span></div>
-          <div>Date: <span>&nbsp;</span></div>
-        </div>
-        <div class="q-list">
-        ${qs.map((q,i)=>`
-        ${(()=>{ const h = sectionHeads.find(x=>x.start===i); return h ? `<div class="paper-section-head"><div>${escapeHtml(sectionHeadingText(h))}</div>${h.note?`<div class="hint">${escapeHtml(h.note)}</div>`:""}</div>` : ""; })()}
+          ${metaBits.length ? `<div class="ph-meta">${metaBits.map(b=>`<div>${escapeHtml(b)}</div>`).join("")}</div>` : ""}
+        </div>`;
+  const questionHtml = (q,i)=>`
         <div class="question-container">
           <div class="q-text-row">
             <div class="q-lang-box english" style="font-size:${Math.round((q.fontSizeEn||15)*fsK)}px; line-height:${q.lineHeightEn||1.5}; font-family:${q.fontFamilyEn||FONT_LIBRARY.en[0].v}; text-align:${q.textAlignEn||"left"};">
@@ -13963,40 +13987,66 @@ function renderPrintView(contestId, opts){
           ${commonEquationHtml(q.commonEquation)}
           ${q.graphicImage ? `<div class="print-graphic" style="text-align:${q.graphicPosition||"center"};"><img src="${q.graphicImage}" alt="Question figure" style="width:${q.graphicImageWidth||400}px; max-width:100%; border-radius:6px;" />${(q.graphicCaption||q.graphicNote)?`<div class="hint" style="margin-top:4px;">${escapeHtml(q.graphicCaption||q.graphicNote)}</div>`:""}</div>` : ""}
           ${isMcq(q) ? `<div class="print-options-grid ${optionsLayoutClass(q.optionsLayout)}">
-            ${printOptions[i].map((o,oi)=>`<div class="print-opt-item"><span class="k">${String.fromCharCode(65+oi)}.</span> ${optionImgTag(o, "Option image")}${renderRichText(escapeHtml(o.text))}</div>`).join("")}
+            ${printOptions[i].map((o,oi)=>`<div class="print-opt-item"><span class="k">${String.fromCharCode(65+oi)}</span> ${optionImgTag(o, "Option image")}${renderRichText(escapeHtml(o.text))}</div>`).join("")}
           </div>` : answerAreaHtml(q, !showUrdu)}
           ${showWorking ? workingSpaceHtml(wsFor(q)) : ""}
-        </div>`).join("")}
+        </div>`;
+  const headFor = i=>{ const h = sectionHeads.find(x=>x.start===i); return h ? `<div class="paper-section-head"><div>${escapeHtml(sectionHeadingText(h))}</div>${h.note?`<div class="psh-note">${escapeHtml(h.note)}</div>`:""}</div>` : ""; };
+  // A section heading is kept on the same page as its first question (in
+  // one column), so a heading is never left alone at the foot of a page.
+  const body = qs.map((q,i)=>{ const h = headFor(i); return (h && !compact) ? `<div class="sec-start">${h}${questionHtml(q,i)}</div>` : h + questionHtml(q,i); }).join("");
+  const keyHtml = `
+        <div class="answer-key-grid">
+          ${qs.map((q,i)=>`<div style="word-break:break-word;"><b>Q${i+1}.</b> ${escapeHtml(isMcq(q) ? answerKeyText(q, printOptions[i]).replace("?","—") : answerKeyFull(q))}</div>`).join("")}
+        </div>`;
+  const solHtml = qs.map((q,i)=>`<div class="question-container sol"><b>Q${i+1}.</b> ${q.solutionEn ? renderRichText(escapeHtml(q.solutionEn)) : `<span class="hint">No solution provided yet.</span>`}${q.solutionImage?`<img src="${q.solutionImage}" alt="Solution image" style="max-width:100%; width:300px; border-radius:6px; display:block; margin-top:6px;" />`:""}</div>`).join("");
+  const fileTitle = printFileTitle(c, docLabel, withPaper ? [qs.length?`${qs.length} Qs`:"", c.durationMinutes?`${c.durationMinutes} min`:"", physical?"":(shuffled?"shuffled":"")].filter(Boolean).join(" ") : "");
+  const root = document.getElementById("modal-root");
+  root.innerHTML = `
+    <div class="print-overlay" id="print-overlay">
+      <div class="print-toolbar">
+        <button class="btn ghost small" id="close-print">Close</button>
+        <button class="btn primary small" id="do-print">Print / Save as PDF</button>
+        <label class="pt-opt">Print <select id="print-what">${Object.entries(PRINT_DOCS).map(([k,l])=>`<option value="${k}" ${what===k?"selected":""}>${l}</option>`).join("")}</select></label>
+        ${withPaper ? `
+        <label class="pt-opt"><input type="checkbox" id="toggle-borders" checked/> Question box borders</label>
+        ${physical
+          ? `<span class="hint pt-opt">🏫 Physical paper — options print in the saved order so entered answers match the key</span><button class="btn small" id="print-response-sheet">🖨 Response sheet</button>`
+          : `<label class="pt-opt"><input type="checkbox" id="toggle-shuffle" ${shuffled?"checked":""}/> Shuffle option order</label>`}
+        <label class="pt-opt"><input type="checkbox" id="toggle-working" ${showWorking?"checked":""}/> Working space</label>
+        <label class="pt-opt"><input type="checkbox" id="toggle-urdu" ${showUrdu?"checked":""}/> Urdu</label>
+        <label class="pt-opt">Layout <select id="print-layout"><option value="normal" ${!compact?"selected":""}>One column</option><option value="compact" ${compact?"selected":""}>Compact — two columns (saves paper)</option></select></label>
+        <label class="pt-opt">Working space <select id="print-ws">${[["teacher","As set by each teacher"],["none","None"],["small","Small for all"],["medium","Medium for all"],["large","Large for all"]].map(([v,l])=>`<option value="${v}" ${wsMode===v?"selected":""}>${l}</option>`).join("")}</select></label>` : `<span class="hint pt-opt">Staff only — never give this to students.${!physical && shuffled ? " Matches the shuffled order of the paper opened in this window." : ""}</span>`}
+        <span class="hint pt-opt" title="The PDF is saved with this name">📄 ${escapeHtml(fileTitle)}.pdf</span>
+      </div>
+      <div class="print-page ${compact && withPaper?"compact":""} ${withPaper?"":"staff-doc"}">
+        ${header}
+        ${withPaper ? `
+        <div class="print-student-info">
+          <div>Name: <span></span></div>
+          <div>Roll number: <span></span></div>
+          <div>Form B: <span></span></div>
+          <div>School: <span></span></div>
         </div>
-        <div class="answer-key">
-          <h2>Answer Key — ${escapeHtml(paperDisplayName(c))}</h2>
-          <div class="answer-key-grid">
-            ${qs.map((q,i)=>`<div style="word-break:break-word;"><b>Q${i+1}.</b> ${escapeHtml(isMcq(q) ? answerKeyText(q, printOptions[i]).replace("?","—") : answerKeyFull(q))}</div>`).join("")}
-          </div>
-        </div>
-        <div class="answer-key">
-          <h2>Solution Manual — ${escapeHtml(paperDisplayName(c))}</h2>
-          ${qs.map((q,i)=>`<div class="question-container"><b>Q${i+1}.</b> ${q.solutionEn ? renderRichText(escapeHtml(q.solutionEn)) : `<span class="hint">No solution provided yet.</span>`}${q.solutionImage?`<img src="${q.solutionImage}" alt="Solution image" style="max-width:100%; width:300px; border-radius:6px; display:block; margin-top:6px;" />`:""}</div>`).join("")}
-        </div>
+        <div class="print-instructions">${physical ? "Mark every answer on your response sheet. " : ""}Attempt all questions. Each question carries equal marks; there is no negative marking. Calculators and mobile phones are not allowed.</div>
+        <div class="q-list">${body}</div>
+        <div class="paper-end">— End of paper —</div>` : ""}
+        ${what==="key" || what==="keysol" ? `<div class="staff-section"><h2>Answer key</h2>${keyHtml}</div>` : ""}
+        ${what==="solutions" || what==="keysol" ? `<div class="staff-section ${what==="keysol"?"new-page":""}"><h2>Solutions</h2>${solHtml}</div>` : ""}
       </div>
     </div>`;
   document.getElementById("close-print").addEventListener("click", closeModal);
-  document.getElementById("do-print").addEventListener("click", ()=>window.print());
-  document.getElementById("toggle-borders").addEventListener("change", e=>{
+  document.getElementById("do-print").addEventListener("click", ()=>{ logActivity("paper_printed", `Printed ${docLabel} — ${paperDisplayName(c)}`, c.id); printWithTitle(fileTitle); });
+  document.getElementById("print-what").addEventListener("change", e=>reopen({what:e.target.value}));
+  document.getElementById("toggle-borders")?.addEventListener("change", e=>{
     document.querySelectorAll("#print-overlay .question-container").forEach(el=>el.classList.toggle("no-borders", !e.target.checked));
   });
-  document.getElementById("toggle-shuffle")?.addEventListener("change", e=>{
-    renderPrintView(contestId, {shuffled: e.target.checked, working: showWorking, urdu: showUrdu, layout, ws: wsMode});
-  });
+  document.getElementById("toggle-shuffle")?.addEventListener("change", e=>reopen({shuffled: e.target.checked, seed:null}));
   document.getElementById("print-response-sheet")?.addEventListener("click", ()=>renderResponseSheetPrint(c));
-  document.getElementById("toggle-working").addEventListener("change", e=>{
-    renderPrintView(contestId, {shuffled, working: e.target.checked, urdu: showUrdu, layout, ws: wsMode});
-  });
-  document.getElementById("toggle-urdu").addEventListener("change", e=>{
-    renderPrintView(contestId, {shuffled, working: showWorking, urdu: e.target.checked, layout, ws: wsMode});
-  });
-  document.getElementById("print-layout").addEventListener("change", e=>{ keepLayout(e.target.value, wsMode); reopen({layout:e.target.value}); });
-  document.getElementById("print-ws").addEventListener("change", e=>{ keepLayout(layout, e.target.value); reopen({ws:e.target.value}); });
+  document.getElementById("toggle-working")?.addEventListener("change", e=>reopen({working: e.target.checked}));
+  document.getElementById("toggle-urdu")?.addEventListener("change", e=>reopen({urdu: e.target.checked}));
+  document.getElementById("print-layout")?.addEventListener("change", e=>{ keepLayout(e.target.value, wsMode); reopen({layout:e.target.value}); });
+  document.getElementById("print-ws")?.addEventListener("change", e=>{ keepLayout(layout, e.target.value); reopen({ws:e.target.value}); });
   if(window.MathJax?.typesetPromise) window.MathJax.typesetPromise([document.getElementById("print-overlay")]).catch(console.error);
 }
 
