@@ -73,6 +73,13 @@ service cloud.firestore {
     // Contest Registration Manager (Dec 2026): works the registration desk --
     // reads student profiles/photos and the round lists, captures photos,
     // records document checks and gives roll numbers. Nothing else.
+    // Event Coordinator (Dec 2026): calls students before contest day and
+    // records attendance, accommodation and guests -- only on the
+    // contactList docs assigned to them. Never reads scores.
+    function isEventCoordinator() {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role == "event_coordinator";
+    }
     function isRegistrationManager() {
       return isSignedIn() &&
         get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role == "registration_manager";
@@ -102,7 +109,7 @@ service cloud.firestore {
       allow read: if isTeacher();
       allow create, update: if isAdmin() &&
         email == email.lower() &&
-        request.resource.data.role in ["teacher", "qb_lead", "admin", "external_reviewer", "uploader", "automation", "student_reviewer", "invigilator", "contest_manager", "response_reviewer", "registration_manager"];
+        request.resource.data.role in ["teacher", "qb_lead", "admin", "external_reviewer", "uploader", "automation", "student_reviewer", "invigilator", "contest_manager", "response_reviewer", "registration_manager", "event_coordinator"];
       allow delete: if isAdmin();
     }
 
@@ -190,6 +197,27 @@ service cloud.firestore {
     match /rollCounters/{roster} {
       allow read, write: if canManageContests() || isRegistrationManager();
     }
+    // Calling list for contest day (Dec 2026): one doc per student per
+    // round, holding contact details (no scores) and the attendance record.
+    // A coordinator reads and updates only the docs assigned to them, and
+    // only the attendance fields. Guests are limited to one per student.
+    match /contactList/{id} {
+      function validAttendance() {
+        let d = request.resource.data;
+        return (!("guests" in d) || (d.guests is int && d.guests >= 0 && d.guests <= 1)) &&
+          (!("status" in d) || d.status in ["", "confirmed", "declined", "no_response"]) &&
+          (!("accommodation" in d) || d.accommodation in ["", "none", "1", "2"]);
+      }
+      function isMine() {
+        return resource.data.coordinatorEmail == request.auth.token.email.lower();
+      }
+      allow read: if canManageContests() || (isEventCoordinator() && isMine());
+      allow create: if canManageContests() && validAttendance();
+      allow update: if validAttendance() && (canManageContests() || (isEventCoordinator() && isMine() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "statusAt", "reason", "accommodation", "guests", "callLog", "callCount", "lastContactAt", "lastOutcome", "history", "updatedAt", "updatedBy", "updatedByName"])));
+      allow delete: if canManageContests();
+    }
+
     // Append-only audit trail of profile changes, photos, enrolments and
     // every registration-desk action.
     match /studentAudit/{id} {

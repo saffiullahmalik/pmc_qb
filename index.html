@@ -183,6 +183,30 @@
   .pill.role-contest_manager{ background:var(--blue-soft); color:var(--blue); }
   .pill.role-response_reviewer{ background:var(--accent-soft); color:var(--accent); }
   .pill.role-registration_manager{ background:var(--accent-soft); color:var(--accent); }
+  .pill.role-event_coordinator{ background:var(--violet-soft); color:var(--violet); }
+  .ct-drawer{ width:min(560px,100vw); }
+  .ct-contact{ display:flex; gap:8px; flex-wrap:wrap; margin:6px 0 10px; }
+  .ct-big{ min-height:48px; flex:1; justify-content:center; font-size:15px; text-decoration:none; }
+  .ct-sec{ border-top:1px solid var(--border); padding:10px 0 4px; }
+  .ct-label{ font-size:12px; font-weight:600; color:var(--ink-dim); margin-bottom:6px; text-transform:uppercase; letter-spacing:.03em; }
+  .ct-seg{ display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
+  .ct-seg.wrap{ grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); }
+  .ct-st{ min-height:46px; justify-content:center; text-align:center; }
+  .ct-seg.wrap .ct-st{ min-height:38px; }
+  .ct-st.on.on-confirmed{ background:var(--accent); color:#fff; border-color:var(--accent); }
+  .ct-st.on.on-declined{ background:var(--red); color:#fff; border-color:var(--red); }
+  .ct-st.on.on-no_response{ background:var(--gold); color:#fff; border-color:var(--gold); }
+  #ct-reason{ width:100%; box-sizing:border-box; font:inherit; padding:8px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--ink); }
+  .ct-calls{ margin-top:8px; font-size:13px; display:grid; gap:4px; max-height:220px; overflow:auto; }
+  .co-search{ width:100%; box-sizing:border-box; min-height:44px; margin:4px 0 8px; font-size:15px; }
+  .co-chips{ margin-bottom:8px; overflow-x:auto; flex-wrap:nowrap; }
+  .co-list{ display:grid; gap:8px; }
+  .co-card{ display:flex; gap:10px; align-items:center; border:1px solid var(--border); border-radius:10px; padding:10px 12px; background:var(--surface); cursor:pointer; }
+  .co-main{ flex:1; min-width:0; }
+  .co-name{ font-weight:600; font-size:15px; }
+  .co-reason{ margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .co-call{ min-width:52px; min-height:52px; justify-content:center; font-size:22px; text-decoration:none; border-radius:50%; }
+  @media (max-width:640px){ .co-kpis .cd-kpi .n{ font-size:20px; } }
   .rd-faces{ display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:8px; }
   .rd-photo{ aspect-ratio:3/4; border:1px solid var(--border); border-radius:10px; background:var(--surface-2,#f4f4f4); display:flex; align-items:center; justify-content:center; overflow:hidden; }
   .rd-photo img{ width:100%; height:100%; object-fit:cover; }
@@ -608,6 +632,7 @@
   <button data-tab="archive">Archive</button>
   <button data-tab="students" hidden>Students</button>
   <button data-tab="regdesk" hidden>Registration Desk</button>
+  <button data-tab="coord" hidden>Calls &amp; Attendance</button>
   <button data-tab="responses" hidden>Response Entry</button>
   <button data-tab="verify" hidden>Verify</button>
   <button data-tab="dashboard" hidden>Contest Dashboard</button>
@@ -636,6 +661,7 @@
       <button data-tab="archive"><span class="dot"></span>Archive</button>
       <button data-tab="students" hidden><span class="dot"></span>Students</button>
       <button data-tab="regdesk" hidden><span class="dot"></span>Registration Desk</button>
+      <button data-tab="coord" hidden><span class="dot"></span>Calls &amp; Attendance</button>
       <button data-tab="responses" hidden><span class="dot"></span>Response Entry</button>
       <button data-tab="verify" hidden><span class="dot"></span>Verify Responses</button>
       <button data-tab="dashboard" hidden><span class="dot"></span>Contest Dashboard</button>
@@ -1354,7 +1380,7 @@ let activityLogEntries = [];
 // enforceTabForRole(), called at the top of EVERY renderTab(), already
 // corrects `currentTab` back to whatever that role is restricted to
 // before anything renders, regardless of how it got set.
-const VALID_TABS = ["bank","activity","contests","quilgo","archive","students","regdesk","responses","verify","dashboard","workload","curriculum","sop","postproc","reviewstudents","admin"];
+const VALID_TABS = ["bank","activity","contests","quilgo","archive","students","regdesk","coord","responses","verify","dashboard","workload","curriculum","sop","postproc","reviewstudents","admin"];
 let currentTab = "bank";
 try{
   const savedTab = localStorage.getItem("pmcqb-last-tab");
@@ -1725,6 +1751,7 @@ async function checkTeacherStatus(){
       isInvigilatorUser = snap.data().role === "invigilator";
       isResponseReviewerUser = snap.data().role === "response_reviewer";
       isRegistrationManagerUser = snap.data().role === "registration_manager";
+      isEventCoordinatorUser = snap.data().role === "event_coordinator";
       isContestManagerUser = snap.data().role === "contest_manager";
       canManageContests = isAdminUser || isContestManagerUser;
       document.querySelectorAll('[data-tab="admin"]').forEach(b=>b.hidden = !isAdminUser);
@@ -1794,6 +1821,9 @@ async function checkTeacherStatus(){
         // A registration manager only works the Registration Desk.
         document.querySelectorAll("[data-tab]").forEach(b=>{ if(b.dataset.tab!=="regdesk") b.hidden = true; });
       }
+      // An event coordinator only calls students (Calls & Attendance).
+      document.querySelectorAll('[data-tab="coord"]').forEach(b=>b.hidden = !isEventCoordinatorUser);
+      if(isEventCoordinatorUser) document.querySelectorAll("[data-tab]").forEach(b=>{ if(b.dataset.tab!=="coord") b.hidden = true; });
       if(isContestManagerUser){
         CONTEST_MANAGER_HIDDEN_TABS.forEach(t=>document.querySelectorAll(`[data-tab="${t}"]`).forEach(b=>b.hidden = true));
         if(!isStudentReviewerUser) document.querySelectorAll('[data-tab="reviewstudents"]').forEach(b=>b.hidden = true);
@@ -1803,6 +1833,7 @@ async function checkTeacherStatus(){
       if(isInvigilatorUser) currentTab = "responses";
       if(isResponseReviewerUser) currentTab = "verify";
       if(isRegistrationManagerUser) currentTab = "regdesk";
+      if(isEventCoordinatorUser) currentTab = "coord";
       if(isContestManagerUser && (CONTEST_MANAGER_HIDDEN_TABS.includes(currentTab) || (currentTab==="reviewstudents" && !isStudentReviewerUser))) currentTab = "dashboard";
       // The nav's "active" highlight is hardcoded onto the Bank button in
       // the static HTML skeleton -- harmless when currentTab really does
@@ -1848,6 +1879,8 @@ onAuthStateChanged(auth, user=>{
   if(unsubComments){ unsubComments(); unsubComments=null; }
   if(unsubRatings){ unsubRatings(); unsubRatings=null; }
   leanUnsubs.forEach(u=>u()); leanUnsubs = [];
+  if(typeof stopCoSubs==="function") stopCoSubs();
+  if(typeof stopCdContacts==="function") stopCdContacts();
   dataReady = { questions:false, contests:false, assignments:false };
   if(!user){
     isTeacherApproved = null;
@@ -1866,6 +1899,7 @@ function switchTab(tab){
   if(tab!=="responses" && typeof stopCamStream==="function") stopCamStream();
   if(tab!=="verify" && typeof stopVfSubs==="function") stopVfSubs();
   if(tab!=="regdesk" && typeof stopRdSubs==="function") stopRdSubs();
+  if(tab!=="coord" && typeof stopCoSubs==="function") stopCoSubs();
   currentTab = tab;
   try{ localStorage.setItem("pmcqb-last-tab", tab); }catch(e){}
   document.querySelectorAll("[data-tab]").forEach(x=>x.classList.toggle("active", x.dataset.tab===tab));
@@ -1942,6 +1976,7 @@ const LOADING_GATED_TABS = ["responses","verify","dashboard","postproc","reviews
 let sessionsLoadedOnce = false;
 function startDataSubscriptions(){
   sessionsLoadedOnce = false;
+  if(isEventCoordinatorUser){ dataReady = {questions:true, contests:true, assignments:true}; return; }
   if(isInvigilatorUser || isResponseReviewerUser || isRegistrationManagerUser){ startLeanSubscriptions(); return; }
   const qy = query(collection(db,"questions"), orderBy("createdAt","desc"), limit(5000));
   unsubQuestions = onSnapshot(qy, snap=>{
@@ -2035,12 +2070,14 @@ function enforceTabForRole(){
   else if(isInvigilatorUser && currentTab!=="responses") currentTab = "responses";
   else if(isResponseReviewerUser && currentTab!=="verify") currentTab = "verify";
   else if(isRegistrationManagerUser && currentTab!=="regdesk") currentTab = "regdesk";
+  else if(isEventCoordinatorUser && currentTab!=="coord") currentTab = "coord";
   else if(isContestManagerUser && (CONTEST_MANAGER_HIDDEN_TABS.includes(currentTab) || (currentTab==="reviewstudents" && !isStudentReviewerUser))) currentTab = "dashboard";
   // Response Entry / Contest Dashboard are only for the roles that hold them.
   if(currentTab==="responses" && !(canManageContests || isInvigilatorUser)) currentTab = "bank";
   if(currentTab==="verify" && !(canManageContests || isResponseReviewerUser)) currentTab = "bank";
   if(currentTab==="regdesk" && !(canManageContests || isRegistrationManagerUser)) currentTab = "bank";
   if(currentTab==="students" && !canManageContests) currentTab = "bank";
+  if(currentTab==="coord" && !isEventCoordinatorUser) currentTab = canManageContests ? "dashboard" : "bank";
   if((currentTab==="dashboard" || currentTab==="postproc") && !canManageContests) currentTab = "bank";
   else if(isExternalReviewerUser && currentTab!=="bank") currentTab = "bank";
 }
@@ -2057,6 +2094,7 @@ function renderTab(){
   else if(currentTab==="verify") renderVerify();
   else if(currentTab==="students") renderStudentsTab();
   else if(currentTab==="regdesk") renderRegDesk();
+  else if(currentTab==="coord") renderCoord();
   else if(currentTab==="dashboard") renderContestDashboard();
   else if(currentTab==="workload") renderWorkload();
   else if(currentTab==="curriculum") renderCurriculum();
@@ -2074,7 +2112,7 @@ function renderTab(){
 function renderGamifyBar(){
   const bar = document.getElementById("gamify-bar");
   if(!bar) return;
-  if(!isTeacherApproved || !currentUser || isExternalReviewerUser || isUploaderUser || isStudentReviewerOnlyUser || isInvigilatorUser || isResponseReviewerUser || isRegistrationManagerUser || isContestManagerUser){ bar.innerHTML = ""; return; }
+  if(!isTeacherApproved || !currentUser || isExternalReviewerUser || isUploaderUser || isStudentReviewerOnlyUser || isInvigilatorUser || isResponseReviewerUser || isRegistrationManagerUser || isEventCoordinatorUser || isContestManagerUser){ bar.innerHTML = ""; return; }
   const streak = computeStreak(currentUser.email);
   const today = countTodayCreated(currentUser.email);
   const week = countThisWeek(currentUser.email);
@@ -7282,38 +7320,71 @@ function previewProfileImport({header, rows}){
   const col = {}; PROFILE_FIELDS.forEach(f=>{ col[f.k] = findColIndex(header, f.cols); });
   const box = document.getElementById("sp-import-preview");
   if(col.formB<0){ box.innerHTML = `<div class="callout warn">No "Form B" column found. Columns in the file: ${escapeHtml(header.join(", "))}</div>`; return; }
-  const recs = new Map(); let noFormB = 0, odd = 0, dupes = 0;
-  rows.forEach(r=>{
-    const get = k=>col[k]>=0 ? String(r[col[k]]??"").trim() : "";
-    const formB = normalizeFormB(get("formB"));
-    if(!formB){ noFormB++; return; }
-    if(formB.length!==13) odd++;
-    if(recs.has(formB)) dupes++;
-    recs.set(formB, {...(recs.get(formB)||{}), ...profileFromRow(get, col), formB});
-  });
-  const list = [...recs.values()];
+  // One row per student, matched on Form B. Problems are listed by the
+  // spreadsheet row number (row 1 = headings) so they can be fixed in the file.
+  const recs = new Map(), errors = [], warnings = [], odd = new Set();
   const existing = profilesCache || new Map();
-  const isNew = list.filter(p=>!existing.has(p.formB));
-  const changed = list.filter(p=>{ const e = existing.get(p.formB); return e && Object.entries(p).some(([k,v])=>String(e[k]??"")!==String(v)); });
-  const found = PROFILE_FIELDS.filter(f=>col[f.k]>=0).map(f=>f.l);
-  box.innerHTML = `<div class="callout" style="margin:6px 0;">Found columns: <b>${escapeHtml(found.join(", "))}</b>.<br>
-      <b>${isNew.length}</b> new student(s) · <b>${changed.length}</b> existing student(s) with changes · ${list.length-isNew.length-changed.length} unchanged.
-      ${noFormB?`<br>⚠ ${noFormB} row(s) without Form B are skipped.`:""}${dupes?`<br>⚠ ${dupes} repeated Form B row(s) in the file — merged into one.`:""}${odd?`<br>⚠ ${odd} Form B number(s) are not 13 digits — check them.`:""}
-      <br><span class="hint">Matched on Form B. Blank cells never clear what is already saved. Photos are imported separately (🖼 Import photos).</span>
-      <div style="margin-top:8px; display:flex; gap:8px;"><button class="btn primary small" id="sp-imp-go" ${isNew.length+changed.length?"":"disabled"}>Save ${isNew.length+changed.length} student(s)</button><button class="btn ghost small" id="sp-imp-cancel">Cancel</button></div></div>`;
-  document.getElementById("sp-imp-cancel").addEventListener("click", ()=>{ box.innerHTML = ""; });
-  document.getElementById("sp-imp-go").addEventListener("click", async e=>{
-    const btn = e.target; btn.disabled = true; btn.textContent = "Saving…";
-    const now = new Date().toISOString(), by = currentUser.email;
-    try{
-      const todo = [...isNew.map(p=>({...p, createdAt:now, createdBy:by})), ...changed];
-      for(let i=0;i<todo.length;i+=400){ const batch = writeBatch(db); todo.slice(i,i+400).forEach(p=>batch.set(doc(db,"studentProfiles",p.formB), {...p, updatedAt:now, updatedBy:by}, {merge:true})); await batch.commit(); }
-      auditStudent({kind:"import", formB:"", summary:`Imported ${isNew.length} new and updated ${changed.length} student profile(s)`});
-      await touchProfilesMeta();
-      toast(`Saved: ${isNew.length} new, ${changed.length} updated`);
-      box.innerHTML = ""; profilesCache = null; renderStudentsTab();
-    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); btn.disabled = false; btn.textContent = "Save"; }
+  rows.forEach((r, i)=>{
+    const rowNo = i+2;
+    const get = k=>col[k]>=0 ? String(r[col[k]]??"").trim() : "";
+    if(r.every(v=>String(v??"").trim()==="")) return;
+    const raw = get("formB"), formB = normalizeFormB(raw);
+    const name = get("name");
+    if(!formB){ errors.push({rowNo, formB:raw, name, problem:"No Form B — row skipped"}); return; }
+    if(formB.length!==13){ errors.push({rowNo, formB, name, problem:`Form B has ${formB.length} digits, not 13`}); odd.add(formB); }
+    if(/[a-z]/i.test(raw)) warnings.push({rowNo, formB, name, problem:`Form B "${raw}" contains letters — only the digits were kept`});
+    if(recs.has(formB)) warnings.push({rowNo, formB, name, problem:"Form B repeated in the file — merged with the earlier row"});
+    const rec = {...(recs.get(formB)||{}), ...profileFromRow(get, col), formB};
+    if(get("category") && !normalizeCategory(get("category"))) warnings.push({rowNo, formB, name, problem:`Category "${get("category")}" not recognised — saved as written`});
+    if(!existing.has(formB) && !rec.name) errors.push({rowNo, formB, name, problem:"New student without a name — row skipped"});
+    recs.set(formB, rec);
   });
+  const skipNoName = new Set(errors.filter(e=>/without a name/.test(e.problem)).map(e=>e.formB));
+  const all = [...recs.values()].filter(p=>!skipNoName.has(p.formB));
+  const state = {includeOdd:false};
+  const draw = ()=>{
+    const list = all.filter(p=>state.includeOdd || !odd.has(p.formB));
+    const isNew = list.filter(p=>!existing.has(p.formB));
+    const changed = list.filter(p=>{ const e = existing.get(p.formB); return e && Object.entries(p).some(([k,v])=>String(e[k]??"")!==String(v)); });
+    const noPhoto = list.filter(p=>!existing.get(p.formB)?.hasPhoto);
+    const found = PROFILE_FIELDS.filter(f=>col[f.k]>=0).map(f=>f.l);
+    const probTable = arr=>`<div class="table-wrap" style="max-height:220px; overflow:auto;"><table class="data cd-table"><thead><tr><th>Row</th><th>Form B</th><th>Name</th><th>Problem</th></tr></thead><tbody>${arr.slice(0,500).map(e=>`<tr><td class="mono">${e.rowNo}</td><td class="mono">${escapeHtml(e.formB||"")}</td><td>${escapeHtml(e.name||"")}</td><td>${escapeHtml(e.problem)}</td></tr>`).join("")}</tbody></table></div>`;
+    box.innerHTML = `<div class="callout" style="margin:6px 0;">
+      <div style="font-weight:600; margin-bottom:4px;">Preview — nothing is saved until you click Save</div>
+      Found columns: <b>${escapeHtml(found.join(", "))}</b>.
+      <div class="cd-kpis" style="margin:8px 0;">${cdKpi(isNew.length,"New students","good")}${cdKpi(changed.length,"Updated students")}${cdKpi(list.length-isNew.length-changed.length,"Unchanged")}${cdKpi(errors.length,"Errors",errors.length?"bad":"")}${cdKpi(noPhoto.length,"Photo missing",noPhoto.length?"warn":"")}</div>
+      ${errors.length ? `<details class="records-details" open><summary class="section-label" style="cursor:pointer; display:inline-block;">Errors (${errors.length})</summary>${probTable(errors)}
+        ${odd.size ? `<label style="display:flex; gap:6px; align-items:center; font-size:13px; margin-top:4px;"><input type="checkbox" id="sp-imp-odd" ${state.includeOdd?"checked":""} /> Also save the ${odd.size} student(s) whose Form B is not 13 digits</label>` : ""}</details>` : ""}
+      ${warnings.length ? `<details class="records-details"><summary class="section-label" style="cursor:pointer; display:inline-block;">Warnings (${warnings.length})</summary>${probTable(warnings)}</details>` : ""}
+      ${noPhoto.length ? `<details class="records-details"><summary class="section-label" style="cursor:pointer; display:inline-block;">Photo missing (${noPhoto.length})</summary><p class="hint" style="margin:4px 0;">These students have no photo on record. Upload a ZIP of photos named by Form B (🖼 Import photos), or take one at the registration desk.</p>
+        <p class="hint mono" style="max-height:140px; overflow:auto;">${noPhoto.slice(0,500).map(p=>`${escapeHtml(p.formB)} ${escapeHtml(p.name||existing.get(p.formB)?.name||"")}`).join("<br>")}</p></details>` : ""}
+      <span class="hint">Matched on Form B. Blank cells never clear what is already saved.</span>
+      <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap;"><button class="btn primary small" id="sp-imp-go" ${isNew.length+changed.length?"":"disabled"}>Save ${isNew.length+changed.length} student(s)</button>
+        ${errors.length+warnings.length+noPhoto.length ? `<button class="btn small" id="sp-imp-report">⬇ Download problem list</button>` : ""}
+        <button class="btn ghost small" id="sp-imp-cancel">Cancel</button></div></div>`;
+    document.getElementById("sp-imp-odd")?.addEventListener("change", e=>{ state.includeOdd = e.target.checked; draw(); });
+    document.getElementById("sp-imp-cancel").addEventListener("click", ()=>{ box.innerHTML = ""; });
+    document.getElementById("sp-imp-report")?.addEventListener("click", async ()=>{
+      try{
+        const XLSX = await loadSheetJS();
+        const rowsOut = [["Type","Row","Form B","Name","Problem"], ...errors.map(e=>["Error", e.rowNo, e.formB, e.name, e.problem]), ...warnings.map(e=>["Warning", e.rowNo, e.formB, e.name, e.problem]), ...noPhoto.map(p=>["Photo missing", "", p.formB, p.name||existing.get(p.formB)?.name||"", "No photo on record"])];
+        const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rowsOut), "Problems"); XLSX.writeFile(wb, "student_import_problems.xlsx");
+      }catch(err){ console.error(err); toast(err.message||"Couldn't build the file"); }
+    });
+    document.getElementById("sp-imp-go").addEventListener("click", async e=>{
+      const btn = e.target; btn.disabled = true; btn.textContent = "Saving…";
+      const now = new Date().toISOString(), by = currentUser.email;
+      try{
+        const todo = [...isNew.map(p=>({...p, createdAt:now, createdBy:by})), ...changed];
+        for(let i=0;i<todo.length;i+=400){ const batch = writeBatch(db); todo.slice(i,i+400).forEach(p=>batch.set(doc(db,"studentProfiles",p.formB), {...p, updatedAt:now, updatedBy:by}, {merge:true})); await batch.commit(); }
+        auditStudent({kind:"import", formB:"", summary:`Imported ${isNew.length} new and updated ${changed.length} student profile(s)${errors.length?`; ${errors.length} row error(s)`:""}`});
+        await touchProfilesMeta();
+        toast(`Saved: ${isNew.length} new, ${changed.length} updated`);
+        box.innerHTML = ""; profilesCache = null; renderStudentsTab();
+      }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); btn.disabled = false; btn.textContent = "Save"; }
+    });
+  };
+  draw();
 }
 // Students already uploaded to a round's list (before profiles existed)
 // get a profile each; existing profiles only gain fields they're missing.
@@ -7351,25 +7422,53 @@ async function exportProfiles(){
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Students"); XLSX.writeFile(wb, "student_profiles.xlsx");
   }catch(err){ console.error(err); toast(err.message||"Couldn't export"); }
 }
-// ZIP of photos named by Form B (e.g. 3520112345671.jpg). Each photo is
-// shrunk to 320 px and saved to studentPhotos; unknown Form B numbers are
-// listed, not saved.
+// ZIP of photos named by Form B (e.g. 3520112345671.jpg). A preview comes
+// first (matched / no matching student / students still without a photo);
+// each photo is then shrunk to 320 px and saved to studentPhotos.
 async function importPhotoZip(file){
   const root = document.getElementById("confirm-root");
-  root.innerHTML = `<div class="overlay" style="z-index:220;"><div class="gate-card" style="width:min(460px,94vw); text-align:left;"><h2 style="margin-top:0; font-size:16px;">Importing photos</h2><p id="pz-msg">Reading the ZIP…</p><div class="cd-bar"><span id="pz-bar" style="width:0%"></span></div><div style="margin-top:10px;"><button class="btn ghost" id="pz-stop">Stop</button></div></div></div>`;
-  let stop = false;
-  document.getElementById("pz-stop").addEventListener("click", ()=>{ stop = true; });
-  const msg = t=>{ const m = document.getElementById("pz-msg"); if(m) m.textContent = t; };
+  const card = html=>{ root.innerHTML = `<div class="overlay" style="z-index:220;"><div class="gate-card" style="width:min(560px,94vw); text-align:left; max-height:88vh; overflow:auto;">${html}</div></div>`; };
+  card(`<h2 style="margin-top:0; font-size:16px;">Photos — ${escapeHtml(file.name)}</h2><p>Reading the ZIP…</p>`);
+  let entries, matched, unknown, dupes, profiles;
   try{
-    await loadProfiles();
+    profiles = await loadProfiles();
     const JSZip = await loadJSZip();
     const zip = await JSZip.loadAsync(file);
-    const entries = Object.values(zip.files).filter(f=>!f.dir && /\.(jpe?g|png|webp)$/i.test(f.name));
-    let ok = 0, failed = [], unknown = [];
-    for(let i=0;i<entries.length && !stop;i++){
-      const f = entries[i], formB = normalizeFormB(f.name.split("/").pop().replace(/\.[^.]+$/,""));
-      msg(`Photo ${i+1} of ${entries.length}…`); const bar = document.getElementById("pz-bar"); if(bar) bar.style.width = Math.round((i+1)/entries.length*100)+"%";
-      if(!profilesCache.has(formB)){ unknown.push(f.name); continue; }
+    entries = Object.values(zip.files).filter(f=>!f.dir && !/(^|\/)(__MACOSX|\.)/.test(f.name) && /\.(jpe?g|png|webp)$/i.test(f.name));
+    const seen = new Map(); unknown = []; dupes = [];
+    entries.forEach(f=>{ const formB = normalizeFormB(f.name.split("/").pop().replace(/\.[^.]+$/,""));
+      if(!profiles.has(formB)){ unknown.push(f.name); return; }
+      if(seen.has(formB)) dupes.push(f.name);
+      seen.set(formB, f); });
+    matched = [...seen.entries()];
+  }catch(err){ console.error(err); root.innerHTML = ""; toast("Couldn't read the ZIP ("+(err.code||err.message)+")"); return; }
+  const replacing = matched.filter(([f])=>profiles.get(f).hasPhoto).length;
+  const willHave = new Set(matched.map(([f])=>f));
+  const stillMissing = [...profiles.values()].filter(p=>!p.hasPhoto && !willHave.has(p.formB));
+  card(`<h2 style="margin-top:0; font-size:16px;">Photos — preview</h2>
+    <p class="hint" style="margin-top:0;">Nothing is saved until you click Import. Photos are matched by the Form B number in the file name.</p>
+    <div class="cd-kpis">${cdKpi(matched.length,"Match a student","good")}${cdKpi(replacing,"Replace an existing photo")}${cdKpi(unknown.length,"No matching student",unknown.length?"bad":"")}${cdKpi(stillMissing.length,"Students still without a photo",stillMissing.length?"warn":"")}</div>
+    ${unknown.length ? `<details class="records-details"><summary class="section-label" style="cursor:pointer; display:inline-block;">No matching student (${unknown.length})</summary><p class="hint mono">${unknown.slice(0,300).map(escapeHtml).join(", ")}</p></details>` : ""}
+    ${dupes.length ? `<p class="hint">${dupes.length} file(s) repeat a Form B; the last one is used.</p>` : ""}
+    ${stillMissing.length ? `<details class="records-details"><summary class="section-label" style="cursor:pointer; display:inline-block;">Still without a photo after this import (${stillMissing.length})</summary><p class="hint mono" style="max-height:160px; overflow:auto;">${stillMissing.slice(0,500).map(p=>`${escapeHtml(p.formB)} ${escapeHtml(p.name||"")}${p.category?` · ${escapeHtml(p.category)}`:""}`).join("<br>")}</p></details>` : ""}
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;"><button class="btn ghost" id="pz-cancel">Cancel</button>
+      ${unknown.length+stillMissing.length ? `<button class="btn" id="pz-report">⬇ Download list</button>` : ""}
+      <button class="btn primary" id="pz-go" ${matched.length?"":"disabled"}>Import ${matched.length} photo(s)</button></div>`);
+  document.getElementById("pz-cancel").addEventListener("click", ()=>{ root.innerHTML = ""; });
+  document.getElementById("pz-report")?.addEventListener("click", async ()=>{
+    try{ const XLSX = await loadSheetJS();
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Type","File / Form B","Name","Category"], ...unknown.map(n=>["File with no matching student", n, "", ""]), ...stillMissing.map(p=>["Student without a photo", p.formB, p.name||"", p.category||""])]), "Photos");
+      XLSX.writeFile(wb, "photo_import_report.xlsx");
+    }catch(err){ console.error(err); toast(err.message||"Couldn't build the file"); }
+  });
+  document.getElementById("pz-go")?.addEventListener("click", async ()=>{
+    card(`<h2 style="margin-top:0; font-size:16px;">Importing photos</h2><p id="pz-msg">Starting…</p><div class="cd-bar"><span id="pz-bar" style="width:0%"></span></div><div style="margin-top:10px;"><button class="btn ghost" id="pz-stop">Stop</button></div>`);
+    let stop = false, ok = 0; const failed = [];
+    document.getElementById("pz-stop").addEventListener("click", ()=>{ stop = true; });
+    const msg = t=>{ const m = document.getElementById("pz-msg"); if(m) m.textContent = t; };
+    for(let i=0;i<matched.length && !stop;i++){
+      const [formB, f] = matched[i];
+      msg(`Photo ${i+1} of ${matched.length}…`); const bar = document.getElementById("pz-bar"); if(bar) bar.style.width = Math.round((i+1)/matched.length*100)+"%";
       try{
         const url = await blobToPhotoDataUrl(await f.async("blob"));
         await setDoc(doc(db,"studentPhotos",formB), {photo:url, updatedAt:new Date().toISOString(), updatedBy:currentUser.email, source:"zip import"});
@@ -7379,13 +7478,14 @@ async function importPhotoZip(file){
     }
     auditStudent({kind:"photo_import", formB:"", summary:`Imported ${ok} photo(s) from ${file.name}${unknown.length?`; ${unknown.length} with no matching student`:""}${failed.length?`; ${failed.length} failed`:""}`});
     await touchProfilesMeta();
-    root.innerHTML = `<div class="overlay" style="z-index:220;"><div class="gate-card" style="width:min(520px,94vw); text-align:left; max-height:85vh; overflow:auto;"><h2 style="margin-top:0; font-size:16px;">Photos imported</h2>
-      <p><b>${ok}</b> photo(s) saved${stop?" (stopped early)":""}.</p>
+    const missingNow = [...profilesCache.values()].filter(p=>!p.hasPhoto).length;
+    card(`<h2 style="margin-top:0; font-size:16px;">Photos imported</h2>
+      <p><b>${ok}</b> photo(s) saved${stop?" (stopped early)":""}. ${missingNow} student(s) still have no photo.</p>
       ${unknown.length ? `<details class="records-details"><summary class="section-label" style="cursor:pointer; display:inline-block;">${unknown.length} file(s) don't match any student's Form B</summary><p class="hint mono">${unknown.slice(0,300).map(escapeHtml).join(", ")}</p></details>` : ""}
       ${failed.length ? `<p class="hint">${failed.length} file(s) couldn't be read: ${failed.slice(0,50).map(escapeHtml).join(", ")}</p>` : ""}
-      <button class="btn primary" id="pz-done">Done</button></div></div>`;
+      <button class="btn primary" id="pz-done">Done</button>`);
     document.getElementById("pz-done").addEventListener("click", ()=>{ root.innerHTML = ""; if(currentTab==="students") renderProfileList(); });
-  }catch(err){ console.error(err); root.innerHTML = ""; toast("Couldn't import photos ("+(err.code||err.message)+")"); }
+  });
 }
 // Rounds a student of this category can be enrolled in: round groups that
 // have an active paper for the category.
@@ -7716,17 +7816,646 @@ async function renderRegLog(){
     const names = new Map([...rdList.values()].map(s=>[s.formB, s.name]));
     const verified = [...rdList.values()].filter(s=>s.registration?.status==="verified").length;
     body.innerHTML = `<div class="cd-kpis">${cdKpi(rdList.size,"Enrolled")}${cdKpi(verified,"Verified","good")}${cdKpi(rdList.size-verified,"Not yet",rdList.size-verified?"warn":"")}</div>
-      <div style="margin:6px 0;"><button class="btn small" id="rd-log-xlsx">⬇ Download log (Excel)</button></div>
+      ${canManageContests ? `<div style="margin:6px 0;"><button class="btn small" id="rd-log-xlsx">⬇ Download log (Excel)</button></div>` : ""}
       <div class="cd-card" style="padding:0;"><div class="table-wrap"><table class="data cd-table"><thead><tr><th>When</th><th>Who</th><th>Student</th><th>What</th></tr></thead><tbody>
       ${rows.slice(0,500).map(r=>`<tr><td class="mono">${fmtDate(r.at)}</td><td>${escapeHtml(r.byName||r.by||"")}</td><td>${escapeHtml(names.get(r.formB)||"")} <span class="mono hint">${escapeHtml(r.formB||"")}</span></td><td>${escapeHtml(auditText(r))}</td></tr>`).join("") || `<tr><td colspan="4" class="hint">Nothing yet.</td></tr>`}
       </tbody></table></div></div>`;
-    document.getElementById("rd-log-xlsx").addEventListener("click", async ()=>{
+    document.getElementById("rd-log-xlsx")?.addEventListener("click", async ()=>{
       const XLSX = await loadSheetJS();
       const ws = XLSX.utils.aoa_to_sheet([["When","Who","Form B","Student","Action","Status","Roll no",...REG_CHECKS.map(c=>c.l),"Remark","Details"],
         ...rows.map(r=>[r.at, r.byName||r.by, r.formB||"", names.get(r.formB)||"", r.kind, r.status||"", r.rollNo??"", ...REG_CHECKS.map(c=>r.checks?.[c.k]==="ok"?"✓":r.checks?.[c.k]==="no"?"✗":""), r.remark||"", auditText(r)])]);
       const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Registration log"); XLSX.writeFile(wb, `${roundSlug(rdGroup)}_registration_log.xlsx`);
     });
   }catch(err){ console.error(err); body.innerHTML = `<div class="callout warn">Couldn't load the log (${escapeHtml(err.code||err.message)}).</div>`; }
+}
+/* ===================== Event coordination (Dec 2026) =====================
+   Event Coordinators (focal persons) call and message students who must
+   attend on contest day. One doc per student per round:
+   contactList/{roster}__{formB} = contact details copied from the round
+   list + profile (name, phone, WhatsApp, city, district, category, centre,
+   school -- never scores), the coordinator it's assigned to, and the
+   attendance record: status (confirmed / declined / no_response, "" = not
+   yet), reason, accommodation (none / 1 / 2 days), guests (0 or 1),
+   callLog [{at, by, byName, outcome, note}], history [{at, by, byName,
+   change}]. Kept apart from students/ so a coordinator never receives a
+   score: firestore.rules let a coordinator read only contactList docs
+   assigned to them and change only the attendance fields. */
+let isEventCoordinatorUser = false;
+const ATT_STATUS = [
+  {k:"confirmed", l:"Confirmed", icon:"✓"},
+  {k:"declined", l:"Not coming", icon:"✗"},
+  {k:"no_response", l:"No response", icon:"…"},
+];
+const CALL_OUTCOMES = [
+  {k:"answered", l:"Answered"}, {k:"no_answer", l:"No answer"}, {k:"busy", l:"Busy — call back"},
+  {k:"off", l:"Switched off"}, {k:"wrong", l:"Wrong number"}, {k:"message", l:"Message sent"},
+];
+const ACCOM = [{k:"none", l:"Not needed"}, {k:"1", l:"1 day"}, {k:"2", l:"2 days"}];
+function attLabel(k){ return ATT_STATUS.find(s=>s.k===k)?.l || "Not yet"; }
+function attPill(c){
+  const s = c?.status;
+  if(s==="confirmed") return `<span class="pill status-uploaded">✓ Confirmed</span>`;
+  if(s==="declined") return `<span class="pill" style="background:var(--red-soft); color:var(--red);">✗ Not coming</span>`;
+  if(s==="no_response") return `<span class="pill" style="background:var(--gold-soft); color:var(--gold);">… No response</span>`;
+  return (c?.callCount ? `<span class="pill">Called, no status</span>` : `<span class="pill">Not called yet</span>`);
+}
+function accomText(c){ return c?.status!=="confirmed" ? "" : c.accommodation==="1" ? "1 day" : c.accommodation==="2" ? "2 days" : c.accommodation==="none" ? "Not needed" : "Not asked"; }
+function wasContacted(c){ return !!(c && (c.callCount>0 || c.status)); }
+function phoneDigits(v){ return String(v||"").replace(/\D/g,""); }
+function waLink(v){
+  let d = phoneDigits(v);
+  if(!d) return "";
+  if(d.startsWith("0092")) d = d.slice(2);
+  else if(d.startsWith("0")) d = "92"+d.slice(1);
+  else if(d.length===10 && d.startsWith("3")) d = "92"+d;
+  return "https://wa.me/"+d;
+}
+function contactFields(s, p){
+  p = p || {};
+  const pick = k=>s?.[k] || p[k] || "";
+  return {formB:s.formB, name:pick("name"), fatherName:pick("fatherName"), phone:pick("phone"), whatsapp:pick("whatsapp"),
+    city:pick("city"), district:pick("district"), category:pick("category"), center:pick("center"), school:pick("school"),
+    roster:s.roster || roundSlug(s.round||""), round:s.round||""};
+}
+function contactCounts(list){
+  const r = {total:list.length, contacted:0, confirmed:0, declined:0, noResponse:0, notCalled:0, pending:0, acc1:0, acc2:0, accNone:0, accAsk:0, guests:0, calls:0, callsToday:0, last:""};
+  const today = new Date().toISOString().slice(0,10);
+  list.forEach(c=>{
+    if(wasContacted(c)) r.contacted++; else r.notCalled++;
+    if(c.status==="confirmed"){ r.confirmed++; if(c.accommodation==="1") r.acc1++; else if(c.accommodation==="2") r.acc2++; else if(c.accommodation==="none") r.accNone++; else r.accAsk++; r.guests += (+c.guests===1 ? 1 : 0); }
+    else if(c.status==="declined") r.declined++;
+    else { r.pending++; if(c.status==="no_response") r.noResponse++; }
+    r.calls += (c.callLog||[]).length;
+    r.callsToday += (c.callLog||[]).filter(x=>String(x.at||"").slice(0,10)===today).length;
+    const l = c.updatedAt||""; if(l>r.last) r.last = l;
+  });
+  return r;
+}
+// The one save path for attendance changes (coordinator and managers).
+async function saveContactChange(c, patch, change){
+  const now = new Date().toISOString();
+  const entry = {at:now, by:currentUser.email, byName:currentUser.displayName||currentUser.email, change};
+  await updateDoc(doc(db,"contactList",c.id), {...patch, history:arrayUnion(entry), updatedAt:now, updatedBy:currentUser.email, updatedByName:entry.byName});
+  Object.assign(c, patch, {updatedAt:now, updatedByName:entry.byName, history:[...(c.history||[]), entry]});
+}
+async function logContactCall(c, outcome, note){
+  const now = new Date().toISOString();
+  const entry = {at:now, by:currentUser.email, byName:currentUser.displayName||currentUser.email, outcome, note:note||""};
+  const callCount = (c.callCount||0)+1;
+  await updateDoc(doc(db,"contactList",c.id), {callLog:arrayUnion(entry), callCount, lastContactAt:now, lastOutcome:outcome, updatedAt:now, updatedBy:currentUser.email, updatedByName:entry.byName});
+  Object.assign(c, {callLog:[...(c.callLog||[]), entry], callCount, lastContactAt:now, lastOutcome:outcome, updatedAt:now, updatedByName:entry.byName});
+}
+// Shared detail panel: coordinator (phone) and managers. getC() returns the
+// latest copy of the doc; onChange() redraws whatever list is behind it.
+let ctOpen = null;
+function openContactPanel(getC, onChange){
+  const root = document.getElementById("modal-root");
+  ctOpen = getC().id;
+  let outcome = "";
+  const draw = ()=>{
+    const c = getC(); if(!c){ closeModal(); return; }
+    const tel = phoneDigits(c.phone), wa = waLink(c.whatsapp || c.phone);
+    const calls = (c.callLog||[]).slice().sort((a,b)=>String(b.at).localeCompare(String(a.at)));
+    const hist = (c.history||[]).slice().sort((a,b)=>String(b.at).localeCompare(String(a.at)));
+    const coordinators = canManageContests ? allTeachers.filter(t=>t.role==="event_coordinator") : [];
+    const reasonFocused = document.activeElement?.id==="ct-reason";
+    const reasonDraft = reasonFocused ? document.getElementById("ct-reason").value : null;
+    const noteDraft = document.getElementById("ct-note")?.value || "";
+    root.innerHTML = `<div class="overlay" id="ct-ov"><div class="drawer ct-drawer">
+      <div class="drawer-head"><div><h2 style="margin:0; font-size:17px;">${escapeHtml(c.name||c.formB)}</h2>
+        <div class="hint">${escapeHtml([c.category, c.city||c.district, c.school].filter(Boolean).join(" · "))}${c.fatherName?` · Father: ${escapeHtml(c.fatherName)}`:""}</div></div>
+        <button class="btn small ghost" id="ct-close">Close</button></div>
+      <div class="ct-contact">
+        ${tel ? `<a class="btn primary ct-big" href="tel:${escapeHtml(tel)}">📞 Call ${escapeHtml(c.phone)}</a>` : `<span class="hint">No phone number on record.</span>`}
+        ${wa ? `<a class="btn ct-big" href="${escapeHtml(wa)}" target="_blank" rel="noopener">💬 WhatsApp</a>` : ""}
+      </div>
+      <div class="ct-sec"><div class="ct-label">Attendance</div>
+        <div class="ct-seg">${ATT_STATUS.map(s=>`<button class="btn ct-st ${c.status===s.k?"on on-"+s.k:""}" data-ct-status="${s.k}">${s.icon} ${s.l}</button>`).join("")}</div></div>
+      ${c.status==="confirmed" ? `
+      <div class="ct-sec"><div class="ct-label">Accommodation</div>
+        <div class="ct-seg">${ACCOM.map(a=>`<button class="btn ct-st ${c.accommodation===a.k?"on on-confirmed":""}" data-ct-accom="${a.k}">${a.l}</button>`).join("")}</div></div>
+      <div class="ct-sec"><div class="ct-label">Guests with the student <span class="hint">(at most 1)</span></div>
+        <div class="ct-seg">${[0,1].map(n=>`<button class="btn ct-st ${(+c.guests||0)===n && c.guests!=null?"on on-confirmed":""}" data-ct-guests="${n}">${n===0?"No guest":"1 guest"}</button>`).join("")}</div></div>` : ""}
+      <div class="ct-sec"><div class="ct-label">Reason / comment</div>
+        <textarea id="ct-reason" rows="2" placeholder="e.g. exam at school that day; father will bring him">${escapeHtml(reasonDraft ?? (c.reason||""))}</textarea>
+        <button class="btn small" id="ct-reason-save" style="margin-top:4px;">Save comment</button></div>
+      <div class="ct-sec"><div class="ct-label">Log a call</div>
+        <div class="ct-seg wrap">${CALL_OUTCOMES.map(o=>`<button class="btn small ct-st ${outcome===o.k?"on on-confirmed":""}" data-ct-outcome="${o.k}">${o.l}</button>`).join("")}</div>
+        <div style="display:flex; gap:6px; margin-top:6px;"><input id="ct-note" placeholder="Note (optional)" value="${escapeHtml(noteDraft)}" style="flex:1;" /><button class="btn primary" id="ct-log" ${outcome?"":"disabled"}>Add</button></div>
+        ${calls.length ? `<div class="ct-calls">${calls.slice(0,20).map(x=>`<div><span class="mono hint">${fmtDate(x.at)}</span> <b>${escapeHtml(CALL_OUTCOMES.find(o=>o.k===x.outcome)?.l||x.outcome)}</b>${x.note?` — ${escapeHtml(x.note)}`:""} <span class="hint">· ${escapeHtml(x.byName||x.by||"")}</span></div>`).join("")}</div>` : `<p class="hint" style="margin:6px 0 0;">No calls logged yet.</p>`}
+      </div>
+      ${canManageContests ? `<div class="ct-sec"><div class="ct-label">Coordinator</div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;"><select id="ct-coord">${coordinators.map(t=>`<option value="${escapeHtml(t.email)}" ${t.email===c.coordinatorEmail?"selected":""}>${escapeHtml(t.name||t.email)}</option>`).join("")}${coordinators.some(t=>t.email===c.coordinatorEmail)?"":`<option value="${escapeHtml(c.coordinatorEmail||"")}" selected>${escapeHtml(c.coordinatorName||c.coordinatorEmail||"—")}</option>`}</select>
+        <button class="btn small" id="ct-edit-student">✎ Edit student details</button></div></div>` : ""}
+      ${hist.length ? `<details class="records-details" style="margin-top:8px;"><summary class="section-label" style="cursor:pointer; display:inline-block;">Changes (${hist.length})</summary>
+        <div class="ct-calls">${hist.slice(0,50).map(x=>`<div><span class="mono hint">${fmtDate(x.at)}</span> ${escapeHtml(x.change||"")} <span class="hint">· ${escapeHtml(x.byName||x.by||"")}</span></div>`).join("")}</div></details>` : ""}
+    </div></div>`;
+    const close = ()=>{ ctOpen = null; closeModal(); onChange?.(); };
+    document.getElementById("ct-close").addEventListener("click", close);
+    document.getElementById("ct-ov").addEventListener("click", e=>{ if(e.target.id==="ct-ov") close(); });
+    if(reasonFocused){ const t = document.getElementById("ct-reason"); t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+    const run = async (btn, fn)=>{ btn.disabled = true; try{ await fn(); draw(); onChange?.(); }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); btn.disabled = false; } };
+    root.querySelectorAll("[data-ct-status]").forEach(b=>b.addEventListener("click", ()=>run(b, async ()=>{
+      const k = b.dataset.ctStatus; if(c.status===k) return;
+      const patch = {status:k, statusAt:new Date().toISOString()};
+      if(k!=="confirmed"){ patch.accommodation = ""; patch.guests = 0; }
+      await saveContactChange(c, patch, `Status: ${attLabel(c.status)} → ${attLabel(k)}`);
+    })));
+    root.querySelectorAll("[data-ct-accom]").forEach(b=>b.addEventListener("click", ()=>run(b, async ()=>{
+      const k = b.dataset.ctAccom; if(c.accommodation===k) return;
+      await saveContactChange(c, {accommodation:k}, `Accommodation: ${ACCOM.find(a=>a.k===k).l}`);
+    })));
+    root.querySelectorAll("[data-ct-guests]").forEach(b=>b.addEventListener("click", ()=>run(b, async ()=>{
+      const n = +b.dataset.ctGuests; if(c.guests===n) return;
+      await saveContactChange(c, {guests:n}, `Guests: ${n}`);
+    })));
+    document.getElementById("ct-reason-save").addEventListener("click", e=>run(e.target, async ()=>{
+      const v = document.getElementById("ct-reason").value.trim();
+      if(v===(c.reason||"")){ toast("No change"); return; }
+      document.getElementById("ct-reason").blur();
+      await saveContactChange(c, {reason:v}, `Comment: ${v.slice(0,200) || "(cleared)"}`);
+      toast("Comment saved");
+    }));
+    root.querySelectorAll("[data-ct-outcome]").forEach(b=>b.addEventListener("click", ()=>{ outcome = outcome===b.dataset.ctOutcome ? "" : b.dataset.ctOutcome; draw(); }));
+    document.getElementById("ct-log").addEventListener("click", e=>run(e.target, async ()=>{
+      const note = document.getElementById("ct-note").value.trim();
+      await logContactCall(c, outcome, note);
+      outcome = ""; const n = document.getElementById("ct-note"); if(n) n.value = "";
+      toast("Call logged");
+    }));
+    document.getElementById("ct-coord")?.addEventListener("change", e=>run(e.target, async ()=>{
+      const t = allTeachers.find(x=>x.email===e.target.value);
+      await saveContactChange(c, {coordinatorEmail:e.target.value, coordinatorName:t?.name||e.target.value}, `Reassigned to ${t?.name||e.target.value}`);
+    }));
+    document.getElementById("ct-edit-student")?.addEventListener("click", ()=>{ ctOpen = null; openRoundStudentEditor(c.round || cdGroup, c.formB); });
+  };
+  draw();
+  return draw;
+}
+
+/* --- Coordinator tab ("Calls & Attendance") --- */
+let coUnsub = null, coMap = new Map(), coReady = false, coRound = (()=>{ try{ return localStorage.getItem("pmcqb-co-round")||""; }catch(e){ return ""; } })();
+let coFilter = "tocall", coQuery = "", coDraw = null;
+function stopCoSubs(){ if(coUnsub){ coUnsub(); coUnsub = null; } coReady = false; }
+function renderCoord(){
+  const main = document.getElementById("main");
+  if(!coUnsub){
+    coMap = new Map(); coReady = false;
+    coUnsub = onSnapshot(query(collection(db,"contactList"), where("coordinatorEmail","==",currentUser.email.toLowerCase())), snap=>{
+      snap.docChanges().forEach(ch=>{
+        if(ch.type==="removed"){ coMap.delete(ch.doc.id); return; }
+        const fresh = {id:ch.doc.id, ...ch.doc.data()};
+        const old = coMap.get(ch.doc.id); if(old){ Object.keys(old).forEach(k=>delete old[k]); Object.assign(old, fresh); } else coMap.set(ch.doc.id, fresh);
+      });
+      const first = !coReady; coReady = true;
+      if(currentTab!=="coord") return;
+      if(first || !ctOpen) renderCoord();
+      else if(coDraw && document.activeElement?.tagName!=="TEXTAREA" && document.activeElement?.tagName!=="INPUT") coDraw();
+    }, err=>{ console.error(err); main.innerHTML = `<div class="callout warn">Couldn't load your list (${escapeHtml(err.code||err.message)}).</div>`; });
+  }
+  if(!coReady){ main.innerHTML = `<div class="pagehead"><h1>Calls &amp; Attendance</h1></div>${loadingState("Loading your students…")}`; return; }
+  const all = [...coMap.values()];
+  const rounds = Array.from(new Set(all.map(c=>c.round||c.roster))).sort();
+  if(!rounds.includes(coRound)) coRound = rounds[rounds.length-1] || "";
+  const mine = all.filter(c=>(c.round||c.roster)===coRound);
+  const K = contactCounts(mine);
+  const qv = coQuery.trim().toLowerCase(), qd = qv.replace(/\D/g,"");
+  const FILTERS = [["tocall","To call",c=>!wasContacted(c)],["no_response","No response",c=>c.status==="no_response" || (wasContacted(c) && !c.status)],["confirmed","Confirmed",c=>c.status==="confirmed"],["declined","Not coming",c=>c.status==="declined"],["all","All",()=>true]];
+  const fn = (FILTERS.find(f=>f[0]===coFilter)||FILTERS[0])[2];
+  const list = mine.filter(c=>fn(c) && (!qv || String(c.name||"").toLowerCase().includes(qv) || (qd.length>=4 && (phoneDigits(c.phone).includes(qd) || String(c.formB).includes(qd))) || String(c.city||"").toLowerCase().includes(qv)))
+    .sort((a,b)=>String(a.name||"").localeCompare(String(b.name||"")));
+  main.innerHTML = `
+    <div class="cd-head"><h1>Calls &amp; Attendance</h1>
+      ${rounds.length>1 ? `<select id="co-round">${rounds.map(r=>`<option ${r===coRound?"selected":""}>${escapeHtml(r)}</option>`).join("")}</select>` : `<span class="hint">${escapeHtml(coRound)}</span>`}</div>
+    ${all.length===0 ? emptyState("No students are assigned to you yet. The contest manager will assign them.") : `
+    <div class="cd-kpis co-kpis">${cdKpi(K.total,"Assigned")}${cdKpi(K.notCalled,"Not called yet",K.notCalled?"warn":"")}${cdKpi(K.confirmed,"Confirmed","good")}${cdKpi(K.declined,"Not coming",K.declined?"bad":"")}${cdKpi(K.noResponse,"No response",K.noResponse?"warn":"")}${cdKpi(K.acc1+" / "+K.acc2,"Stay 1 day / 2 days")}${cdKpi(K.guests,"Guests")}</div>
+    <input type="search" id="co-q" placeholder="Search name, phone, city" value="${escapeHtml(coQuery)}" class="co-search" />
+    <div class="cd-chips co-chips">${FILTERS.map(([k,l,f])=>`<button class="${coFilter===k?"active":""}" data-co-filter="${k}">${l} (${mine.filter(f).length})</button>`).join("")}</div>
+    <div class="co-list">${list.length===0 ? `<p class="hint" style="padding:12px;">Nobody here.</p>` : list.map(c=>{ const tel = phoneDigits(c.phone); return `
+      <div class="co-card" data-co-open="${escapeHtml(c.id)}">
+        <div class="co-main"><div class="co-name">${escapeHtml(c.name||c.formB)}</div>
+          <div class="hint">${escapeHtml([c.category, c.city||c.district].filter(Boolean).join(" · "))}${c.lastContactAt?` · last call ${fmtDate(c.lastContactAt)}`:""}</div>
+          <div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">${attPill(c)}${c.status==="confirmed"&&c.accommodation&&c.accommodation!=="none"?`<span class="pill">🛏 ${accomText(c)}</span>`:""}${c.status==="confirmed"&&+c.guests===1?`<span class="pill">+1 guest</span>`:""}</div>
+          ${c.reason?`<div class="hint co-reason">${escapeHtml(c.reason)}</div>`:""}</div>
+        ${tel ? `<a class="btn co-call" href="tel:${escapeHtml(tel)}" data-co-call title="Call">📞</a>` : ""}
+      </div>`; }).join("")}</div>`}`;
+  document.getElementById("co-round")?.addEventListener("change", e=>{ coRound = e.target.value; try{ localStorage.setItem("pmcqb-co-round", coRound); }catch(_){} renderCoord(); });
+  const q = document.getElementById("co-q");
+  q?.addEventListener("input", ()=>{ coQuery = q.value; renderCoord(); const q2 = document.getElementById("co-q"); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); });
+  main.querySelectorAll("[data-co-filter]").forEach(b=>b.addEventListener("click", ()=>{ coFilter = b.dataset.coFilter; renderCoord(); }));
+  main.querySelectorAll("[data-co-call]").forEach(a=>a.addEventListener("click", e=>e.stopPropagation()));
+  main.querySelectorAll("[data-co-open]").forEach(el=>el.addEventListener("click", ()=>{
+    const id = el.dataset.coOpen;
+    coDraw = openContactPanel(()=>coMap.get(id), ()=>{ if(!ctOpen){ coDraw = null; renderCoord(); } });
+  }));
+}
+
+/* --- Contest Dashboard: Pre-contest tab (managers) --- */
+let cdContacts = new Map(), cdContactsFor = "", cdContactUnsub = null, cdContactsReady = false;
+let pcStatus = "", pcCoord = "", pcQuery = "", pcShow = 150, pcDraw = null;
+function stopCdContacts(){ if(cdContactUnsub){ cdContactUnsub(); cdContactUnsub = null; } cdContactsFor = ""; cdContactsReady = false; }
+function ensureCdContacts(group){
+  const roster = roundSlug(group);
+  if(cdContactsFor===roster && cdContactUnsub) return;
+  stopCdContacts(); cdContactsFor = roster; cdContacts = new Map();
+  cdContactUnsub = onSnapshot(query(collection(db,"contactList"), where("roster","==",roster)), snap=>{
+    snap.docChanges().forEach(ch=>{
+      if(ch.type==="removed"){ cdContacts.delete(ch.doc.id); return; }
+      const fresh = {id:ch.doc.id, ...ch.doc.data()};
+      const old = cdContacts.get(ch.doc.id); if(old){ Object.keys(old).forEach(k=>delete old[k]); Object.assign(old, fresh); } else cdContacts.set(ch.doc.id, fresh);
+    });
+    const first = !cdContactsReady; cdContactsReady = true;
+    if(currentTab!=="dashboard" || cdGroup!==group) return;
+    if(ctOpen){ if(pcDraw && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName||"")) pcDraw(); return; }
+    if(first) renderDashboardBody(); else if(cdTab==="precontest" || cdTab==="registration") cdScheduleRender();
+  }, err=>{ console.error(err); cdContactsReady = true; toast("Couldn't load the calling list ("+err.code+")"); });
+}
+function coordinatorsList(){ return allTeachers.filter(t=>t.role==="event_coordinator").sort((a,b)=>String(a.name||a.email).localeCompare(String(b.name||b.email))); }
+function renderDashPrecontest(body){
+  ensureCdContacts(cdGroup);
+  if(!cdContactsReady){ body.innerHTML = loadingState("Loading the calling list…"); return; }
+  const lvl = cdLevel;
+  const roster = (studentsCache||[]).filter(s=>!lvl || s.category===lvl);
+  const contacts = [...cdContacts.values()].filter(c=>!lvl || c.category===lvl);
+  const assignedSet = new Set(contacts.map(c=>c.formB));
+  const unassigned = roster.filter(s=>!assignedSet.has(s.formB)).length;
+  const K = contactCounts(contacts);
+  const coords = coordinatorsList();
+  const byCoord = {}; contacts.forEach(c=>{ (byCoord[c.coordinatorEmail||""] = byCoord[c.coordinatorEmail||""] || []).push(c); });
+  const byCat = {}; contacts.forEach(c=>{ (byCat[c.category||"(no category)"] = byCat[c.category||"(no category)"] || []).push(c); });
+  const coordName = e=>allTeachers.find(t=>t.email===e)?.name || cdContacts.size && [...cdContacts.values()].find(c=>c.coordinatorEmail===e)?.coordinatorName || e || "—";
+  const qv = pcQuery.trim().toLowerCase(), qd = qv.replace(/\D/g,"");
+  const STAT = {"":()=>true, notcalled:c=>!wasContacted(c), confirmed:c=>c.status==="confirmed", declined:c=>c.status==="declined", no_response:c=>c.status==="no_response", pending:c=>c.status!=="confirmed"&&c.status!=="declined", accom:c=>c.status==="confirmed"&&(c.accommodation==="1"||c.accommodation==="2"), guests:c=>c.status==="confirmed"&&+c.guests===1};
+  const list = contacts.filter(c=>(STAT[pcStatus]||STAT[""])(c) && (!pcCoord || c.coordinatorEmail===pcCoord)
+      && (!qv || String(c.name||"").toLowerCase().includes(qv) || String(c.city||"").toLowerCase().includes(qv) || (qd.length>=4 && (String(c.formB).includes(qd) || phoneDigits(c.phone).includes(qd)))))
+    .sort((a,b)=>String(a.name||"").localeCompare(String(b.name||"")));
+  const coordRow = (email, arr)=>{ const k = contactCounts(arr), pct = k.total ? Math.round(k.contacted/k.total*100) : 0;
+    return `<tr><td>${escapeHtml(coordName(email))}</td><td class="mono">${k.total}</td><td class="mono">${k.contacted}</td><td><div class="cd-bar"><span style="width:${pct}%"></span></div><span class="hint mono">${pct}%</span></td><td class="mono">${k.confirmed}</td><td class="mono">${k.declined}</td><td class="mono">${k.noResponse}</td><td class="mono ${k.notCalled?"cd-warn":""}">${k.notCalled}</td><td class="mono">${k.calls}</td><td class="mono">${k.callsToday}</td><td class="mono hint">${k.last?fmtDate(k.last):"—"}</td></tr>`; };
+  body.innerHTML = `
+    <div class="cd-kpis">
+      ${cdKpi(roster.length, "On the student list")}
+      ${cdKpi(K.contacted, "Contacted")}
+      ${cdKpi(K.confirmed, "Confirmed", "good")}
+      ${cdKpi(K.declined, "Declined", K.declined?"bad":"")}
+      ${cdKpi(K.pending, "Pending", K.pending?"warn":"")}
+      ${cdKpi(K.acc1, "Stay 1 day")}
+      ${cdKpi(K.acc2, "Stay 2 days")}
+      ${cdKpi(K.guests, "Guests")}
+      ${unassigned ? cdKpi(unassigned, "Not assigned to a coordinator", "warn") : ""}
+    </div>
+    <p class="hint" style="margin:0 0 8px;">Pending = not yet confirmed or declined (${K.noResponse} no response, ${K.notCalled} not called yet). Accommodation and guests count confirmed students only${K.accAsk?`; ${K.accAsk} confirmed student(s) not yet asked about accommodation`:""}. Expected on the day: <b>${K.confirmed} students + ${K.guests} guests = ${K.confirmed+K.guests}</b>.</p>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+      <button class="btn small primary" id="pc-assign">👥 Assign to coordinators…</button>
+      ${coords.length===0 ? `<span class="hint">No Event Coordinator accounts yet — an admin creates them in Admin → Manage teachers (role "Event Coordinator").</span>` : ""}
+    </div>
+    ${Object.keys(byCoord).length ? `<div class="cd-card"><div class="cd-card-title">Coordinators</div><div class="table-wrap"><table class="data cd-table">
+      <thead><tr><th>Coordinator</th><th>Assigned</th><th>Contacted</th><th>Progress</th><th>Confirmed</th><th>Declined</th><th>No response</th><th>Not called</th><th>Calls logged</th><th>Calls today</th><th>Last activity</th></tr></thead>
+      <tbody>${Object.entries(byCoord).sort((a,b)=>coordName(a[0]).localeCompare(coordName(b[0]))).map(([e,arr])=>coordRow(e,arr)).join("")}</tbody></table></div></div>` : ""}
+    ${!lvl && Object.keys(byCat).length>1 ? `<div class="cd-card"><div class="cd-card-title">By category</div><div class="table-wrap"><table class="data cd-table">
+      <thead><tr><th>Category</th><th>Assigned</th><th>Confirmed</th><th>Declined</th><th>Pending</th><th>Stay 1 day</th><th>Stay 2 days</th><th>Guests</th></tr></thead>
+      <tbody>${Object.entries(byCat).sort((a,b)=>(LEVELS.indexOf(a[0])+1||99)-(LEVELS.indexOf(b[0])+1||99)).map(([k,arr])=>{ const x = contactCounts(arr); return `<tr><td>${escapeHtml(k)}</td><td class="mono">${x.total}</td><td class="mono">${x.confirmed}</td><td class="mono">${x.declined}</td><td class="mono">${x.pending}</td><td class="mono">${x.acc1}</td><td class="mono">${x.acc2}</td><td class="mono">${x.guests}</td></tr>`; }).join("")}</tbody></table></div></div>` : ""}
+    ${contacts.length ? `<div class="cd-filters" style="margin-bottom:6px;">
+      <input type="search" id="pc-q" placeholder="Search name, phone, city, Form B" value="${escapeHtml(pcQuery)}" style="min-width:220px;" />
+      <select id="pc-status">${[["","All statuses"],["notcalled","Not called yet"],["pending","Pending"],["no_response","No response"],["confirmed","Confirmed"],["declined","Declined"],["accom","Needs accommodation"],["guests","Bringing a guest"]].map(([k,l])=>`<option value="${k}" ${pcStatus===k?"selected":""}>${l}</option>`).join("")}</select>
+      <select id="pc-coord"><option value="">All coordinators</option>${Object.keys(byCoord).map(e=>`<option value="${escapeHtml(e)}" ${pcCoord===e?"selected":""}>${escapeHtml(coordName(e))}</option>`).join("")}</select>
+      <span class="hint">${list.length} shown</span></div>
+    <div class="cd-card" style="padding:0;"><div class="table-wrap"><table class="data cd-table">
+      <thead><tr><th>Name</th><th>Category</th><th>City</th><th>Phone</th><th>Coordinator</th><th>Status</th><th>Stay</th><th>Guest</th><th>Calls</th><th>Comment</th></tr></thead>
+      <tbody>${list.slice(0,pcShow).map(c=>`<tr data-pc-open="${escapeHtml(c.id)}" style="cursor:pointer;"><td><b>${escapeHtml(c.name||c.formB)}</b></td><td>${escapeHtml(c.category||"")}</td><td>${escapeHtml(c.city||c.district||"")}</td><td class="mono">${escapeHtml(c.phone||"")}</td><td>${escapeHtml(coordName(c.coordinatorEmail))}</td><td>${attPill(c)}</td><td>${escapeHtml(accomText(c))}</td><td class="mono">${c.status==="confirmed"?(+c.guests===1?"1":"0"):""}</td><td class="mono">${c.callCount||0}</td><td class="hint">${escapeHtml(String(c.reason||"").slice(0,80))}</td></tr>`).join("")}</tbody>
+    </table></div></div>
+    ${list.length>pcShow ? `<button class="btn small" id="pc-more" style="margin-top:6px;">Show more (${list.length-pcShow})</button>` : ""}` : emptyState(roster.length ? "Nobody is on the calling list yet. Click “Assign to coordinators”." : "No student list for this round yet — upload it in the Students tab.")}`;
+  document.getElementById("pc-assign").addEventListener("click", openCoordAssignDialog);
+  const q = document.getElementById("pc-q");
+  q?.addEventListener("input", ()=>{ pcQuery = q.value; pcShow = 150; renderDashPrecontest(body); const q2 = document.getElementById("pc-q"); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); });
+  document.getElementById("pc-status")?.addEventListener("change", e=>{ pcStatus = e.target.value; pcShow = 150; renderDashPrecontest(body); });
+  document.getElementById("pc-coord")?.addEventListener("change", e=>{ pcCoord = e.target.value; pcShow = 150; renderDashPrecontest(body); });
+  document.getElementById("pc-more")?.addEventListener("click", ()=>{ pcShow += 300; renderDashPrecontest(body); });
+  body.querySelectorAll("[data-pc-open]").forEach(tr=>tr.addEventListener("click", ()=>{
+    const id = tr.dataset.pcOpen;
+    pcDraw = openContactPanel(()=>cdContacts.get(id), ()=>{ if(!ctOpen){ pcDraw = null; renderDashboardBody(); } });
+  }));
+}
+// Split students between coordinators. Contiguous blocks keep each city
+// with one person where possible; "by city"/"by category" hand whole groups
+// to whoever has the fewest so far.
+function planCoordSplit(students, coordEmails, mode, existingLoad){
+  const load = Object.fromEntries(coordEmails.map(e=>[e, existingLoad?.[e]||0]));
+  const out = new Map();
+  const least = ()=>coordEmails.slice().sort((a,b)=>load[a]-load[b] || a.localeCompare(b))[0];
+  if(mode==="even"){
+    const sorted = students.slice().sort((a,b)=>String(a.city||a.district||"").localeCompare(String(b.city||b.district||"")) || String(a.name||"").localeCompare(String(b.name||"")));
+    const total = sorted.length + Object.values(load).reduce((s,n)=>s+n,0);
+    const target = Math.ceil(total/coordEmails.length);
+    let i = 0;
+    coordEmails.slice().sort((a,b)=>load[a]-load[b]).forEach(e=>{ const take = Math.max(0, target-load[e]); sorted.slice(i, i+take).forEach(s=>out.set(s.formB, e)); load[e] += Math.min(take, sorted.length-i); i += take; });
+    sorted.slice(i).forEach(s=>{ const e = least(); out.set(s.formB, e); load[e]++; });
+    return out;
+  }
+  const key = s=>mode==="city" ? (s.city||s.district||"(no city)") : (s.category||"(no category)");
+  const groups = {}; students.forEach(s=>{ (groups[key(s)] = groups[key(s)] || []).push(s); });
+  Object.values(groups).sort((a,b)=>b.length-a.length).forEach(g=>{ const e = least(); g.forEach(s=>out.set(s.formB, e)); load[e] += g.length; });
+  return out;
+}
+function openCoordAssignDialog(){
+  const coords = coordinatorsList();
+  const root = document.getElementById("confirm-root");
+  if(!coords.length){ toast("Create Event Coordinator accounts first (Admin → Manage teachers)"); return; }
+  const all = (studentsCache||[]);
+  const centers = Array.from(new Set(all.map(s=>s.center).filter(Boolean))).sort();
+  const levels = Array.from(new Set(all.map(s=>s.category).filter(Boolean))).sort((a,b)=>LEVELS.indexOf(a)-LEVELS.indexOf(b));
+  const st = {coords:new Set(coords.map(t=>t.email)), level:cdLevel||"", center:"", onlyNew:true, mode:"even"};
+  const draw = ()=>{
+    const pool = all.filter(s=>(!st.level || s.category===st.level) && (!st.center || s.center===st.center));
+    const assigned = new Set([...cdContacts.values()].filter(c=>c.coordinatorEmail).map(c=>c.formB));
+    const todo = st.onlyNew ? pool.filter(s=>!assigned.has(s.formB)) : pool;
+    const emails = [...st.coords];
+    const load = {}; if(st.onlyNew) [...cdContacts.values()].forEach(c=>{ if(emails.includes(c.coordinatorEmail)) load[c.coordinatorEmail] = (load[c.coordinatorEmail]||0)+1; });
+    const plan = emails.length ? planCoordSplit(todo, emails, st.mode, load) : new Map();
+    const per = {}; plan.forEach(e=>{ per[e] = (per[e]||0)+1; });
+    root.innerHTML = `<div class="overlay" style="z-index:220;"><div class="gate-card" style="width:min(560px,95vw); text-align:left; max-height:90vh; overflow:auto;">
+      <h2 style="margin-top:0; font-size:16px;">Assign students to coordinators — ${escapeHtml(cdGroup)}</h2>
+      <div class="field"><label>Coordinators</label>${coords.map(t=>`<label style="display:flex; gap:6px; align-items:center; font-size:13px;"><input type="checkbox" data-ca-coord="${escapeHtml(t.email)}" ${st.coords.has(t.email)?"checked":""} /> ${escapeHtml(t.name||t.email)} <span class="hint">${per[t.email]?`gets ${per[t.email]}`:""}${load[t.email]?` · already has ${load[t.email]}`:""}</span></label>`).join("")}</div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+        <div class="field"><label>Category</label><select id="ca-level"><option value="">All categories</option>${levels.map(l=>`<option ${st.level===l?"selected":""}>${escapeHtml(l)}</option>`).join("")}</select></div>
+        <div class="field"><label>Test centre</label><select id="ca-center"><option value="">All centres</option>${centers.map(c=>`<option ${st.center===c?"selected":""}>${escapeHtml(c)}</option>`).join("")}</select></div>
+      </div>
+      <div class="field"><label>How to split</label><select id="ca-mode">
+        <option value="even" ${st.mode==="even"?"selected":""}>Evenly (students of one city kept together where possible)</option>
+        <option value="city" ${st.mode==="city"?"selected":""}>By city — each city to one coordinator</option>
+        <option value="category" ${st.mode==="category"?"selected":""}>By category — each category to one coordinator</option></select></div>
+      <label style="display:flex; gap:6px; align-items:center; font-size:13px;"><input type="checkbox" id="ca-onlynew" ${st.onlyNew?"checked":""} /> Only students not yet assigned (untick to re-split everyone — calls and statuses are kept)</label>
+      <p class="hint">${todo.length} student(s) will be assigned. Their contact details (phone, WhatsApp, city, category, school) are copied to the calling list; scores are never shared with coordinators.</p>
+      <div style="display:flex; gap:8px; margin-top:10px;"><button class="btn ghost" id="ca-cancel">Cancel</button><button class="btn primary" id="ca-go" ${todo.length&&emails.length?"":"disabled"}>Assign ${todo.length}</button></div>
+    </div></div>`;
+    root.querySelectorAll("[data-ca-coord]").forEach(b=>b.addEventListener("change", ()=>{ b.checked ? st.coords.add(b.dataset.caCoord) : st.coords.delete(b.dataset.caCoord); draw(); }));
+    document.getElementById("ca-level").addEventListener("change", e=>{ st.level = e.target.value; draw(); });
+    document.getElementById("ca-center").addEventListener("change", e=>{ st.center = e.target.value; draw(); });
+    document.getElementById("ca-mode").addEventListener("change", e=>{ st.mode = e.target.value; draw(); });
+    document.getElementById("ca-onlynew").addEventListener("change", e=>{ st.onlyNew = e.target.checked; draw(); });
+    document.getElementById("ca-cancel").addEventListener("click", ()=>{ root.innerHTML = ""; });
+    document.getElementById("ca-go").addEventListener("click", async e=>{
+      const btn = e.target; btn.disabled = true; btn.textContent = "Assigning…";
+      try{
+        const profiles = await loadProfiles().catch(()=>new Map());
+        const now = new Date().toISOString(), roster = roundSlug(cdGroup);
+        const rows = todo.map(s=>{ const em = plan.get(s.formB); const t = allTeachers.find(x=>x.email===em);
+          const ex = cdContacts.get(studentDocId(roster, s.formB));
+          const rec = {...contactFields({...s, roster, round:cdGroup}, profiles.get(s.formB)), coordinatorEmail:em, coordinatorName:t?.name||em, assignedAt:now, assignedBy:currentUser.email};
+          if(!ex) Object.assign(rec, {status:"", guests:0, accommodation:"", callCount:0, createdAt:now});
+          if(ex && ex.coordinatorEmail && ex.coordinatorEmail!==em) rec.history = arrayUnion({at:now, by:currentUser.email, byName:currentUser.displayName||currentUser.email, change:`Reassigned to ${t?.name||em}`});
+          return [studentDocId(roster, s.formB), rec]; });
+        for(let i=0;i<rows.length;i+=400){ const b = writeBatch(db); rows.slice(i,i+400).forEach(([id, d])=>b.set(doc(db,"contactList",id), d, {merge:true})); await b.commit(); }
+        auditStudent({kind:"coord_assign", formB:"", roster, round:cdGroup, summary:`Assigned ${rows.length} student(s) to ${Object.entries(per).map(([em,n])=>`${allTeachers.find(x=>x.email===em)?.name||em} (${n})`).join(", ")}`});
+        root.innerHTML = ""; toast(`Assigned ${rows.length} student(s)`);
+      }catch(err){ console.error(err); toast("Couldn't assign ("+(err.code||err.message)+")"); btn.disabled = false; btn.textContent = "Assign"; }
+    });
+  };
+  draw();
+}
+
+/* --- Contest Dashboard: Registration tab (managers) --- */
+let rgFilter = "", rgQuery = "", rgShow = 150, cdStudLiveUnsub = null, cdStudLiveFor = "";
+// While the Registration tab is open, keep the round list live so desk
+// check-ins appear as they happen (one read per student once, then changes).
+function ensureCdStudentsLive(group){
+  const roster = roundSlug(group);
+  if(cdStudLiveFor===roster && cdStudLiveUnsub) return;
+  if(cdStudLiveUnsub) cdStudLiveUnsub();
+  cdStudLiveFor = roster;
+  let first = true;
+  cdStudLiveUnsub = onSnapshot(query(collection(db,"students"), where("roster","==",roster)), snap=>{
+    if(studentsCacheFor!==roster) return;
+    snap.docChanges().forEach(ch=>{
+      const i = (studentsCache||[]).findIndex(s=>s.id===ch.doc.id);
+      if(ch.type==="removed"){ if(i>=0) studentsCache.splice(i,1); return; }
+      const fresh = {id:ch.doc.id, ...ch.doc.data()};
+      if(i>=0) studentsCache[i] = fresh; else (studentsCache = studentsCache||[]).push(fresh);
+    });
+    if(first){ first = false; return; }
+    if(currentTab==="dashboard" && cdGroup===group && (cdTab==="registration" || cdTab==="students")) cdScheduleRender();
+  }, err=>console.error(err));
+}
+function renderDashRegistration(body){
+  ensureCdStudentsLive(cdGroup);
+  ensureCdContacts(cdGroup);
+  const all = (studentsCache||[]).filter(s=>!cdLevel || s.category===cdLevel);
+  const contactsBy = new Map([...cdContacts.values()].map(c=>[c.formB, c]));
+  const regOf = s=>s.registration?.status==="verified" ? "verified" : s.registration ? "rejected" : "waiting";
+  const n = {verified:0, rejected:0, waiting:0}; all.forEach(s=>n[regOf(s)]++);
+  const confirmedWaiting = all.filter(s=>regOf(s)==="waiting" && contactsBy.get(s.formB)?.status==="confirmed").length;
+  const byCenter = {}, byDesk = {};
+  all.forEach(s=>{ const k = s.center||"(no centre)"; const r = byCenter[k] || (byCenter[k] = {total:0, verified:0, rejected:0, waiting:0}); r.total++; r[regOf(s)]++;
+    if(s.registration?.by){ const who = s.registration.byName||s.registration.by; byDesk[who] = (byDesk[who]||0)+1; } });
+  const qv = rgQuery.trim().toLowerCase(), qd = qv.replace(/\D/g,"");
+  const list = all.filter(s=>(!rgFilter || regOf(s)===rgFilter || (rgFilter==="confirmed_waiting" && regOf(s)==="waiting" && contactsBy.get(s.formB)?.status==="confirmed"))
+      && (!qv || String(s.name||"").toLowerCase().includes(qv) || (qd && (String(s.formB).includes(qd) || String(s.rollNo||"")===qd))))
+    .sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name||"").localeCompare(String(b.name||"")));
+  const checks = s=>REG_CHECKS.map(c=>s.registration?.checks?.[c.k]==="ok"?"✓":s.registration?.checks?.[c.k]==="no"?"✗":"·").join(" ");
+  body.innerHTML = `
+    <div class="cd-kpis">${cdKpi(all.length,"On the student list")}${cdKpi(n.verified,"Verified at the desk","good")}${cdKpi(n.rejected,"Not verified",n.rejected?"bad":"")}${cdKpi(n.waiting,"Not at the desk yet",n.waiting?"warn":"")}${cdContacts.size?cdKpi(confirmedWaiting,"Confirmed attending, not yet arrived",confirmedWaiting?"warn":""):""}</div>
+    ${Object.keys(byCenter).length ? `<div class="cd-card"><div class="cd-card-title">By centre</div><div class="table-wrap"><table class="data cd-table"><thead><tr><th>Centre</th><th>On list</th><th>Verified</th><th>Not verified</th><th>Waiting</th><th>Progress</th></tr></thead><tbody>
+      ${Object.entries(byCenter).sort((a,b)=>a[0].localeCompare(b[0])).map(([k,r])=>{ const pct = r.total?Math.round(r.verified/r.total*100):0; return `<tr><td>${escapeHtml(k)}</td><td class="mono">${r.total}</td><td class="mono">${r.verified}</td><td class="mono ${r.rejected?"cd-bad":""}">${r.rejected}</td><td class="mono">${r.waiting}</td><td><div class="cd-bar"><span style="width:${pct}%"></span></div><span class="hint mono">${pct}%</span></td></tr>`; }).join("")}
+    </tbody></table></div></div>` : ""}
+    ${Object.keys(byDesk).length ? `<div class="cd-card"><div class="cd-card-title">Registrations by desk person</div><div class="cd-people">${Object.entries(byDesk).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<span class="pill">${escapeHtml(k)} · <b>${v}</b></span>`).join(" ")}</div></div>` : ""}
+    <div class="cd-filters" style="margin-bottom:6px;">
+      <input type="search" id="rg-q" placeholder="Search name, Form B, roll no" value="${escapeHtml(rgQuery)}" style="min-width:220px;" />
+      <select id="rg-filter">${[["","Everyone"],["waiting","Not at the desk yet"],["verified","Verified"],["rejected","Not verified"],["confirmed_waiting","Confirmed attending, not yet arrived"]].map(([k,l])=>`<option value="${k}" ${rgFilter===k?"selected":""}>${l}</option>`).join("")}</select>
+      <span class="hint">${list.length} shown · click a row to edit the student</span></div>
+    ${list.length===0 ? emptyState(all.length ? "Nobody matches." : "No student list for this round yet.") : `
+    <div class="cd-card" style="padding:0;"><div class="table-wrap"><table class="data cd-table">
+      <thead><tr><th>Roll</th><th>Name</th><th>Form B</th><th>Category</th><th>Centre</th><th>Desk</th><th title="${escapeHtml(REG_CHECKS.map(c=>c.l).join(" · "))}">Checks</th><th>Remark</th><th>By</th><th>When</th>${cdContacts.size?"<th>Attendance call</th>":""}</tr></thead>
+      <tbody>${list.slice(0,rgShow).map(s=>`<tr data-cd-edit="${escapeHtml(s.formB)}" style="cursor:pointer;"><td class="mono">${s.rollNo??""}</td><td><b>${escapeHtml(s.name||"")}</b></td><td class="mono">${escapeHtml(s.formB)}</td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.center||"")}</td><td>${regStatusPill(s)}</td><td class="mono">${s.registration?checks(s):""}</td><td class="hint">${escapeHtml(s.registration?.remark||"")}</td><td>${escapeHtml(s.registration?.byName||s.registration?.by||"")}</td><td class="mono hint">${s.registration?.at?fmtDate(s.registration.at):""}</td>${cdContacts.size?`<td>${contactsBy.get(s.formB)?attPill(contactsBy.get(s.formB)):`<span class="hint">—</span>`}</td>`:""}</tr>`).join("")}</tbody>
+    </table></div></div>
+    ${list.length>rgShow ? `<button class="btn small" id="rg-more" style="margin-top:6px;">Show more (${list.length-rgShow})</button>` : ""}`}`;
+  const q = document.getElementById("rg-q");
+  q.addEventListener("input", ()=>{ rgQuery = q.value; rgShow = 150; renderDashRegistration(body); const q2 = document.getElementById("rg-q"); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); });
+  document.getElementById("rg-filter").addEventListener("change", e=>{ rgFilter = e.target.value; rgShow = 150; renderDashRegistration(body); });
+  document.getElementById("rg-more")?.addEventListener("click", ()=>{ rgShow += 300; renderDashRegistration(body); });
+  body.querySelectorAll("[data-cd-edit]").forEach(tr=>tr.addEventListener("click", ()=>openRoundStudentEditor(cdGroup, tr.dataset.cdEdit)));
+}
+
+/* --- Edit / add a student for a round, from any stage (managers) --- */
+const ROUND_EDIT_FIELDS = [
+  {k:"formB", l:"Form B *"}, {k:"name", l:"Name *"}, {k:"fatherName", l:"Father name"}, {k:"category", l:"Category"},
+  {k:"school", l:"School"}, {k:"city", l:"City"}, {k:"district", l:"District"}, {k:"phone", l:"Phone"}, {k:"whatsapp", l:"WhatsApp"},
+  {k:"center", l:"Test centre"}, {k:"testDay", l:"Test day"}, {k:"testCity", l:"Test city"}, {k:"rollNo", l:"Roll no"},
+];
+const PROFILE_SYNC_KEYS = ["name","fatherName","category","school","city","district","phone","whatsapp","center"];
+async function openRoundStudentEditor(group, formB){
+  if(!canManageContests){ toast("Only admins and contest managers can edit students"); return; }
+  group = group || cdGroup;
+  const roster = roundSlug(group);
+  const root = document.getElementById("modal-root");
+  root.innerHTML = `<div class="overlay" id="rse-ov"><div class="drawer"><div class="drawer-head"><h2 style="margin:0; font-size:16px;">${formB?"Edit student":"Add a student"} — ${escapeHtml(group)}</h2><button class="btn small ghost" id="rse-close">Close</button></div><div id="rse-body">${loadingState("")}</div></div></div>`;
+  document.getElementById("rse-close").addEventListener("click", closeModal);
+  let profiles, enr = null, prof = null;
+  try{
+    profiles = await loadProfiles();
+    if(formB){
+      enr = (studentsCacheFor===roster ? (studentsCache||[]).find(s=>s.formB===formB) : null) || null;
+      if(!enr){ const d = await getDoc(doc(db,"students",studentDocId(roster, formB))); if(d.exists()) enr = {id:d.id, ...d.data()}; }
+      prof = profiles.get(formB) || null;
+    }
+  }catch(err){ console.error(err); const b = document.getElementById("rse-body"); if(b) b.innerHTML = `<div class="callout warn">Couldn't load (${escapeHtml(err.code||err.message)}).</div>`; return; }
+  const cur = {...(prof||{}), ...(enr||{})};
+  const catsInRound = Array.from(new Set(cdPapers(group).map(c=>c.contestLevel))).sort((a,b)=>LEVELS.indexOf(a)-LEVELS.indexOf(b));
+  const body = document.getElementById("rse-body"); if(!body) return;
+  body.innerHTML = `
+    ${formB && !enr ? `<div class="callout warn">This student isn't on ${escapeHtml(group)}'s list yet — saving adds them.</div>` : ""}
+    <form id="rse-form" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:8px;">
+      ${ROUND_EDIT_FIELDS.map(f=>f.k==="category" ? `<div class="field" style="margin:0;"><label>${f.l}</label><select name="category"><option value="">—</option>${(catsInRound.length?catsInRound:LEVELS).map(l=>`<option ${cur.category===l?"selected":""}>${l}</option>`).join("")}</select></div>`
+        : `<div class="field" style="margin:0;"><label>${f.l}</label><input name="${f.k}" value="${escapeHtml(cur[f.k]??"")}" ${f.k==="formB"&&formB?"readonly":""} ${f.k==="formB"||f.k==="rollNo"?'inputmode="numeric"':""} /></div>`).join("")}
+    </form>
+    <p class="hint">Saved to this round's list and the student's profile${cdContacts.size?", and to the calling list if they're on it":""}. Every change is recorded in the student's history.</p>
+    <div style="display:flex; gap:8px; margin-top:8px;">${formB && canManageContests && profiles.has(formB) ? `<button class="btn" id="rse-profile">Open full profile (photo, history)</button>` : ""}<span style="flex:1;"></span><button class="btn primary" id="rse-save">${formB?"Save changes":"Add student"}</button></div>`;
+  document.getElementById("rse-profile")?.addEventListener("click", ()=>openProfile(formB));
+  const formEl = document.getElementById("rse-form");
+  if(!formB){
+    formEl.querySelector('[name="formB"]').addEventListener("change", e=>{
+      const f = normalizeFormB(e.target.value), p = profiles.get(f); if(!p) return;
+      PROFILE_SYNC_KEYS.forEach(k=>{ const el = formEl.querySelector(`[name="${k}"]`); if(el && !el.value && p[k]) el.value = p[k]; });
+      toast("Filled from the existing profile");
+    });
+  }
+  document.getElementById("rse-save").addEventListener("click", async e=>{
+    const fd = new FormData(formEl), rec = {};
+    ROUND_EDIT_FIELDS.forEach(f=>{ rec[f.k] = String(fd.get(f.k)??"").trim(); });
+    rec.formB = normalizeFormB(rec.formB);
+    if(rec.formB.length<5){ toast("Enter the Form B number"); return; }
+    if(rec.formB.length!==13 && !(await confirmDialog(`Form B "${rec.formB}" has ${rec.formB.length} digits, not 13. Save anyway?`))) return;
+    if(!rec.name){ toast("Enter the student's name"); return; }
+    if(rec.rollNo && !/^\d+$/.test(rec.rollNo)){ toast("Roll number must be a number"); return; }
+    const isNew = !enr;
+    if(!formB && studentsCacheFor===roster && (studentsCache||[]).some(s=>s.formB===rec.formB)){ toast("Already on this round's list — opening it"); openRoundStudentEditor(group, rec.formB); return; }
+    if(rec.rollNo && studentsCacheFor===roster && (studentsCache||[]).some(s=>s.formB!==rec.formB && String(s.rollNo)===rec.rollNo)){ toast(`Roll number ${rec.rollNo} already belongs to another student`); return; }
+    const btn = e.target; btn.disabled = true;
+    const now = new Date().toISOString();
+    const enrPatch = {}; ROUND_EDIT_FIELDS.forEach(f=>{ const v = f.k==="rollNo" ? (rec.rollNo ? +rec.rollNo : null) : rec[f.k]; if(String(cur[f.k]??"")!==String(v??"")) enrPatch[f.k] = v; });
+    const changes = Object.keys(enrPatch).filter(k=>k!=="formB").map(k=>`${ROUND_EDIT_FIELDS.find(f=>f.k===k).l.replace(" *","")}: "${cur[k]??""}" → "${enrPatch[k]??""}"`);
+    if(!isNew && !changes.length){ toast("No changes"); btn.disabled = false; return; }
+    try{
+      const enrDoc = {...enrPatch, formB:rec.formB, roster, round:group, updatedAt:now, updatedBy:currentUser.email};
+      if(isNew) Object.assign(enrDoc, {name:rec.name, enrolledAt:now, enrolledBy:currentUser.email, addedOnDashboard:true});
+      if(enrDoc.rollNo===null) delete enrDoc.rollNo;
+      await setDoc(doc(db,"students",studentDocId(roster, rec.formB)), enrDoc, {merge:true});
+      const profPatch = {}; PROFILE_SYNC_KEYS.forEach(k=>{ if(rec[k] && String(prof?.[k]??"")!==rec[k]) profPatch[k] = rec[k]; });
+      if(!prof || Object.keys(profPatch).length){
+        await setDoc(doc(db,"studentProfiles",rec.formB), {...profPatch, formB:rec.formB, ...(prof?{}:{name:rec.name, createdAt:now, createdBy:currentUser.email}), updatedAt:now, updatedBy:currentUser.email}, {merge:true});
+        profilesCache?.set(rec.formB, {...(prof||{}), ...profPatch, formB:rec.formB, name:profPatch.name||prof?.name||rec.name});
+        await touchProfilesMeta();
+      }
+      const ct = cdContacts.get(studentDocId(roster, rec.formB));
+      if(ct){
+        const cf = contactFields({...rec, roster, round:group}, profilesCache?.get(rec.formB)); const cPatch = {};
+        ["name","fatherName","phone","whatsapp","city","district","category","center","school"].forEach(k=>{ if(String(ct[k]??"")!==String(cf[k]??"")) cPatch[k] = cf[k]; });
+        if(Object.keys(cPatch).length) await updateDoc(doc(db,"contactList",ct.id), {...cPatch, updatedAt:now, updatedBy:currentUser.email});
+      }
+      auditStudent({kind: isNew ? "enrol" : "profile_updated", formB:rec.formB, roster, round:group, summary: isNew ? `Added to "${group}" from the Contest Dashboard` : `"${group}" list: ${changes.join("; ")}`.slice(0,900)});
+      if(studentsCacheFor===roster){
+        const i = (studentsCache||[]).findIndex(s=>s.formB===rec.formB);
+        const merged = {...(i>=0?studentsCache[i]:{}), ...enrDoc, id:studentDocId(roster, rec.formB)};
+        if(i>=0) studentsCache[i] = merged; else (studentsCache = studentsCache||[]).push(merged);
+        try{ localStorage.removeItem("pmcqb-students:"+roster); }catch(_){}
+      }
+      if(isNew || enrPatch.center || enrPatch.category || enrPatch.rollNo!==undefined) await writeStudentSummary(group);
+      toast(isNew ? "Student added" : "Saved");
+      closeModal();
+      if(currentTab==="dashboard") renderDashboardBody();
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); btn.disabled = false; }
+  });
+}
+
+/* --- Downloads for management (admins / contest managers only) --- */
+function xlsxName(kind){ return `${roundSlug(cdGroup)}${cdLevel?"_"+roundSlug(cdLevel):""}_${kind}.xlsx`; }
+async function exportRoundStudentsExcel(){
+  const XLSX = await loadSheetJS();
+  const all = (studentsCache||[]).filter(s=>!cdLevel || s.category===cdLevel);
+  const rows = all.slice().sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name).localeCompare(String(b.name)));
+  const ws = XLSX.utils.aoa_to_sheet([["Roll No","Form B","Name","Father Name","Category","Test Center","Test Day","District","City","School","Phone","Already in VSS","Round 1","Round 2"],
+    ...rows.map(s=>[s.rollNo??"", s.formB, s.name||"", s.fatherName||"", s.category||"", s.center||"", s.testDay||"", s.district||"", s.city||"", s.school||"", s.phone||"", s.vssFlag?"Yes":"No", s.round1Score??"", s.round2Score??""])]);
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Students");
+  XLSX.writeFile(wb, xlsxName("students"));
+}
+async function exportAttendanceExcel(){
+  const XLSX = await loadSheetJS();
+  ensureCdContacts(cdGroup);
+  const contacts = [...cdContacts.values()].filter(c=>!cdLevel || c.category===cdLevel).sort((a,b)=>String(a.category).localeCompare(String(b.category)) || String(a.name).localeCompare(String(b.name)));
+  const byF = new Map(contacts.map(c=>[c.formB, c]));
+  const unassigned = (studentsCache||[]).filter(s=>(!cdLevel || s.category===cdLevel) && !byF.has(s.formB));
+  const coordName = e=>allTeachers.find(t=>t.email===e)?.name || e || "";
+  const head = ["Form B","Name","Father Name","Category","City","District","School","Phone","WhatsApp","Coordinator","Attendance","Reason / comment","Accommodation","Guests","Calls","Last call","Last call result","Updated by","Updated at"];
+  const rowOf = c=>[c.formB, c.name||"", c.fatherName||"", c.category||"", c.city||"", c.district||"", c.school||"", c.phone||"", c.whatsapp||"", coordName(c.coordinatorEmail), c.status?attLabel(c.status):(c.callCount?"Called, no status":"Not called yet"), c.reason||"", accomText(c), c.status==="confirmed"?(+c.guests||0):"", c.callCount||0, c.lastContactAt||"", CALL_OUTCOMES.find(o=>o.k===c.lastOutcome)?.l||"", c.updatedByName||"", c.updatedAt||""];
+  const K = contactCounts(contacts);
+  const summary = [["Round", cdGroup], ["Category", cdLevel||"All"], ["Downloaded", new Date().toLocaleString()], [],
+    ["On the student list", contacts.length+unassigned.length], ["Assigned to a coordinator", contacts.length], ["Contacted", K.contacted], ["Confirmed", K.confirmed], ["Declined (not coming)", K.declined], ["Pending", K.pending], ["  of which no response", K.noResponse], ["  of which not called yet", K.notCalled],
+    ["Accommodation 1 day", K.acc1], ["Accommodation 2 days", K.acc2], ["Accommodation not needed", K.accNone], ["Accommodation not asked yet", K.accAsk], ["Guests", K.guests], ["Expected people (students + guests)", K.confirmed+K.guests], [],
+    ["Coordinator","Assigned","Contacted","Confirmed","Declined","No response","Not called","Calls logged"],
+    ...Object.entries(contacts.reduce((m,c)=>{ (m[c.coordinatorEmail||""] = m[c.coordinatorEmail||""] || []).push(c); return m; }, {})).map(([e,arr])=>{ const k = contactCounts(arr); return [coordName(e), k.total, k.contacted, k.confirmed, k.declined, k.noResponse, k.notCalled, k.calls]; })];
+  const calls = [];
+  contacts.forEach(c=>(c.callLog||[]).forEach(x=>calls.push([x.at, c.formB, c.name||"", x.byName||x.by||"", CALL_OUTCOMES.find(o=>o.k===x.outcome)?.l||x.outcome, x.note||""])));
+  calls.sort((a,b)=>String(b[0]).localeCompare(String(a[0])));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summary), "Summary");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...contacts.map(rowOf), ...unassigned.map(s=>[s.formB, s.name||"", s.fatherName||"", s.category||"", s.city||"", s.district||"", s.school||"", s.phone||"", "", "(not assigned)", "Not called yet"])]), "Attendance");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...contacts.filter(c=>c.status==="confirmed" && (c.accommodation==="1"||c.accommodation==="2")).map(rowOf)]), "Accommodation");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["When","Form B","Student","By","Result","Note"], ...calls]), "Call log");
+  XLSX.writeFile(wb, xlsxName("attendance_accommodation"));
+}
+async function exportRegistrationExcel(){
+  const XLSX = await loadSheetJS();
+  const all = (studentsCache||[]).filter(s=>!cdLevel || s.category===cdLevel).sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name).localeCompare(String(b.name)));
+  const contactsBy = new Map([...cdContacts.values()].map(c=>[c.formB, c]));
+  const st = s=>s.registration?.status==="verified" ? "Verified" : s.registration ? "Not verified" : "Not at the desk yet";
+  const ws = XLSX.utils.aoa_to_sheet([["Roll No","Form B","Name","Father Name","Category","Test Center","School","Desk status",...REG_CHECKS.map(c=>c.l),"Remark","By","When","Attendance call"],
+    ...all.map(s=>[s.rollNo??"", s.formB, s.name||"", s.fatherName||"", s.category||"", s.center||"", s.school||"", st(s), ...REG_CHECKS.map(c=>s.registration?.checks?.[c.k]==="ok"?"✓":s.registration?.checks?.[c.k]==="no"?"✗":""), s.registration?.remark||"", s.registration?.byName||s.registration?.by||"", s.registration?.at||"", contactsBy.get(s.formB)?attLabel(contactsBy.get(s.formB).status):""])]);
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Registration");
+  XLSX.writeFile(wb, xlsxName("registration_status"));
+}
+async function exportResponsesExcel(){
+  const XLSX = await loadSheetJS();
+  const wb = XLSX.utils.book_new();
+  const byF = new Map((studentsCache||[]).map(s=>[s.formB, s]));
+  const levels = cdLevel ? [cdLevel] : LEVELS.filter(l=>cdPapers(cdGroup, l).length);
+  levels.forEach(l=>cdPapers(cdGroup, l).forEach(c=>{
+    const qs = paperQuestions(c);
+    const subs = (cdSubs||[]).filter(s=>s.contestId===c.id).sort((a,b)=>(+(byF.get(a.formB)?.rollNo)||1e9)-(+(byF.get(b.formB)?.rollNo)||1e9));
+    const head = ["Roll No","Form B","Name","Centre","Entered by","Entered at","Method","Scanned","Check","Check note","Score",...qs.map((q,i)=>`Q${i+1}`)];
+    const rows = subs.map(s=>{ const ans = new Map((s.answers||[]).map(a=>[a.questionId, a])); const st = byF.get(s.formB);
+      return [st?.rollNo??s.rollNo??"", s.formB, s.name||st?.name||"", s.center||st?.center||"", s.updatedByName||s.enteredByName||(s.source==="manual_entry"?"":"Quilgo import"), s.updatedAt||s.importedAt||"", s.entryMethod||s.source||"", s.hasScan?"Yes":"", s.verifyStatus==="ok"?"Verified":s.verifyStatus==="issue"?"Needs fixing":s.verifyStatus==="pending"?"Waiting":"", s.verifyNote||"", s.score??"",
+        ...qs.map(q=>ans.get(q.id)?.chosenLabel||"")]; });
+    const name = (cdPapers(cdGroup, l).length>1 ? `${l} D${c.day}S${c.slot}` : l).replace(/[\\/?*[\]:]/g,"").slice(0,31);
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...rows]), name);
+  }));
+  if(!wb.SheetNames.length){ toast("No papers in this round"); return; }
+  XLSX.writeFile(wb, xlsxName("responses"));
+}
+function openDashDownloads(){
+  if(!canManageContests){ toast("Only admins and contest managers can download files"); return; }
+  const levels = LEVELS.filter(l=>cdPapers(cdGroup, l).length);
+  const items = [
+    ["students","Student list","Roll numbers, contact details, centres", exportRoundStudentsExcel],
+    ["precontest","Attendance & accommodation","Who's coming, stays, guests, coordinators' call log", exportAttendanceExcel],
+    ["registration","Registration status","Desk checks, remarks, who verified", exportRegistrationExcel],
+    ["responses","Responses","Every entered answer, who entered it, check status", exportResponsesExcel],
+    ["merit","Results","Merit list, item analysis, students with no result", ()=>exportResultsExcel(cdLevel ? [cdLevel] : levels)],
+  ];
+  const cur = cdTab==="items" ? "merit" : cdTab;
+  const root = document.getElementById("confirm-root");
+  root.innerHTML = `<div class="overlay" style="z-index:220;"><div class="gate-card" style="width:min(480px,94vw); text-align:left;">
+    <h2 style="margin-top:0; font-size:16px;">Download for management</h2>
+    <p class="hint" style="margin-top:0;">${escapeHtml(cdGroup)} · ${escapeHtml(cdLevel||"all categories")} — Excel files.</p>
+    <div style="display:grid; gap:6px;">${items.map(([k,l,d])=>`<button class="btn ${k===cur?"primary":""}" data-dl="${k}" style="justify-content:flex-start; text-align:left; padding:10px 12px;"><span><b>⬇ ${l}</b><br><span class="hint" style="${k===cur?"color:inherit; opacity:.85;":""}">${d}</span></span></button>`).join("")}</div>
+    <div style="margin-top:10px;"><button class="btn ghost" id="dl-close">Close</button></div></div></div>`;
+  document.getElementById("dl-close").addEventListener("click", ()=>{ root.innerHTML = ""; });
+  root.querySelectorAll("[data-dl]").forEach(b=>b.addEventListener("click", async ()=>{
+    const it = items.find(x=>x[0]===b.dataset.dl); b.disabled = true;
+    try{
+      if(it[0]==="precontest" && !cdContactsReady){ ensureCdContacts(cdGroup); for(let i=0;i<30 && !cdContactsReady;i++) await new Promise(r=>setTimeout(r,100)); }
+      await it[3]();
+      logActivity("download", `Downloaded ${it[1]} — ${cdGroup}${cdLevel?" ("+cdLevel+")":""}`, roundSlug(cdGroup));
+    }catch(err){ console.error(err); toast(err.message||"Couldn't build the file"); }
+    b.disabled = false;
+  }));
 }
 /* ---------- Contest Dashboard tab ---------- */
 let cdGroup = "", cdLevel = "", cdSubs = null, cdSubsFor = null, cdSettings = null, cdShowAll = false, cdLoading = false;
@@ -7824,7 +8553,7 @@ function computeCategoryResults(group, level, subsAll, settings){
    (item analysis), Students (list upload) and Settings (merit rules, demo).
    Results are LIVE (onSnapshot over the round's papers, 30 per query), so
    entries saved on invigilators' phones appear without reloading. */
-let cdTab = "overview", cdUnsubs = [], cdSubsMap = new Map(), cdCenterFilter = "", cdRenderTimer = null;
+let cdTab = "precontest", cdUnsubs = [], cdSubsMap = new Map(), cdCenterFilter = "", cdRenderTimer = null;
 // Live updates arrive one entry at a time; redraw at most every 1.5 s, and
 // never while the user is typing in a field on the dashboard.
 function cdScheduleRender(){
@@ -7848,13 +8577,16 @@ function renderContestDashboard(){
   const levels = LEVELS.filter(l=>cdPapers(cdGroup, l).length);
   if(cdLevel && !levels.includes(cdLevel)) cdLevel = "";
   if((cdTab==="merit" || cdTab==="items") && !cdLevel) cdLevel = levels[0] || "";
-  const tabs = [["overview","Overview"],["merit","Merit list"],["items","Questions"],["students","Students"],["settings","Settings"]];
+  // Stages in contest order: calling students, the registration desk,
+  // response entry, results; then questions, the student list and settings.
+  const tabs = [["precontest","Pre-contest"],["registration","Registration Desk"],["overview","Responses"],["merit","Results"],["items","Questions"],["students","Students"],["settings","Settings"]];
   main.innerHTML = `
     <div class="cd-head">
       <h1>Contest Dashboard</h1>
       <div class="cd-actions">
         <button class="btn small" id="cd-refresh" title="Reload students and results">↻</button>
-        <button class="btn small primary" id="cd-xlsx" ${levels.length?"":"disabled"}>⬇ Excel${cdLevel?` — ${escapeHtml(cdLevel)}`:""}</button>
+        <button class="btn small" id="cd-add-student" ${cdGroup?"":"disabled"}>+ Add student</button>
+        <button class="btn small primary" id="cd-xlsx" ${levels.length?"":"disabled"}>⬇ Download${cdLevel?` — ${escapeHtml(cdLevel)}`:""}</button>
       </div>
     </div>
     ${groups.length===0 ? emptyState("No contests yet. Build or copy papers in the Contests tab.") : `
@@ -7865,10 +8597,11 @@ function renderContestDashboard(){
     <div class="cd-tabs">${tabs.map(([k,l])=>`<button class="${cdTab===k?"active":""}" data-cd-tab="${k}">${l}</button>`).join("")}</div>
     <div id="cd-body"></div>`}`;
   document.getElementById("cd-refresh").addEventListener("click", ()=>{ studentsCache = null; studentsCacheFor = ""; stopCdSubs(); renderContestDashboard(); });
-  document.getElementById("cd-group")?.addEventListener("change", e=>{ cdGroup = e.target.value; cdLevel = ""; stopCdSubs(); cdShowAll = false; renderContestDashboard(); });
+  document.getElementById("cd-group")?.addEventListener("change", e=>{ cdGroup = e.target.value; cdLevel = ""; stopCdSubs(); stopCdContacts(); if(cdStudLiveUnsub){ cdStudLiveUnsub(); cdStudLiveUnsub = null; cdStudLiveFor = ""; } cdShowAll = false; renderContestDashboard(); });
   main.querySelectorAll("[data-cd-level]").forEach(b=>b.addEventListener("click", ()=>{ cdLevel = b.dataset.cdLevel; cdShowAll = false; cdCenterFilter = ""; renderContestDashboard(); }));
   main.querySelectorAll("[data-cd-tab]").forEach(b=>b.addEventListener("click", ()=>{ cdTab = b.dataset.cdTab; renderContestDashboard(); }));
-  document.getElementById("cd-xlsx").addEventListener("click", ()=>exportResultsExcel(cdLevel ? [cdLevel] : levels));
+  document.getElementById("cd-xlsx").addEventListener("click", openDashDownloads);
+  document.getElementById("cd-add-student").addEventListener("click", ()=>openRoundStudentEditor(cdGroup, null));
   if(cdGroup) loadAndRenderDashboard();
 }
 async function loadAndRenderDashboard(){
@@ -7955,15 +8688,38 @@ function cdProgressTable(title, map, firstCol){
 function renderDashboardBody(){
   const body = document.getElementById("cd-body");
   if(!body) return;
+  if(cdTab==="precontest") return renderDashPrecontest(body);
+  if(cdTab==="registration") return renderDashRegistration(body);
   if(cdTab==="overview") return renderDashOverview(body);
   if(cdTab==="merit") return renderDashMerit(body);
   if(cdTab==="items") return renderDashItems(body);
   if(cdTab==="students"){
-    body.innerHTML = `<div class="cd-card"><details class="records-details" id="cd-students-details" open><summary class="section-label" style="cursor:pointer; display:inline-block;">Student list — upload or update <span class="hint" style="text-transform:none; letter-spacing:normal; font-weight:400;" id="cd-students-count"></span></summary><div id="cd-students"></div></details></div>`;
+    body.innerHTML = `<div class="cd-card"><details class="records-details" id="cd-students-details" ${(studentsCache||[]).length?"":"open"}><summary class="section-label" style="cursor:pointer; display:inline-block;">Student list — upload or update <span class="hint" style="text-transform:none; letter-spacing:normal; font-weight:400;" id="cd-students-count"></span></summary><div id="cd-students"></div></details></div>
+      <div class="cd-card" id="cd-round-students"></div>`;
     renderStudentListSection();
+    renderRoundStudentTable();
     return;
   }
   if(cdTab==="settings") return renderDashSettings(body);
+}
+// Students on the selected round's list, editable (managers, any stage).
+let rsQuery = "", rsShow = 150;
+function renderRoundStudentTable(){
+  const box = document.getElementById("cd-round-students"); if(!box) return;
+  ensureCdStudentsLive(cdGroup);
+  const all = (studentsCache||[]).filter(s=>!cdLevel || s.category===cdLevel);
+  const qv = rsQuery.trim().toLowerCase(), qd = qv.replace(/\D/g,"");
+  const list = all.filter(s=>!qv || [s.name,s.fatherName,s.school,s.city,s.district,s.center].some(v=>String(v||"").toLowerCase().includes(qv)) || (qd && (String(s.formB).includes(qd) || String(s.rollNo||"")===qd)))
+    .sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name||"").localeCompare(String(b.name||"")));
+  box.innerHTML = `<div class="cd-card-title" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">Students on this list${cdLevel?` — ${escapeHtml(cdLevel)}`:""} (${all.length}) <span style="flex:1;"></span><input type="search" id="rs-q" placeholder="Search" value="${escapeHtml(rsQuery)}" /><button class="btn small" id="rs-add">+ Add student</button></div>
+    ${list.length===0 ? `<p class="hint">${all.length?"Nobody matches.":"No students on this round's list yet."}</p>` : `<div class="table-wrap"><table class="data cd-table"><thead><tr><th>Roll</th><th>Form B</th><th>Name</th><th>Father</th><th>Category</th><th>School</th><th>City</th><th>Phone</th><th>Centre</th></tr></thead><tbody>
+      ${list.slice(0,rsShow).map(s=>`<tr data-cd-edit="${escapeHtml(s.formB)}" style="cursor:pointer;" title="Click to edit"><td class="mono">${s.rollNo??""}</td><td class="mono">${escapeHtml(s.formB)}</td><td><b>${escapeHtml(s.name||"")}</b></td><td>${escapeHtml(s.fatherName||"")}</td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.school||"")}</td><td>${escapeHtml(s.city||s.district||"")}</td><td class="mono">${escapeHtml(s.phone||"")}</td><td>${escapeHtml(s.center||"")}</td></tr>`).join("")}
+    </tbody></table></div>${list.length>rsShow?`<button class="btn small" id="rs-more" style="margin-top:6px;">Show more (${list.length-rsShow})</button>`:""}`}`;
+  const q = document.getElementById("rs-q");
+  q.addEventListener("input", ()=>{ rsQuery = q.value; rsShow = 150; renderRoundStudentTable(); const q2 = document.getElementById("rs-q"); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); });
+  document.getElementById("rs-add").addEventListener("click", ()=>openRoundStudentEditor(cdGroup, null));
+  document.getElementById("rs-more")?.addEventListener("click", ()=>{ rsShow += 300; renderRoundStudentTable(); });
+  box.querySelectorAll("[data-cd-edit]").forEach(tr=>tr.addEventListener("click", ()=>openRoundStudentEditor(cdGroup, tr.dataset.cdEdit)));
 }
 function renderDashOverview(body){
   const P = dashProgress(cdGroup, cdLevel);
@@ -8023,7 +8779,7 @@ function renderDashMerit(body){
       <thead><tr><th>Rank</th><th>Roll</th><th>Name</th><th>Form B</th><th>School</th><th>Centre</th><th>R1</th><th>R2</th><th>R3/${R.r3Max}</th><th>Final</th><th title="Sum of (1 − p) over questions answered correctly">Tie pts</th><th>In VSS</th><th>Scan</th></tr></thead>
       <tbody>${shown.map(r=>`<tr style="${r.excluded||r.notCounted?"opacity:.55;":""}">
         <td class="mono">${r.excluded?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Excluded</span>`:r.notCounted?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Not counted</span>`:`<b>${r.rank}</b>${r.tied?" =":""}`}</td>
-        <td class="mono">${r.rollNo??""}</td><td>${escapeHtml(r.name||"—")}</td><td class="mono">${escapeHtml(r.formB)}</td><td>${escapeHtml(r.school||"")}</td><td>${escapeHtml(r.center||r.testCity||"")}</td>
+        <td class="mono">${r.rollNo??""}</td><td><a href="#" data-cd-edit="${escapeHtml(r.formB)}" title="Edit student details">${escapeHtml(r.name||"—")}</a></td><td class="mono">${escapeHtml(r.formB)}</td><td>${escapeHtml(r.school||"")}</td><td>${escapeHtml(r.center||r.testCity||"")}</td>
         <td class="mono">${fmt(r.r1)}</td><td class="mono">${fmt(r.r2)}</td><td class="mono">${r.r3}</td><td class="mono"><b>${fmt(r.final)}</b></td><td class="mono">${fmt(r.hard)}</td>
         <td>${r.vssFlag ? (canManageContests ? `<select data-vss-decision="${escapeHtml(r.formB)}" style="font-size:12px; ${r.decision?"":"border-color:var(--gold);"}"><option value="" ${!r.decision?"selected":""}>⚑ Decide…</option><option value="count" ${r.decision==="count"?"selected":""}>Count</option><option value="exclude" ${r.decision==="exclude"?"selected":""}>Don't count</option></select>` : (r.decision==="count"?"Counted":r.decision==="exclude"?"Not counted":"⚑ Pending")) : ""}</td>
         <td>${(r.scans||[]).map(cid=>{ const p = R.papers.find(x=>x.id===cid); return `<button class="btn small" data-scan-proof="${escapeHtml(cid)}|${escapeHtml(r.formB)}" title="View the scanned sheet">📄${R.papers.length>1&&p?` D${p.day}S${p.slot}`:""}</button>`; }).join(" ")}</td>
@@ -8040,6 +8796,7 @@ function renderDashMerit(body){
   document.getElementById("cd-vss-only")?.addEventListener("change", e=>{ cdVssOnly = e.target.checked; cdShowAll = false; renderDashboardBody(); });
   document.getElementById("cd-vss-only-btn")?.addEventListener("click", ()=>{ cdVssOnly = true; cdShowAll = false; renderDashboardBody(); });
   body.querySelectorAll("[data-scan-proof]").forEach(b=>b.addEventListener("click", ()=>{ const [cid, f] = b.dataset.scanProof.split("|"); openScanProof(cid, f); }));
+  body.querySelectorAll("[data-cd-edit]").forEach(a=>a.addEventListener("click", e=>{ e.preventDefault(); openRoundStudentEditor(cdGroup, a.dataset.cdEdit); }));
   body.querySelectorAll("[data-vss-decision]").forEach(sel=>sel.addEventListener("change", async ()=>{
     const formB = sel.dataset.vssDecision, v = sel.value;
     sel.disabled = true;
@@ -9793,7 +10550,7 @@ async function openScanProof(contestId, formB){
     <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
       <button class="btn small primary" data-sp-view="sheet">Sheet with saved answers</button>
       ${proof.photo ? `<button class="btn small" data-sp-view="photo">Original photo</button>` : ""}
-      <button class="btn small" id="sp-dl">⬇ Download</button>
+      ${canManageContests ? `<button class="btn small" id="sp-dl">⬇ Download</button>` : ""}
     </div>
     <div style="overflow:auto; max-height:62vh; border:1px solid var(--border); border-radius:6px; background:#fff;"><canvas id="sp-canvas" style="width:100%; display:block;"></canvas><img id="sp-photo" alt="Original photo" style="width:100%; display:none;" /></div>
     <p class="hint" style="margin:6px 0;">Green circle = saved answer, marked correct · red = saved answer, marked wrong · dashed blue = the correct bubble. Typed answers are written next to their box (green = correct, red = wrong).</p>
@@ -9819,7 +10576,7 @@ async function openScanProof(contestId, formB){
     cv.style.display = view==="sheet" ? "block" : "none";
     photoImg.style.display = view==="photo" ? "block" : "none";
   }));
-  document.getElementById("sp-dl").addEventListener("click", ()=>{
+  document.getElementById("sp-dl")?.addEventListener("click", ()=>{
     const a = document.createElement("a");
     a.href = view==="sheet" ? cv.toDataURL("image/jpeg", 0.85) : proof.photo;
     a.download = `scan_${formB}_${(c?paperZipBase(c):contestId)}_${view}.jpg`;
@@ -16760,7 +17517,7 @@ function renderActivityLog(){
       </div>`).join("")}</div>`;
 }
 
-const ROLE_LABEL = {teacher:"Teacher", qb_lead:"QB Lead", admin:"Admin", external_reviewer:"External Reviewer", uploader:"Uploader", automation:"Automation", student_reviewer:"Student Reviewer", invigilator:"Invigilator", contest_manager:"Contest Manager", response_reviewer:"Response Reviewer", registration_manager:"Contest Registration Manager"};
+const ROLE_LABEL = {teacher:"Teacher", qb_lead:"QB Lead", admin:"Admin", external_reviewer:"External Reviewer", uploader:"Uploader", automation:"Automation", student_reviewer:"Student Reviewer", invigilator:"Invigilator", contest_manager:"Contest Manager", response_reviewer:"Response Reviewer", registration_manager:"Contest Registration Manager", event_coordinator:"Event Coordinator"};
 
 function renderTeachersTable(list){
   allTeachers = list;
