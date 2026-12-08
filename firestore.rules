@@ -177,7 +177,7 @@ service cloud.firestore {
       // enrol a walk-in student.
       allow create: if isRegistrationManager() && request.resource.data.walkIn == true;
       allow update: if isRegistrationManager() &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["registration", "regHistory", "rollNo", "updatedAt"]);
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["registration", "regHistory", "rollNo", "rollFromDesk", "updatedAt"]);
     }
 
     // Master student profiles (Dec 2026), independent of contests: bio

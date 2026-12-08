@@ -7205,7 +7205,11 @@ async function blobToPhotoDataUrl(blob){
 }
 async function saveStudentPhoto(formB, dataUrl, source, extraAudit){
   const now = new Date().toISOString();
-  await setDoc(doc(db,"studentPhotos",formB), {photo:dataUrl, updatedAt:now, updatedBy:currentUser.email, source});
+  // Keep the photo being replaced (one level) so it can be put back, e.g.
+  // when a test run at the desk is reset.
+  let prev = null;
+  try{ const old = await getDoc(doc(db,"studentPhotos",formB)); if(old.exists() && old.data().photo){ const o = old.data(); prev = {photo:o.photo, source:o.source||"", updatedAt:o.updatedAt||"", updatedBy:o.updatedBy||""}; } }catch(_){}
+  await setDoc(doc(db,"studentPhotos",formB), {photo:dataUrl, updatedAt:now, updatedBy:currentUser.email, source, ...(prev?{prev}:{})});
   // The photo itself is saved above; marking the profile can fail for a
   // student enrolled before profiles existed -- the photo is kept either way.
   try{ await setDoc(doc(db,"studentProfiles",formB), {hasPhoto:true, photoUpdatedAt:now, photoSource:source, updatedAt:now, updatedBy:currentUser.email}, {merge:true}); }catch(err){ console.warn("profile flag", err); }
@@ -7297,7 +7301,7 @@ function renderStudentsTab(){
         <button class="btn small primary" id="sp-add">+ Add student</button>
       </div>
     </div>
-    <p class="desc" style="margin-top:0;">Every student's profile, independent of contests. Importing again updates students with the same Form B and adds new ones (blank cells never wipe existing data). Open a student to edit, change the photo, or enrol them in a round.</p>
+    <p class="desc" style="margin-top:0;">Every student's profile, independent of contests. Importing again updates students with the same Form B and adds new ones (blank cells never wipe existing data). Open a student to edit, change the photo, or enrol them in a round. <b>A profile alone is not an enrolment:</b> to put students in a contest, use "Enrol these … in a round" below, or upload the round's list in Contest Dashboard → Students.</p>
     <div id="sp-import-preview"></div>
     <div id="sp-body">${loadingState("Loading students…")}</div>`;
   document.getElementById("sp-refresh").addEventListener("click", ()=>{ profilesCache = null; renderStudentsTab(); });
@@ -7604,8 +7608,8 @@ async function openProfile(formB){
     const enr = snap.docs.map(d=>({id:d.id, ...d.data()})).filter(e=>e.roster);
     const box = document.getElementById("pf-enrol"); if(!box) return;
     const rounds = roundsForCategory(p.category).filter(r=>!enr.some(e=>e.roster===roundSlug(r)));
-    box.innerHTML = (enr.length ? `<table class="data cd-table"><thead><tr><th>Round</th><th>Category</th><th>Centre</th><th>Roll</th><th>Registration</th></tr></thead><tbody>${enr.map(e=>`<tr><td>${escapeHtml(e.round||e.roster)}</td><td>${escapeHtml(e.category||"")}</td><td>${escapeHtml(e.center||"")}</td><td class="mono">${e.rollNo??""}</td><td>${regStatusPill(e)}</td></tr>`).join("")}</tbody></table>` : `<p class="hint">Not enrolled in any round yet.</p>`)
-      + (rounds.length ? `<div style="display:flex; gap:6px; margin-top:8px;"><select id="pf-round">${rounds.map(r=>`<option>${escapeHtml(r)}</option>`).join("")}</select><button class="btn small" id="pf-enrol-btn">Enrol</button></div>` : `<p class="hint" style="margin-top:6px;">${p.category ? `No other round has a ${escapeHtml(p.category)} paper.` : "Set the student's category to enrol them."}</p>`);
+    box.innerHTML = (enr.length ? `<table class="data cd-table"><thead><tr><th>Round</th><th>Category</th><th>Centre</th><th>Roll</th><th>Registration</th></tr></thead><tbody>${enr.map(e=>`<tr><td>${escapeHtml(e.round||e.roster)}</td><td>${escapeHtml(e.category||"")}</td><td>${escapeHtml(e.center||"")}</td><td class="mono">${e.rollNo??""}</td><td>${regStatusPill(e)}</td></tr>`).join("")}</tbody></table>` : `<p class="hint">Not on any round's student list yet. Saving a profile (or importing it in this tab) does not put a student in a contest — enrol them below, or upload the round's list in Contest Dashboard → Students.</p>`)
+      + (rounds.length ? `<div style="display:flex; gap:6px; margin-top:8px;"><select id="pf-round">${rounds.map(r=>`<option>${escapeHtml(r)}</option>`).join("")}</select><button class="btn small" id="pf-enrol-btn">Enrol</button></div>` : `<p class="hint" style="margin-top:6px;">${p.category ? `No ${enr.length?"other ":""}round has a ${escapeHtml(p.category)} paper yet, so there is nothing to enrol in. Build or copy a ${escapeHtml(p.category)} paper in the Contests tab first (a test paper is fine) — the round is then offered here. Archived rounds are not offered.` : "Set the student's category to enrol them."}</p>`);
     document.getElementById("pf-enrol-btn")?.addEventListener("click", async ()=>{
       const group = document.getElementById("pf-round").value;
       try{
@@ -7735,7 +7739,7 @@ async function rdWalkIn(formB){
     if(!prof){
       const name = document.getElementById("wi-name").value.trim(); if(!name){ toast("Enter the name"); return; }
       prof = {formB, name, fatherName:document.getElementById("wi-father").value.trim(), school:document.getElementById("wi-school").value.trim(), category:cat};
-      try{ await setDoc(doc(db,"studentProfiles",formB), {...prof, createdAt:new Date().toISOString(), createdBy:currentUser.email, walkIn:true}, {merge:true}); auditStudent({kind:"profile_created", formB, summary:`Walk-in profile created at the registration desk (${rdGroup})`}); }
+      try{ await setDoc(doc(db,"studentProfiles",formB), {...prof, createdAt:new Date().toISOString(), createdBy:currentUser.email, walkIn:true}, {merge:true}); auditStudent({kind:"profile_created", formB, roster:roundSlug(rdGroup), round:rdGroup, summary:`Walk-in profile created at the registration desk (${rdGroup})`}); }
       catch(err){ toast("Couldn't create the profile ("+(err.code||err.message)+")"); return; }
     }
     try{
@@ -7829,7 +7833,7 @@ async function rdSave(s, status){
         assigned = true;
       }
       const reg = {status, checks, remark, by, byName, at:now, ...(roll!=null?{rollNo:roll}:{}), ...(vssClasses!=null?{vssClasses}:{})};
-      tx.update(ref, {registration:reg, ...(assigned?{rollNo:roll}:{}), updatedAt:now, regHistory:[...(cur.regHistory||[]).slice(-9), reg]});
+      tx.update(ref, {registration:reg, ...(assigned?{rollNo:roll, rollFromDesk:true}:{}), updatedAt:now, regHistory:[...(cur.regHistory||[]).slice(-9), reg]});
       return {roll, assigned};
     });
     auditStudent({kind:"registration", formB:s.formB, roster, round:rdGroup, center:s.center||rdCenter||"", status, checks, remark, rollNo:res.roll, rollAssigned:res.assigned, ...(vssClasses!=null?{vssClasses}:{})});
@@ -8897,6 +8901,7 @@ function renderDashSettings(body){
       <p class="hint" style="margin:8px 0 0;">Tie-break: equal final scores are ordered by "hardness points" (for each question answered correctly, 1 minus its p-value), then by those questions' discrimination. Weighted % turns each round into a percentage of its maximum (leave a maximum blank to use raw marks).</p>
     </div>
     <div class="cd-card" id="cd-prizes"></div>
+    ${isAdminUser ? `<div class="cd-card"><details class="records-details" id="cd-reset-details"><summary class="section-label" style="cursor:pointer; display:inline-block;">Test run — test logins and reset a round</summary><div id="cd-reset"></div></details></div>` : ""}
     ${isAdminUser ? `<div class="cd-card"><details class="records-details" id="cd-demo-details"><summary class="section-label" style="cursor:pointer; display:inline-block;">Demo / practice setup</summary><div id="cd-demo"></div></details></div>` : ""}`;
   const read = ()=>({
     basis: document.getElementById("cds-basis").value,
@@ -8914,7 +8919,7 @@ function renderDashSettings(body){
     }catch(err){ console.error(err); toast("Couldn't save ("+err.code+")"); }
   });
   renderPrizeSettings();
-  if(isAdminUser) renderDemoSection();
+  if(isAdminUser){ renderDemoSection(); renderResetSection(); }
 }
 /* Cash prizes (Dec 2026, real request: "customizable cash prize setup per
    contest and category, e.g. by position; generate a ceremony sheet for the
@@ -9287,6 +9292,178 @@ function renderDemoSection(){
   document.getElementById("demo-accounts").addEventListener("change", e=>{ document.getElementById("demo-acc-fields").hidden = !e.target.checked; });
   document.getElementById("demo-build").addEventListener("click", buildDemoData);
   document.getElementById("demo-delete").addEventListener("click", deleteDemoData);
+}
+/* ===================== Test run: test logins + round reset (Dec 2026) =====================
+   Real request: "test the whole flow with dummy or real accounts, then delete
+   it -- pre-contest calls, registration desk, response entry, review and the
+   dashboard -- even if it was done on actual students". A test round is just
+   a round group with its own papers, so its activity lives in docs keyed by
+   that round: contactList/{roster}__*, the round list students/{roster}__*
+   (registration, desk roll numbers, VSS classes, merit decisions),
+   examSubmissions + scanProofs of its papers, rollCounters/{roster},
+   settings/studentSummary_{roster}, resultSettings/{roster}. Two things are
+   shared with real rounds and are undone carefully:
+   - photos taken at the desk: saveStudentPhoto() keeps the previous photo
+     (studentPhotos.prev), so a reset puts the old photo back;
+   - walk-in profiles created at this round's desk are deleted.
+   Desk roll numbers are removed only when the desk gave them (rollFromDesk,
+   or the audit says rollAssigned), never numbers from the uploaded list.
+   studentAudit is append-only by design, so the history stays, plus one
+   "round reset" entry. */
+const TEST_ROLES = [
+  ["event_coordinator","Event Coordinator"], ["registration_manager","Registration desk"], ["invigilator","Response entry (invigilator)"],
+  ["response_reviewer","Response reviewer"], ["contest_manager","Contest manager"],
+];
+function renderResetSection(){
+  const box = document.getElementById("cd-reset"); if(!box) return;
+  const testers = allTeachers.filter(t=>t.demo && !t.demoRound);
+  box.innerHTML = `
+    <p class="desc" style="margin-top:4px;">Run a full test on a test paper — calls, registration desk, response entry, checking and results — then wipe it. Build or copy a paper with its own round name (e.g. "TEST Round"), enrol students in it (real or dummy), and test. Nothing here touches other rounds.</p>
+    <div class="cd-card-title" style="margin-top:6px;">1. Test logins</div>
+    <p class="hint" style="margin:0 0 6px;">One login per role, marked as test logins. Sign in with them in a private / incognito window so you stay signed in here.</p>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:8px;">
+      ${TEST_ROLES.map(([r,l])=>`<label style="display:flex; gap:6px; align-items:center; font-size:13px;"><input type="checkbox" data-tl-role="${r}" checked /> ${l}</label>`).join("")}
+    </div>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:8px; margin-top:6px;">
+      <div class="field" style="margin:0;"><label>Email start</label><input id="tl-prefix" value="test" /><span class="hint">e.g. test.desk@example.com</span></div>
+      <div class="field" style="margin:0;"><label>Email domain</label><input id="tl-domain" value="example.com" /></div>
+      <div class="field" style="margin:0;"><label>Password for all (min 6)</label><input id="tl-pass" autocomplete="off" placeholder="e.g. test2026" /></div>
+    </div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;"><button class="btn" id="tl-create">Create test logins</button>
+      <button class="btn" style="color:var(--red);" id="tl-remove" ${testers.length?"":"disabled"}>Remove test logins' access (${testers.length})</button></div>
+    ${testers.length ? `<p class="hint" style="margin:6px 0 0;">Test logins: ${testers.map(t=>`${escapeHtml(t.email||t.id)} (${escapeHtml(ROLE_LABEL[t.role]||t.role)})`).join(" · ")}</p>` : ""}
+    <div id="tl-status" class="hint" style="margin-top:6px;"></div>
+    <div class="cd-card-title" style="margin-top:14px;">2. Reset this round's activity — <span style="color:var(--red);">${escapeHtml(cdGroup)}</span></div>
+    <p class="hint" style="margin:0 0 6px;">Pick the test round in the Round picker at the top first. Tick what to wipe; you'll see the counts before anything is deleted.</p>
+    <div style="display:grid; gap:4px;">
+      ${[["calls","Calling list — coordinators' calls, attendance, accommodation, guests",true],["desk","Registration desk — checks, remarks, roll numbers given at the desk, VSS classes, photos taken at the desk (the old photo is put back), walk-in students",true],["responses","Responses — entered answers, scanned copies, checks and fixes",true],["decisions","Merit decisions (Count / Don't count)",true],["settings","Merit rules and cash prizes for this round",false],["list","The round's student list itself (students stay in the Students tab)",false]].map(([k,l,on])=>`<label style="display:flex; gap:6px; align-items:flex-start; font-size:13px;"><input type="checkbox" data-rs-part="${k}" ${on?"checked":""} style="margin-top:2px;" /> ${l}</label>`).join("")}
+    </div>
+    <div style="display:flex; gap:8px; margin-top:8px;"><button class="btn" style="color:var(--red); border-color:var(--red);" id="rs-preview">Check what will be deleted…</button></div>
+    <div id="rs-status" class="hint" style="margin-top:6px;"></div>`;
+  document.getElementById("tl-create").addEventListener("click", createTestLogins);
+  document.getElementById("tl-remove").addEventListener("click", async ()=>{
+    if(!(await confirmDialog(`Remove access for ${testers.length} test login(s)? They can no longer use the portal.`, {danger:true}))) return;
+    try{ const b = writeBatch(db); testers.forEach(t=>b.delete(doc(db,"teachers",t.email||t.id))); await b.commit(); logActivity("test_logins_removed", `Removed ${testers.length} test login(s)`, null); toast("Access removed"); setTimeout(renderResetSection, 500); }
+    catch(err){ console.error(err); toast("Couldn't remove ("+(err.code||err.message)+")"); }
+  });
+  document.getElementById("rs-preview").addEventListener("click", ()=>previewRoundReset([...box.querySelectorAll("[data-rs-part]:checked")].map(x=>x.dataset.rsPart)));
+}
+async function createTestLogins(){
+  const roles = [...document.querySelectorAll("[data-tl-role]:checked")].map(x=>x.dataset.tlRole);
+  const prefix = document.getElementById("tl-prefix").value.trim().toLowerCase().replace(/[^a-z0-9._-]/g,"") || "test";
+  const domain = document.getElementById("tl-domain").value.trim().toLowerCase().replace(/^@/,"");
+  const pass = document.getElementById("tl-pass").value;
+  const status = document.getElementById("tl-status");
+  if(!roles.length){ toast("Tick at least one role"); return; }
+  if(!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)){ toast("Enter an email domain, e.g. example.com"); return; }
+  if(pass.length<6){ toast("Password must be at least 6 characters"); return; }
+  const short = {event_coordinator:"coordinator", registration_manager:"desk", invigilator:"entry", response_reviewer:"reviewer", contest_manager:"manager"};
+  const btn = document.getElementById("tl-create"); btn.disabled = true;
+  const notes = [];
+  try{
+    for(const r of roles){
+      const email = `${prefix}.${short[r]}@${domain}`;
+      const real = allTeachers.find(t=>t.email===email && !t.demo);
+      if(real){ notes.push(`${email}: skipped — a real account already uses this email`); continue; }
+      status.textContent = `Creating ${email}…`;
+      notes.push(`${email} (${ROLE_LABEL[r]}): ${await createDemoLogin(email, pass, r, `Test ${ROLE_LABEL[r]}`)}`);
+    }
+    logActivity("test_logins_created", `Created test logins: ${roles.join(", ")}`, null);
+    status.innerHTML = notes.map(n=>"• "+escapeHtml(n)).join("<br>") + `<br>Password: <b>${escapeHtml(pass)}</b>`;
+  }catch(err){ console.error(err); toast("Couldn't create ("+(err.code||err.message)+")"); }
+  btn.disabled = false;
+}
+async function previewRoundReset(parts){
+  const group = cdGroup, roster = roundSlug(group);
+  const status = document.getElementById("rs-status");
+  if(!parts.length){ toast("Tick something to reset"); return; }
+  status.textContent = "Counting…";
+  try{
+    const plan = {deletes:[], updates:[], photoRestores:[], summary:[]};
+    const papers = contests.filter(c=>paperRoundGroup(c)===group);
+    const list = (await getDocs(query(collection(db,"students"), where("roster","==",roster)))).docs.map(d=>({id:d.id, ...d.data()}));
+    const audit = (await getDocs(query(collection(db,"studentAudit"), where("roster","==",roster)))).docs.map(d=>d.data());
+    if(parts.includes("calls")){
+      const cl = (await getDocs(query(collection(db,"contactList"), where("roster","==",roster)))).docs;
+      cl.forEach(d=>plan.deletes.push(doc(db,"contactList",d.id)));
+      plan.summary.push(`${cl.length} calling-list record(s)`);
+    }
+    if(parts.includes("responses") && papers.length){
+      const subs = await loadContestSubmissions(papers.map(c=>c.id));
+      subs.forEach(s=>{ plan.deletes.push(doc(db,"examSubmissions",s.id)); plan.deletes.push(doc(db,"scanProofs",s.id)); });
+      plan.summary.push(`${subs.length} entered response sheet(s) and their scanned copies`);
+    }
+    const listDeleted = parts.includes("list");
+    if(parts.includes("desk")){
+      const deskRolls = new Set(audit.filter(a=>a.kind==="registration" && a.rollAssigned).map(a=>a.formB));
+      let regs = 0, rolls = 0, walk = 0;
+      list.forEach(s=>{
+        const patch = {};
+        if(s.registration || s.regHistory){ patch.registration = deleteField(); patch.regHistory = deleteField(); regs++; }
+        if(s.rollNo!=null && (s.rollFromDesk || deskRolls.has(s.formB))){ patch.rollNo = deleteField(); patch.rollFromDesk = deleteField(); rolls++; }
+        if(s.walkIn) walk++;
+        if(!listDeleted && Object.keys(patch).length) plan.updates.push([doc(db,"students",s.id), patch]);
+        if(s.walkIn && !listDeleted) plan.deletes.push(doc(db,"students",s.id));
+      });
+      plan.deletes.push(doc(db,"rollCounters",roster));
+      // walk-in profiles created at this round's desk
+      const walkProfiles = new Set(audit.filter(a=>a.kind==="profile_created" && /walk-in/i.test(a.summary||"")).map(a=>a.formB));
+      (await getDocs(query(collection(db,"studentAudit"), where("kind","==","profile_created")))).docs.map(d=>d.data())
+        .filter(a=>/walk-in/i.test(a.summary||"") && String(a.summary||"").includes(`(${group})`)).forEach(a=>walkProfiles.add(a.formB));
+      for(const f of walkProfiles){ const p = await getDoc(doc(db,"studentProfiles",f)); if(p.exists() && p.data().walkIn){ plan.deletes.push(doc(db,"studentProfiles",f)); plan.deletes.push(doc(db,"studentPhotos",f)); } }
+      // photos captured at this round's desk -> put the earlier photo back
+      const photoF = new Set(audit.filter(a=>a.kind==="photo" && a.source==="registration desk").map(a=>a.formB));
+      for(const f of photoF){ if(walkProfiles.has(f)) continue; const ph = await getDoc(doc(db,"studentPhotos",f)); if(ph.exists() && ph.data().source==="registration desk") plan.photoRestores.push([f, ph.data().prev||null]); }
+      plan.summary.push(`${regs} registration record(s), ${rolls} roll number(s) given at the desk, ${walk} walk-in(s) (${walkProfiles.size} walk-in profile(s)), ${plan.photoRestores.length} desk photo(s) (${plan.photoRestores.filter(x=>x[1]).length} put back to the earlier photo, the rest removed)`);
+    }
+    if(parts.includes("decisions")){
+      const n = list.filter(s=>s.meritDecision).length;
+      if(!listDeleted) list.filter(s=>s.meritDecision).forEach(s=>{
+        const u = plan.updates.find(([r])=>r.id===s.id); const patch = {meritDecision:deleteField(), meritDecisionBy:deleteField(), meritDecisionAt:deleteField()};
+        if(u) Object.assign(u[1], patch); else plan.updates.push([doc(db,"students",s.id), patch]); });
+      plan.summary.push(`${n} merit decision(s)`);
+    }
+    if(parts.includes("settings")){ plan.deletes.push(doc(db,"resultSettings",roster)); plan.summary.push("merit rules and cash prizes"); }
+    if(listDeleted){ list.forEach(s=>plan.deletes.push(doc(db,"students",s.id))); plan.deletes.push(doc(db,"settings","studentSummary_"+roster)); plan.summary.push(`the round's student list (${list.length} student(s))`); }
+    status.innerHTML = "";
+    const typed = await new Promise(resolve=>{
+      const root = document.getElementById("confirm-root");
+      root.innerHTML = `<div class="overlay" style="z-index:240;"><div class="gate-card" style="width:min(520px,94vw); text-align:left;">
+        <h2 style="margin-top:0; font-size:16px; color:var(--red);">Reset “${escapeHtml(group)}”?</h2>
+        <p>This permanently deletes, for this round only:</p><ul style="margin:0 0 8px 18px; padding:0;">${plan.summary.map(s=>`<li>${escapeHtml(s)}</li>`).join("")}</ul>
+        <p class="hint">Papers, questions, other rounds and student profiles are not touched. The history log keeps a record that this was done.</p>
+        <div class="field"><label>Type the round name to confirm</label><input id="rs-confirm" autocomplete="off" placeholder="${escapeHtml(group)}" /></div>
+        <div style="display:flex; gap:8px; margin-top:8px;"><button class="btn ghost" id="rs-no">Cancel</button><button class="btn" id="rs-yes" disabled style="background:var(--red); color:#fff; border-color:var(--red);">Delete</button></div></div></div>`;
+      const inp = document.getElementById("rs-confirm"), yes = document.getElementById("rs-yes");
+      inp.addEventListener("input", ()=>{ yes.disabled = inp.value.trim()!==group; });
+      document.getElementById("rs-no").addEventListener("click", ()=>{ root.innerHTML = ""; resolve(false); });
+      yes.addEventListener("click", ()=>{ root.innerHTML = ""; resolve(true); });
+    });
+    if(!typed) return;
+    status.textContent = "Deleting…";
+    const ops = [...plan.deletes.map(r=>["d", r]), ...plan.updates.filter(([r])=>!plan.deletes.some(d=>d.path===r.path)).map(([r,p])=>["u", r, p])];
+    const now = new Date().toISOString();
+    plan.photoRestores.forEach(([f, prev])=>{
+      if(prev?.photo){ ops.push(["s", doc(db,"studentPhotos",f), {photo:prev.photo, source:prev.source||"", updatedAt:prev.updatedAt||now, updatedBy:prev.updatedBy||"", restoredAt:now, restoredBy:currentUser.email}]); }
+      else { ops.push(["d", doc(db,"studentPhotos",f)]); ops.push(["m", doc(db,"studentProfiles",f), {hasPhoto:false, photoSource:deleteField(), photoUpdatedAt:deleteField()}]); }
+    });
+    for(let i=0;i<ops.length;i+=400){
+      status.textContent = `Deleting ${Math.min(i+400, ops.length)} of ${ops.length}…`;
+      const b = writeBatch(db);
+      ops.slice(i,i+400).forEach(([k, r, p])=>{ if(k==="d") b.delete(r); else if(k==="u") b.update(r, p); else if(k==="s") b.set(r, p); else b.set(r, p, {merge:true}); });
+      await b.commit();
+    }
+    auditStudent({kind:"round_reset", formB:"", roster, round:group, summary:`Test activity reset for "${group}": ${plan.summary.join("; ")}`});
+    logActivity("round_reset", `Reset test activity for "${group}": ${plan.summary.join("; ")}`, roster);
+    stopCdSubs(); stopCdContacts(); if(cdStudLiveUnsub){ cdStudLiveUnsub(); cdStudLiveUnsub = null; cdStudLiveFor = ""; }
+    studentsCache = null; studentsCacheFor = ""; profilesCache = null;
+    try{ localStorage.removeItem("pmcqb-students:"+roster); localStorage.removeItem("pmcqb-profiles"); }catch(_){}
+    if(!listDeleted){ await loadStudents(group, true); await writeStudentSummary(group); }
+    if(parts.includes("desk")) await touchProfilesMeta();
+    status.textContent = "";
+    toast(`“${group}” reset`);
+    renderContestDashboard();
+  }catch(err){ console.error(err); status.textContent = ""; toast("Couldn't reset ("+(err.code||err.message)+")"); }
 }
 async function createDemoLogin(email, password, role, name){
   const secondaryApp = initializeApp(window.FIREBASE_CONFIG, "Secondary-demo-"+role+"-"+Date.now());
