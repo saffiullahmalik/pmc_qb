@@ -217,6 +217,14 @@
   .co-name{ font-weight:600; font-size:15px; }
   .ca-actions{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px; padding:8px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2,#f6f8f7); position:sticky; top:0; z-index:2; }
   .ca-sheet th{ vertical-align:top; white-space:nowrap; }
+  .ca-th{ position:relative; }
+  .ca-fbtn{ margin-top:4px; font-size:12px; font-weight:400; padding:3px 8px; border:1px solid var(--border); border-radius:6px; background:var(--surface); color:var(--ink); cursor:pointer; max-width:170px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-transform:none; letter-spacing:normal; }
+  .ca-fbtn.on{ border-color:var(--accent); background:var(--accent-soft); color:var(--accent); font-weight:600; }
+  .ca-pop{ position:absolute; top:100%; left:0; z-index:20; width:250px; background:var(--surface); color:var(--ink); border:1px solid var(--border); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.18); padding:8px; text-transform:none; letter-spacing:normal; font-weight:400; text-align:left; white-space:normal; }
+  .ca-pop input[type=search]{ width:100%; box-sizing:border-box; margin-bottom:6px; }
+  .ca-pop label{ display:flex; gap:6px; align-items:center; font-size:13px; padding:2px 0; cursor:pointer; }
+  .ca-pop-all{ border-bottom:1px solid var(--border); padding-bottom:4px !important; margin-bottom:4px; }
+  .ca-pop-list{ max-height:240px; overflow:auto; }
   .ca-sheet th select, .ca-sheet th input[type=search]{ margin-top:4px; font-size:12px; max-width:170px; font-weight:400; }
   .ca-sheet th select.on{ border-color:var(--accent); background:var(--accent-soft); }
   .ca-bulk{ display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:6px; padding:6px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2,#f6f8f7); }
@@ -8396,16 +8404,17 @@ function openCoordAssignDialog(){
   const all = (studentsCache||[]).slice();
   const COLS = [["center","Centre", s=>s.center||s.testCity||"—"], ["testDay","Test day", s=>s.testDay||"—"], ["district","District", s=>s.district||s.city||"—"], ["category","Category", s=>s.category||"—"],
     ["coord","Coordinator", s=>{ const c = cdContacts.get(studentDocId(roster, s.formB)); return c?.coordinatorEmail ? (allTeachers.find(t=>t.email===c.coordinatorEmail)?.name || c.coordinatorName || c.coordinatorEmail) : "Not assigned"; }]];
-  const st = {f:{}, q:"", sel:new Set(), to:coords[0].email, even:new Set(coords.map(t=>t.email)), show:300};
-  if(cdLevel) st.f.category = cdLevel;
+  const st = {f:{}, q:"", sel:new Set(), to:coords[0].email, even:new Set(coords.map(t=>t.email)), show:300, open:"", fq:""};
+  if(cdLevel) st.f.category = new Set([cdLevel]);
+  const passes = (s,k)=>!st.f[k] || st.f[k].has(COLS.find(c=>c[0]===k)[2](s));
   const root = document.getElementById("modal-root");
   const draw = ()=>{
     const val = (s,k)=>COLS.find(c=>c[0]===k)[2](s);
     const qv = st.q.trim().toLowerCase();
-    const shown = all.filter(s=>COLS.every(([k])=>!st.f[k] || val(s,k)===st.f[k]) && (!qv || String(s.name||"").toLowerCase().includes(qv) || String(s.formB).includes(qv)))
+    const shown = all.filter(s=>COLS.every(([k])=>passes(s,k)) && (!qv || String(s.name||"").toLowerCase().includes(qv) || String(s.formB).includes(qv)))
       .sort((a,b)=>String(val(a,"center")).localeCompare(String(val(b,"center"))) || String(val(a,"testDay")).localeCompare(String(val(b,"testDay"))) || String(val(a,"district")).localeCompare(String(val(b,"district"))) || String(a.name||"").localeCompare(String(b.name||"")));
     // Each column's dropdown lists the values left after the OTHER filters (like Excel).
-    const optionsFor = k=>{ const cnt = {}; all.filter(s=>COLS.every(([k2])=>k2===k || !st.f[k2] || val(s,k2)===st.f[k2])).forEach(s=>{ const v = val(s,k); cnt[v] = (cnt[v]||0)+1; }); return Object.entries(cnt).sort((a,b)=>a[0].localeCompare(b[0])); };
+    const optionsFor = k=>{ const cnt = {}; all.filter(s=>COLS.every(([k2])=>k2===k || passes(s,k2))).forEach(s=>{ const v = val(s,k); cnt[v] = (cnt[v]||0)+1; }); return Object.entries(cnt).sort((a,b)=>a[0].localeCompare(b[0])); };
     const shownSel = shown.filter(s=>st.sel.has(s.formB)).length;
     const perCoord = {}; [...cdContacts.values()].forEach(c=>{ if(c.coordinatorEmail) perCoord[c.coordinatorEmail] = (perCoord[c.coordinatorEmail]||0)+1; });
     const name = em=>allTeachers.find(t=>t.email===em)?.name||em;
@@ -8421,11 +8430,19 @@ function openCoordAssignDialog(){
         <span class="hint">or share evenly among</span>${coords.map(t=>`<label style="display:flex; gap:3px; align-items:center; font-size:12.5px;"><input type="checkbox" data-ca-even="${escapeHtml(t.email)}" ${st.even.has(t.email)?"checked":""} />${escapeHtml(t.name||t.email)}</label>`).join("")}
         <button class="btn small" id="ca-share" ${st.sel.size&&st.even.size?"":"disabled"}>Share ticked evenly</button>
       </div>
-      <div class="table-wrap" style="max-height:62vh; overflow:auto;"><table class="data cd-table ca-sheet">
+      <div class="table-wrap" style="max-height:62vh; min-height:${st.open?"400px":"0"}; overflow:auto;"><table class="data cd-table ca-sheet">
         <thead><tr>
           <th><input type="checkbox" id="ca-all" title="Tick all shown" ${shown.length && shownSel===shown.length?"checked":""} /></th>
           <th>Student<br><input type="search" id="ca-q" placeholder="Search name / Form B" value="${escapeHtml(st.q)}" /></th>
-          ${COLS.map(([k,l])=>`<th>${l}<br><select data-ca-f="${k}" class="${st.f[k]?"on":""}"><option value="">All</option>${optionsFor(k).map(([v,n])=>`<option value="${escapeHtml(v)}" ${st.f[k]===v?"selected":""}>${escapeHtml(v)} (${n})</option>`).join("")}</select></th>`).join("")}
+          ${COLS.map(([k,l])=>{ const opts = optionsFor(k), sel = st.f[k], nSel = sel ? opts.filter(([v])=>sel.has(v)).length : opts.length;
+            const fq = st.open===k ? st.fq.trim().toLowerCase() : "", list = opts.filter(([v])=>!fq || v.toLowerCase().includes(fq));
+            return `<th class="ca-th">${l}<br><button type="button" class="ca-fbtn ${sel?"on":""}" data-ca-fbtn="${k}">${!sel ? "All" : nSel===1 ? escapeHtml(opts.find(([v])=>sel.has(v))?.[0]||"1 selected") : `${nSel} of ${opts.length}`} ▾</button>
+            ${st.open===k ? `<div class="ca-pop" data-ca-pop="${k}">
+              <input type="search" id="ca-fq" placeholder="Search ${escapeHtml(l.toLowerCase())}" value="${escapeHtml(st.fq)}" />
+              <label class="ca-pop-all"><input type="checkbox" data-ca-fall="${k}" ${nSel===opts.length?"checked":""} /> <b>(Select all)</b></label>
+              <div class="ca-pop-list">${list.map(([v,n])=>`<label><input type="checkbox" data-ca-fv="${k}" value="${escapeHtml(v)}" ${!sel || sel.has(v)?"checked":""} /> ${escapeHtml(v)} <span class="hint">(${n})</span></label>`).join("") || `<span class="hint">No match</span>`}</div>
+              <div style="display:flex; gap:6px; justify-content:flex-end; margin-top:6px;">${fq && list.length ? `<button type="button" class="btn small" data-ca-fonly="${k}">Only these ${list.length}</button>` : ""}<button type="button" class="btn small primary" data-ca-fok>OK</button></div>
+            </div>` : ""}</th>`; }).join("")}
         </tr></thead>
         <tbody>${shown.slice(0,st.show).map(s=>`<tr><td><input type="checkbox" data-ca-s="${escapeHtml(s.formB)}" ${st.sel.has(s.formB)?"checked":""} /></td><td><b>${escapeHtml(s.name||s.formB)}</b></td>${COLS.map(([k])=>`<td>${escapeHtml(val(s,k))}</td>`).join("")}</tr>`).join("")}</tbody>
       </table></div>
@@ -8433,7 +8450,18 @@ function openCoordAssignDialog(){
     </div></div>`;
     const keepFocus = document.activeElement?.id==="ca-q";
     document.getElementById("ca-close").addEventListener("click", ()=>{ closeModal(); renderDashboardBody(); });
-    root.querySelectorAll("[data-ca-f]").forEach(sel=>sel.addEventListener("change", ()=>{ st.f[sel.dataset.caF] = sel.value; draw(); }));
+    // Column filter popups (Excel-style): (Select all), tick / untick values.
+    const allValues = k=>optionsFor(k).map(([v])=>v);
+    const tidy = k=>{ if(st.f[k] && allValues(k).every(v=>st.f[k].has(v))) delete st.f[k]; };
+    root.querySelectorAll("[data-ca-fbtn]").forEach(b=>b.addEventListener("click", e=>{ e.stopPropagation(); const k = b.dataset.caFbtn; st.open = st.open===k ? "" : k; st.fq = ""; draw(); }));
+    root.querySelectorAll("[data-ca-pop]").forEach(p=>p.addEventListener("click", e=>e.stopPropagation()));
+    root.querySelector("[data-ca-fall]")?.addEventListener("change", e=>{ const k = e.target.dataset.caFall; if(e.target.checked) delete st.f[k]; else st.f[k] = new Set(); draw(); });
+    root.querySelectorAll("[data-ca-fv]").forEach(cb=>cb.addEventListener("change", ()=>{ const k = cb.dataset.caFv; if(!st.f[k]) st.f[k] = new Set(allValues(k)); cb.checked ? st.f[k].add(cb.value) : st.f[k].delete(cb.value); tidy(k); draw(); }));
+    root.querySelector("[data-ca-fonly]")?.addEventListener("click", e=>{ const k = e.target.dataset.caFonly; st.f[k] = new Set([...root.querySelectorAll(`[data-ca-fv="${k}"]`)].map(x=>x.value)); tidy(k); draw(); });
+    root.querySelector("[data-ca-fok]")?.addEventListener("click", ()=>{ st.open = ""; draw(); });
+    document.getElementById("ca-ov").addEventListener("click", ()=>{ if(st.open){ st.open = ""; draw(); } });
+    const fqIn = document.getElementById("ca-fq");
+    if(fqIn){ fqIn.addEventListener("input", ()=>{ st.fq = fqIn.value; draw(); const f2 = document.getElementById("ca-fq"); f2.focus(); f2.setSelectionRange(f2.value.length, f2.value.length); }); if(!st.fq) fqIn.focus(); }
     const q = document.getElementById("ca-q");
     q.addEventListener("input", ()=>{ st.q = q.value; draw(); const q2 = document.getElementById("ca-q"); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); });
     if(keepFocus) q.focus();
