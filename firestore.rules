@@ -32,74 +32,55 @@ service cloud.firestore {
     // teamAverageToday()) can tell a real person apart from a script and
     // leave it out of team/performance charts. Functionally identical to
     // "teacher" everywhere in these rules.
+    // A person holds their main `role` plus every role in `extraRoles`
+    // (Dec 2026: any role can be given to any staff member, several at once).
+    function me() {
+      return get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data;
+    }
+    function hasRole(r) {
+      return isSignedIn() && (me().role == r || r in me().get("extraRoles", []));
+    }
+    function hasAnyRole(rs) {
+      return isSignedIn() && (me().role in rs || me().get("extraRoles", []).hasAny(rs));
+    }
+    // Authoring roles. "automation" is for service accounts (the Drive
+    // backup script); an external reviewer reads and comments only.
     function isContentTeacher() {
-      return isSignedIn() &&
-        get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role in ["teacher", "qb_lead", "admin", "automation"];
+      return hasAnyRole(["teacher", "qb_lead", "admin", "automation"]);
     }
-
     function isAdmin() {
-      return isSignedIn() &&
-        get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role == "admin";
+      return hasRole("admin");
     }
-
     function isQBLeadOrAdmin() {
-      return isSignedIn() &&
-        get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role in ["qb_lead", "admin"];
+      return hasAnyRole(["qb_lead", "admin"]);
     }
-
-    // Physical rounds (Dec 2026). A contest manager runs contests and
-    // results (build/print/upload papers, import student lists and results,
-    // enter responses, the Contest Dashboard) but never authors questions,
-    // so isContentTeacher() deliberately does NOT include this role. An
-    // invigilator only enters paper responses (see examSubmissions below).
+    // Contest manager: runs contests and results, authors no questions.
     function isContestManager() {
-      return isSignedIn() &&
-        get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role == "contest_manager";
-    }
-    // A contest-day duty is held if it's the person's main role OR one of
-    // their extraRoles (Dec 2026: one person can do several duties).
-    function hasStaffRole(r) {
-      return isSignedIn() && (
-        get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role == r ||
-        r in get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.get("extraRoles", []));
-    }
-    function isInvigilator() {
-      return hasStaffRole("invigilator");
+      return hasRole("contest_manager");
     }
     function canManageContests() {
       return isAdmin() || isContestManager();
     }
-    // Response reviewer (Dec 2026): compares a scanned sheet with the answers
-    // an invigilator entered and marks the entry OK or "needs fixing". Can
-    // read results and scanned copies; can change ONLY the verify fields.
+    // Contest-day duties.
+    function isInvigilator() {
+      return hasRole("invigilator");
+    }
+    // Compares a scanned sheet with the entered answers; changes only the
+    // verify fields and corrected answers.
     function isResponseReviewer() {
-      return hasStaffRole("response_reviewer");
+      return hasRole("response_reviewer");
     }
-    // Contest Registration Manager (Dec 2026): works the registration desk --
-    // reads student profiles/photos and the round lists, captures photos,
-    // records document checks and gives roll numbers. Nothing else.
-    // Event Coordinator (Dec 2026): calls students before contest day and
-    // records attendance, accommodation and guests -- only on the
-    // contactList docs assigned to them. Never reads scores.
+    // Calls students before contest day; only their own contactList docs.
     function isEventCoordinator() {
-      return hasStaffRole("event_coordinator");
+      return hasRole("event_coordinator");
     }
+    // Registration desk: profiles/photos, round lists, checks, roll numbers.
     function isRegistrationManager() {
-      return hasStaffRole("registration_manager");
+      return hasRole("registration_manager");
     }
-
-    // Two ways to be a student reviewer: the `isStudentReviewer` boolean
-    // (Oct 2026) for a teacher/qb_lead/admin who ALSO reviews students --
-    // one person, two jobs, via a flag independent of `role` rather than
-    // reworking `role` into an array -- OR the dedicated `role ==
-    // "student_reviewer"` value (added for someone who reviews students
-    // ONLY, with no authoring duties at all; isContentTeacher() below does
-    // NOT include this role, so they can never create/edit questions).
-    // Used to gate examSubmissions' review-only fields below.
+    // Student integrity review: the isStudentReviewer flag or the role.
     function isStudentReviewer() {
-      return isSignedIn() &&
-        (get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.isStudentReviewer == true ||
-         get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role == "student_reviewer");
+      return isSignedIn() && (me().get("isStudentReviewer", false) == true || hasRole("student_reviewer"));
     }
 
     // Any signed-in approved teacher can read the full roster -- every
@@ -112,7 +93,8 @@ service cloud.firestore {
       allow read: if isTeacher();
       allow create, update: if isAdmin() &&
         email == email.lower() &&
-        request.resource.data.role in ["teacher", "qb_lead", "admin", "external_reviewer", "uploader", "automation", "student_reviewer", "invigilator", "contest_manager", "response_reviewer", "registration_manager", "event_coordinator"];
+        request.resource.data.role in ["teacher", "qb_lead", "admin", "external_reviewer", "uploader", "automation", "student_reviewer", "invigilator", "contest_manager", "response_reviewer", "registration_manager", "event_coordinator"] &&
+        (!("extraRoles" in request.resource.data) || (request.resource.data.extraRoles is list && request.resource.data.extraRoles.hasOnly(["teacher", "qb_lead", "admin", "external_reviewer", "uploader", "automation", "student_reviewer", "invigilator", "contest_manager", "response_reviewer", "registration_manager", "event_coordinator"])));
       allow delete: if isAdmin();
     }
 

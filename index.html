@@ -183,8 +183,8 @@
   .pill.role-contest_manager{ background:var(--blue-soft); color:var(--blue); }
   .pill.role-response_reviewer{ background:var(--accent-soft); color:var(--accent); }
   .pill.role-registration_manager{ background:var(--accent-soft); color:var(--accent); }
-  .duty-cell{ white-space:nowrap; font-size:12px; }
-  .duty-cell label{ display:flex; gap:4px; align-items:center; }
+  .duty-cell{ font-size:12px; max-width:260px; }
+  .duty-cell .pill{ margin:1px 0; }
   .pill.role-event_coordinator{ background:var(--violet-soft); color:var(--violet); }
   .ct-drawer{ width:min(560px,100vw); }
   .ct-contact{ display:flex; gap:8px; flex-wrap:wrap; margin:6px 0 10px; }
@@ -1383,7 +1383,30 @@ let isRegistrationManagerUser = false; // Dec 2026: Contest Registration Manager
 const STAFF_ROLE_TAB = {event_coordinator:"coord", registration_manager:"regdesk", invigilator:"responses", response_reviewer:"verify"};
 const STAFF_ROLE_SHORT = {event_coordinator:"Calls (pre-contest)", registration_manager:"Registration desk", invigilator:"Response entry", response_reviewer:"Response review"};
 let staffOnlyUser = false, staffTabs = [];
-function rolesOf(t){ return new Set([t?.role, ...(Array.isArray(t?.extraRoles) ? t.extraRoles.filter(r=>STAFF_ROLE_TAB[r]) : [])].filter(Boolean)); }
+// Any role can be held as an extra role (Dec 2026, real request: "all roles
+// should be given to any staff"). A person holds their main `role` plus
+// every role in `extraRoles`; what they can see is the union of the tabs
+// of all the roles they hold (ROLE_TABS), and firestore.rules check the
+// same set (hasRole()).
+function rolesOf(t){ return new Set([t?.role, ...(Array.isArray(t?.extraRoles) ? t.extraRoles : [])].filter(Boolean)); }
+function hasRole(t, r){ return rolesOf(t).has(r); }
+function isExtReviewerEmail(email){ const t = allTeachers.find(x=>x.email===email); return !!t && hasRole(t,"external_reviewer") && !hasContentRole(t); }
+const CONTENT_ROLES = ["teacher","qb_lead","admin","automation"];
+function hasContentRole(t){ const R = rolesOf(t); return CONTENT_ROLES.some(r=>R.has(r)); }
+// People who author questions, review peers and appear in team charts.
+function isAuthorRole(t){ const R = rolesOf(t); return R.has("teacher") || R.has("qb_lead"); }
+const CONTENT_TABS = ["bank","activity","contests","quilgo","archive","workload","curriculum","sop"];
+const CONTEST_TABS = ["contests","quilgo","archive","students","regdesk","responses","verify","dashboard","postproc","sop"];
+const ROLE_TABS = {
+  teacher: CONTENT_TABS, qb_lead: CONTENT_TABS, automation: CONTENT_TABS,
+  admin: [...CONTENT_TABS, ...CONTEST_TABS, "admin"],
+  contest_manager: CONTEST_TABS,
+  external_reviewer: ["bank"], uploader: ["quilgo"], student_reviewer: ["reviewstudents"],
+  invigilator: ["responses"], response_reviewer: ["verify"], registration_manager: ["regdesk"], event_coordinator: ["coord"],
+};
+let visibleTabs = new Set(["bank"]);
+// Where someone lands when the tab they were on isn't theirs.
+function landingTab(){ return ["bank","dashboard","quilgo","reviewstudents","coord","regdesk","responses","verify","sop"].find(t=>visibleTabs.has(t)) || [...visibleTabs][0] || "sop"; }
 let isContestManagerUser = false;
 let canManageContests = false;
 const CONTEST_MANAGER_HIDDEN_TABS = ["bank","activity","workload","curriculum","admin"];
@@ -1773,97 +1796,33 @@ async function checkTeacherStatus(){
     const snap = await getDoc(doc(db, "teachers", currentUser.email));
     if(snap.exists()){
       isTeacherApproved = true;
-      isAdminUser = snap.data().role === "admin";
-      canFinalize = isAdminUser || snap.data().role === "qb_lead";
-      isExternalReviewerUser = snap.data().role === "external_reviewer";
-      isUploaderUser = snap.data().role === "uploader";
-      // Two ways to end up with the Review Students tab: the independent
-      // `isStudentReviewer` boolean (a teacher/qb_lead/admin who ALSO
-      // reviews students -- keeps every one of their normal tabs, just
-      // gains this one) or the dedicated `role==="student_reviewer"`
-      // value (someone who reviews students ONLY, no authoring duties --
-      // isStudentReviewerOnlyUser below restricts them to just this tab,
-      // the same way isUploaderUser restricts an uploader to just Upload).
-      isStudentReviewerUser = snap.data().isStudentReviewer === true || snap.data().role === "student_reviewer";
-      isStudentReviewerOnlyUser = snap.data().role === "student_reviewer";
-      const myRoles = rolesOf(snap.data());
-      isInvigilatorUser = myRoles.has("invigilator");
-      isResponseReviewerUser = myRoles.has("response_reviewer");
-      isRegistrationManagerUser = myRoles.has("registration_manager");
-      isEventCoordinatorUser = myRoles.has("event_coordinator");
-      staffOnlyUser = !!STAFF_ROLE_TAB[snap.data().role];
-      staffTabs = Object.keys(STAFF_ROLE_TAB).filter(r=>myRoles.has(r)).map(r=>STAFF_ROLE_TAB[r]);
-      isContestManagerUser = snap.data().role === "contest_manager";
-      canManageContests = isAdminUser || isContestManagerUser;
-      document.querySelectorAll('[data-tab="admin"]').forEach(b=>b.hidden = !isAdminUser);
-      document.querySelectorAll('[data-tab="postproc"]').forEach(b=>b.hidden = !canManageContests);
-      document.querySelectorAll('[data-tab="dashboard"]').forEach(b=>b.hidden = !canManageContests);
-      document.querySelectorAll('[data-tab="responses"]').forEach(b=>b.hidden = !(canManageContests || isInvigilatorUser));
-      document.querySelectorAll('[data-tab="verify"]').forEach(b=>b.hidden = !(canManageContests || isResponseReviewerUser));
-      document.querySelectorAll('[data-tab="students"]').forEach(b=>b.hidden = !canManageContests);
-      document.querySelectorAll('[data-tab="regdesk"]').forEach(b=>b.hidden = !(canManageContests || isRegistrationManagerUser));
-      document.querySelectorAll('[data-tab="reviewstudents"]').forEach(b=>b.hidden = !isStudentReviewerUser);
-      // Real bug fixed Oct 2026: these three "restrict to exactly one tab"
-      // blocks used to run unconditionally, one after another, each doing
-      // `tab.hidden = isThisRole` for ITS OWN list of tabs -- including
-      // when isThisRole was false. Since "postproc"/"reviewstudents" (etc.)
-      // appear in more than one of these lists, whichever block ran LAST
-      // would set hidden=false for every tab in its own list whenever the
-      // CURRENT user didn't actually hold that role -- silently undoing an
-      // EARLIER block's correct hiding for an uploader or external
-      // reviewer. Confirmed by a real report: an uploader saw every tab
-      // except Admin and Review Students, because the student-reviewer-
-      // only block (which runs last, and whose own tab list doesn't
-      // include "reviewstudents") unhid everything else right after the
-      // uploader block had correctly hidden it. Gating each block behind
-      // its own `if` fixes this -- these three roles are mutually
-      // exclusive (one `role` value per teacher doc), so at most one of
-      // these blocks ever runs for a given sign-in, and it can never be
-      // undone by either of the other two.
-      if(isExternalReviewerUser){
-        // An external reviewer gets the normal Bank tab (full filters/
-        // search, every question regardless of status) -- just not
-        // create/edit/status controls -- so the rest of the app is
-        // hidden for them.
-        ["activity","contests","quilgo","archive","responses","dashboard","workload","curriculum","sop","postproc","reviewstudents"].forEach(t=>{
-          document.querySelectorAll(`[data-tab="${t}"]`).forEach(b=>b.hidden = true);
-        });
-      }
-      if(isUploaderUser){
-        // An uploader can only ever see the Upload tab -- everything
-        // else, including Bank, is hidden; they land there directly
-        // since Bank (the app's normal default tab) isn't available to
-        // them at all.
-        ["bank","activity","contests","archive","responses","dashboard","workload","curriculum","sop","postproc","reviewstudents"].forEach(t=>{
-          document.querySelectorAll(`[data-tab="${t}"]`).forEach(b=>b.hidden = true);
-        });
-      }
-      if(isStudentReviewerOnlyUser){
-        // A dedicated student_reviewer (not also a teacher) only ever
-        // sees Review Students -- same "one tab, no exceptions"
-        // treatment as uploader above, just with "reviewstudents" kept
-        // visible instead of "quilgo". A teacher who separately ticked
-        // the isStudentReviewer checkbox is NOT affected by this block
-        // (isStudentReviewerOnlyUser stays false for them) -- they keep
-        // every tab their actual role already gave them, plus this one.
-        ["bank","activity","contests","quilgo","archive","responses","dashboard","workload","curriculum","sop","postproc"].forEach(t=>{
-          document.querySelectorAll(`[data-tab="${t}"]`).forEach(b=>b.hidden = true);
-        });
-      }
-      // Calls & Attendance is only for event coordinators (main or extra duty).
-      document.querySelectorAll('[data-tab="coord"]').forEach(b=>b.hidden = !isEventCoordinatorUser);
-      // Contest-day staff (main role invigilator / response reviewer /
-      // registration desk / coordinator) see only the tabs of the duties
-      // they hold -- one or several.
-      if(staffOnlyUser) document.querySelectorAll("[data-tab]").forEach(b=>{ b.hidden = !staffTabs.includes(b.dataset.tab); });
-      if(isContestManagerUser){
-        CONTEST_MANAGER_HIDDEN_TABS.forEach(t=>document.querySelectorAll(`[data-tab="${t}"]`).forEach(b=>b.hidden = true));
-        if(!isStudentReviewerUser) document.querySelectorAll('[data-tab="reviewstudents"]').forEach(b=>b.hidden = true);
-      }
-      if(isUploaderUser) currentTab = "quilgo";
-      if(isStudentReviewerOnlyUser) currentTab = "reviewstudents";
-      if(staffOnlyUser && !staffTabs.includes(currentTab)) currentTab = staffTabs[0];
-      if(isContestManagerUser && (CONTEST_MANAGER_HIDDEN_TABS.includes(currentTab) || (currentTab==="reviewstudents" && !isStudentReviewerUser))) currentTab = "dashboard";
+      const me = snap.data(), R = rolesOf(me), hasContent = hasContentRole(me);
+      isAdminUser = R.has("admin");
+      canFinalize = isAdminUser || R.has("qb_lead");
+      // The "restricted" flags mean "has this role and nothing broader":
+      // an uploader who is also a teacher is a teacher with Upload access.
+      isExternalReviewerUser = R.has("external_reviewer") && !hasContent;
+      isUploaderUser = R.has("uploader") && !hasContent;
+      // Review Students: the independent `isStudentReviewer` boolean, or the
+      // student_reviewer role (main or extra).
+      isStudentReviewerUser = me.isStudentReviewer === true || R.has("student_reviewer");
+      isStudentReviewerOnlyUser = R.has("student_reviewer") && !hasContent;
+      isInvigilatorUser = R.has("invigilator");
+      isResponseReviewerUser = R.has("response_reviewer");
+      isRegistrationManagerUser = R.has("registration_manager");
+      isEventCoordinatorUser = R.has("event_coordinator");
+      canManageContests = isAdminUser || R.has("contest_manager");
+      isContestManagerUser = R.has("contest_manager") && !hasContent;
+      // Only contest-day duties (no authoring, contest-management, upload
+      // or review roles): lean data loading.
+      staffOnlyUser = !hasContent && !canManageContests && [...R].every(r=>STAFF_ROLE_TAB[r]);
+      staffTabs = Object.keys(STAFF_ROLE_TAB).filter(r=>R.has(r)).map(r=>STAFF_ROLE_TAB[r]);
+      // Tabs = the union of every role's tabs (one role or many).
+      visibleTabs = new Set([...R].flatMap(r=>ROLE_TABS[r]||[]));
+      if(isStudentReviewerUser) visibleTabs.add("reviewstudents");
+      if(!visibleTabs.size) visibleTabs.add("sop");
+      document.querySelectorAll("[data-tab]").forEach(b=>{ b.hidden = !visibleTabs.has(b.dataset.tab); });
+      if(!visibleTabs.has(currentTab)) currentTab = landingTab();
       // The nav's "active" highlight is hardcoded onto the Bank button in
       // the static HTML skeleton -- harmless when currentTab really does
       // start as "bank", but now that it can be restored to something
@@ -2099,18 +2058,9 @@ function startDataSubscriptions(){
 // but reaching the editor UI at all, then hitting a permission error on
 // save, is exactly the confusing path a real report came in about.)
 function enforceTabForRole(){
-  if(isUploaderUser && currentTab!=="quilgo") currentTab = "quilgo";
-  else if(isStudentReviewerOnlyUser && currentTab!=="reviewstudents") currentTab = "reviewstudents";
-  else if(staffOnlyUser && !staffTabs.includes(currentTab)) currentTab = staffTabs[0];
-  else if(isContestManagerUser && (CONTEST_MANAGER_HIDDEN_TABS.includes(currentTab) || (currentTab==="reviewstudents" && !isStudentReviewerUser))) currentTab = "dashboard";
-  // Response Entry / Contest Dashboard are only for the roles that hold them.
-  if(currentTab==="responses" && !(canManageContests || isInvigilatorUser)) currentTab = "bank";
-  if(currentTab==="verify" && !(canManageContests || isResponseReviewerUser)) currentTab = "bank";
-  if(currentTab==="regdesk" && !(canManageContests || isRegistrationManagerUser)) currentTab = "bank";
-  if(currentTab==="students" && !canManageContests) currentTab = "bank";
-  if(currentTab==="coord" && !isEventCoordinatorUser) currentTab = canManageContests ? "dashboard" : "bank";
-  if((currentTab==="dashboard" || currentTab==="postproc") && !canManageContests) currentTab = "bank";
-  else if(isExternalReviewerUser && currentTab!=="bank") currentTab = "bank";
+  // Every render: a tab outside the person's roles is never shown, however
+  // currentTab got there (stale session, restored tab, direct switchTab()).
+  if(!visibleTabs.has(currentTab)) currentTab = landingTab();
 }
 function renderTab(){
   if(!isTeacherApproved) return;
@@ -3238,7 +3188,7 @@ function openForm(existing){
       try{
         const snap = await getDocs(query(collection(db,"questions",existing.id,"comments"), orderBy("createdAt","asc")));
         const comments = snap.docs.map(d=>({id:d.id, ...d.data()}));
-        const extReviewerBadge = email=>allTeachers.find(t=>t.email===email)?.role==="external_reviewer" ? ` <span class="pill role-external_reviewer" style="font-size:9.5px; padding:1px 6px;">External Reviewer</span>` : "";
+        const extReviewerBadge = email=>isExtReviewerEmail(email) ? ` <span class="pill role-external_reviewer" style="font-size:9.5px; padding:1px 6px;">External Reviewer</span>` : "";
         list.innerHTML = comments.length ? comments.map(c=>`
           <div class="comment-card${c.kind==="peer_review"?` review-${c.reviewOutcome}`:""}">
             <div class="comment-head"><span class="comment-avatar">${escapeHtml((c.authorName||"?").trim().charAt(0).toUpperCase())}</span><b>${escapeHtml(c.authorName)}</b>${extReviewerBadge(c.authorEmail)}${c.kind==="peer_review" ? (c.reviewOutcome==="agree" ? ` <span class="pill status-reviewed" style="font-size:9.5px; padding:1px 6px;">Peer review: OK</span>` : ` <span class="pill" style="background:var(--red-soft); color:var(--red); font-size:9.5px; padding:1px 6px;">Peer review: Flagged</span>`) : ""}<span class="hint mono">${fmtDate(c.createdAt)}</span></div>
@@ -4777,7 +4727,7 @@ function renderDrawerBody(){
   const quilgo = getQuilgoUploadInfo(q.id);
   const isLocked = q.status==="finalized" && !isAdminUser;
   const statusInfo = questionStatusInfo(q);
-  const reviewerBadge = email=>allTeachers.find(t=>t.email===email)?.role==="external_reviewer" ? ` <span class="pill role-external_reviewer" style="font-size:9.5px; padding:1px 6px;">External Reviewer</span>` : "";
+  const reviewerBadge = email=>isExtReviewerEmail(email) ? ` <span class="pill role-external_reviewer" style="font-size:9.5px; padding:1px 6px;">External Reviewer</span>` : "";
   // Nov 2026, real report: a fast double/triple-click on "Submit review"
   // (now fixed -- see the button-disable guard in openReviewForm()) could
   // post the SAME auto-comment several times in a row. Flags any comment
@@ -4810,7 +4760,7 @@ function renderDrawerBody(){
       <button class="btn ghost small" id="close-form">Close</button>
     </div>
     <div class="edit-log" style="margin-top:6px;">By <b>${escapeHtml(q.authorName||"—")}</b> · posted ${fmtDate(q.createdAt)}${q.updatedAt && q.updatedAt!==q.createdAt ? " · updated "+fmtDate(q.updatedAt) : ""} · ${escapeHtml(chapterLabel(q.unit))} / ${escapeHtml(q.subtopic||"—")}</div>
-    ${isAdminUser && q.status==="finalized" && _comments.some(c=>allTeachers.find(t=>t.email===c.authorEmail)?.role==="external_reviewer")
+    ${isAdminUser && q.status==="finalized" && _comments.some(c=>isExtReviewerEmail(c.authorEmail))
       ? `<div class="callout warn" style="margin-top:8px;">⚠ An external reviewer left feedback on this <b>locked</b> question — see comments below. Unlock it (set status to "In Review") to make any correction.</div>` : ""}
     <div class="section-label">Final preview <span class="hint" style="text-transform:none; font-weight:400; letter-spacing:normal;">— exactly what "Download as image" produces</span></div>
     <div id="drawer-preview">${questionPreviewHtml(q)}</div>
@@ -7961,7 +7911,7 @@ function openContactPanel(getC, onChange){
     const tel = phoneDigits(c.phone), wa = waLink(c.whatsapp || c.phone);
     const calls = (c.callLog||[]).slice().sort((a,b)=>String(b.at).localeCompare(String(a.at)));
     const hist = (c.history||[]).slice().sort((a,b)=>String(b.at).localeCompare(String(a.at)));
-    const coordinators = canManageContests ? allTeachers.filter(t=>t.role==="event_coordinator") : [];
+    const coordinators = canManageContests ? allTeachers.filter(t=>hasRole(t,"event_coordinator")) : [];
     const reasonFocused = document.activeElement?.id==="ct-reason";
     const reasonDraft = reasonFocused ? document.getElementById("ct-reason").value : null;
     const noteDraft = document.getElementById("ct-note")?.value || "";
@@ -8114,7 +8064,7 @@ function ensureCdContacts(group){
     if(first) renderDashboardBody(); else if(cdTab==="precontest" || cdTab==="registration") cdScheduleRender();
   }, err=>{ console.error(err); cdContactsReady = true; toast("Couldn't load the calling list ("+err.code+")"); });
 }
-function coordinatorsList(){ return allTeachers.filter(t=>t.role==="event_coordinator").sort((a,b)=>String(a.name||a.email).localeCompare(String(b.name||b.email))); }
+function coordinatorsList(){ return allTeachers.filter(t=>hasRole(t,"event_coordinator")).sort((a,b)=>String(a.name||a.email).localeCompare(String(b.name||b.email))); }
 function renderDashPrecontest(body){
   ensureCdContacts(cdGroup);
   if(!cdContactsReady){ body.innerHTML = loadingState("Loading the calling list…"); return; }
@@ -14388,7 +14338,7 @@ function computeStreak(email){
 // non-producing role) are excluded by default this way, without needing
 // to be remembered here, same reasoning as pickReviewer()'s allowlist.
 function isProducingTeacher_(t){
-  return t.role==="teacher" || t.role==="qb_lead" || (t.role==="admin" && questions.some(q=>q.authorEmail===t.email));
+  return isAuthorRole(t) || (hasRole(t,"admin") && questions.some(q=>q.authorEmail===t.email));
 }
 function teamAverageToday(){
   const activeTeachers = allTeachers.filter(isProducingTeacher_);
@@ -14460,7 +14410,7 @@ function teacherComparisonData(){
     // something or carry a quota), and everything else (external_reviewer,
     // uploader, automation, any future role) is left out by default
     // instead of needing a new denylist entry remembered here.
-    .filter(t=>t.role==="teacher" || t.role==="qb_lead" || (t.role==="admin" && (questions.some(q=>q.authorEmail===t.email) || targets[t.email])))
+    .filter(t=>isAuthorRole(t) || (hasRole(t,"admin") && (questions.some(q=>q.authorEmail===t.email) || targets[t.email])))
     .map(t=>{
       let draft=0, inReview=0, reviewed=0, done=0;
       (myEntries[t.email]||[]).forEach(e=>{
@@ -14509,7 +14459,7 @@ function eligibleReviewerCandidates(authorEmail, excludeAlso){
   const assignedEmails = new Set(currentAssignmentEntries().map(e=>e.email));
   return allTeachers.filter(t=>
     t.email!==authorEmail && t.email!==excludeAlso &&
-    (t.role==="teacher" || t.role==="qb_lead") &&
+    isAuthorRole(t) &&
     assignedEmails.has(t.email)
   );
 }
@@ -14714,7 +14664,7 @@ function ineligibleAssignedReviews(){
   return questions.filter(q=>{
     if(q.peerReview?.outcome!=="pending") return false;
     const r = allTeachers.find(t=>t.email===q.peerReview.reviewerEmail);
-    return !r || !(r.role==="teacher" || r.role==="qb_lead");
+    return !r || !isAuthorRole(r);
   });
 }
 async function fixIneligibleAssignedReviews(){
@@ -15368,7 +15318,7 @@ function openAssignmentForm(existing, opts){
         <div class="kanban-col-head">Unassigned <span class="mono">(${pool.length})</span></div>
         <div class="kanban-cards" data-dropzone="">${pool.map(c=>chapterCard(c,null)).join("") || `<div class="kanban-empty">All chapters assigned</div>`}</div>
       </div>
-      ${allTeachers.filter(t=>t.role!=="automation" && t.role!=="student_reviewer").map(t=>{
+      ${allTeachers.filter(t=>isAuthorRole(t) || hasRole(t,"admin")).map(t=>{
         const m = mine[t.email] || {};
         const cards = Object.keys(m).map(code=>{ const c = chapterByCode(code); return c ? chapterCard(c, m[code]) : ""; }).join("");
         return `<div class="kanban-col" data-teacher="${t.email}">
@@ -17508,7 +17458,7 @@ function renderAdmin(){
     <details class="records-details" open style="margin-top:12px;">
       <summary class="section-label" style="cursor:pointer; display:inline-block; margin-top:0;">Teacher accounts</summary>
       <div class="table-wrap"><table class="data">
-        <thead><tr><th>Name</th><th>Email</th><th>Role</th><th title="Contest-day duties held at the same time as the role -- tick as many as needed">Contest-day duties</th><th title="Independent of role -- can be ticked on any account">Student reviewer</th><th title="Blocks them from starting a NEW question (editing existing drafts still works) regardless of their review backlog">Paused</th><th title="Can use the ⚡ IQ generator on the Question Bank tab (admins always can)">IQ generator</th><th>Added</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>Email</th><th>Role</th><th title="Roles held at the same time as the main role -- any role can be added">Additional roles</th><th title="Independent of role -- can be ticked on any account">Student reviewer</th><th title="Blocks them from starting a NEW question (editing existing drafts still works) regardless of their review backlog">Paused</th><th title="Can use the ⚡ IQ generator on the Question Bank tab (admins always can)">IQ generator</th><th>Added</th><th></th></tr></thead>
         <tbody id="teachers-tbody"><tr><td colspan="7" class="hint" style="padding:14px;">Loading…</td></tr></tbody>
       </table></div>
     </details>
@@ -17788,10 +17738,10 @@ function renderTeachersTable(list){
       <td data-name-cell>${escapeHtml(t.name||"—")} <button type="button" class="link-btn" data-edit-name="${escapeHtml(t.email)}" title="Edit name" style="margin-left:2px;">✎</button></td>
       <td>${escapeHtml(t.email)}</td>
       <td><span class="pill role-${t.role}">${ROLE_LABEL[t.role]||t.role}</span></td>
-      <td class="duty-cell">${Object.keys(STAFF_ROLE_TAB).map(r=>{ const main = t.role===r, on = main || (t.extraRoles||[]).includes(r); return `<label title="${main?"This is their main role":"Also does this on contest day"}"><input type="checkbox" data-toggle-duty="${escapeHtml(t.email)}|${r}" ${on?"checked":""} ${main?"disabled":""} /> ${STAFF_ROLE_SHORT[r]}</label>`; }).join("")}</td>
+      <td class="duty-cell">${(t.extraRoles||[]).filter(r=>r!==t.role && ROLE_LABEL[r]).map(r=>`<span class="pill role-${r}" style="font-size:10.5px;">${ROLE_LABEL[r]}</span>`).join(" ")} <button type="button" class="btn small" data-edit-roles="${escapeHtml(t.email)}" title="Add or remove roles">＋ Roles${(t.extraRoles||[]).length?` (${(t.extraRoles||[]).length})`:""}</button></td>
       <td><input type="checkbox" data-toggle-reviewer="${escapeHtml(t.email)}" ${t.isStudentReviewer?"checked":""} title="Can also review student submissions for integrity, regardless of their role above" /></td>
       <td><input type="checkbox" data-toggle-paused="${escapeHtml(t.email)}" ${t.questionMakingPaused?"checked":""} title="Pause new question creation for this account" /></td>
-      <td><input type="checkbox" data-toggle-iqgen="${escapeHtml(t.email)}" ${t.canUseIqGenerator||t.role==="admin"?"checked":""} ${t.role==="admin"?"disabled":""} title="${t.role==="admin"?"Admins can always use the IQ generator":"Allow this person to generate IQ questions"}" /></td>
+      <td><input type="checkbox" data-toggle-iqgen="${escapeHtml(t.email)}" ${t.canUseIqGenerator||hasRole(t,"admin")?"checked":""} ${hasRole(t,"admin")?"disabled":""} title="${hasRole(t,"admin")?"Admins can always use the IQ generator":"Allow this person to generate IQ questions"}" /></td>
       <td class="mono">${t.addedAt? fmtDate(t.addedAt): "—"}</td>
       <td style="white-space:nowrap; display:flex; gap:6px; align-items:center;">
         <select data-role-select="${escapeHtml(t.email)}" style="padding:4px 6px; font-size:12px;">
@@ -17828,15 +17778,8 @@ function renderTeachersTable(list){
   // IQ generator access (Dec 2026): an admin decides who may generate IQ
   // questions; the work itself is then assigned the normal way (an IQ
   // chapter quota in the Assignment tab).
-  // Contest-day duties: extra staff roles held alongside the main role.
-  tbody.querySelectorAll("[data-toggle-duty]").forEach(cb=>cb.addEventListener("change", async ()=>{
-    const [email, r] = cb.dataset.toggleDuty.split("|");
-    try{
-      await updateDoc(doc(db,"teachers",email), {extraRoles: cb.checked ? arrayUnion(r) : arrayRemove(r)});
-      logActivity("teacher_role_changed", `${cb.checked?"Added":"Removed"} contest-day duty "${STAFF_ROLE_SHORT[r]}" for ${email}`, email);
-      toast(`${cb.checked?"Added":"Removed"}: ${STAFF_ROLE_SHORT[r]} — takes effect when they next sign in or reload`);
-    }catch(err){ console.error(err); toast("Couldn't update ("+(err.code||err.message)+")"); cb.checked = !cb.checked; }
-  }));
+  // Additional roles: any role, held alongside the main role.
+  tbody.querySelectorAll("[data-edit-roles]").forEach(b=>b.addEventListener("click", ()=>openRolesDialog(b.dataset.editRoles)));
   tbody.querySelectorAll("[data-toggle-iqgen]").forEach(cb=>cb.addEventListener("change", async ()=>{
     const email = cb.dataset.toggleIqgen;
     try{
@@ -17915,6 +17858,40 @@ async function addTeacher(){
   }
 }
 
+// What each role gives, shown in the roles dialog.
+const ROLE_HELP = {teacher:"writes and reviews questions", qb_lead:"locks questions", admin:"everything, incl. managing staff", external_reviewer:"reads and comments on questions",
+  uploader:"Upload tab", automation:"service account", student_reviewer:"Review Students tab", invigilator:"Response Entry", contest_manager:"contests, dashboard, results",
+  response_reviewer:"Verify Responses", registration_manager:"Registration Desk", event_coordinator:"Calls & Attendance (pre-contest)"};
+function openRolesDialog(email){
+  const t = allTeachers.find(x=>x.email===email); if(!t) return;
+  const root = document.getElementById("confirm-root");
+  const cur = new Set((t.extraRoles||[]).filter(r=>r!==t.role));
+  root.innerHTML = `<div class="overlay" style="z-index:230;"><div class="gate-card" style="width:min(480px,94vw); text-align:left; max-height:90vh; overflow:auto;">
+    <h2 style="margin-top:0; font-size:16px;">Roles — ${escapeHtml(t.name||email)}</h2>
+    <p class="hint" style="margin-top:0;">Main role: <b>${escapeHtml(ROLE_LABEL[t.role]||t.role)}</b> (change it in the Role menu). Tick any other roles this person should also have — they get the tabs of every role they hold.</p>
+    <div style="display:grid; gap:6px;">${Object.keys(ROLE_LABEL).filter(r=>r!=="automation").map(r=>`<label style="display:flex; gap:8px; align-items:flex-start; font-size:13.5px;"><input type="checkbox" data-xr="${r}" ${r===t.role||cur.has(r)?"checked":""} ${r===t.role?"disabled":""} style="margin-top:3px;" /> <span><b>${ROLE_LABEL[r]}</b>${r===t.role?" (main role)":""}<br><span class="hint">${ROLE_HELP[r]||""}</span></span></label>`).join("")}</div>
+    <div style="display:flex; gap:8px; margin-top:12px;"><button class="btn ghost" id="xr-cancel">Cancel</button><button class="btn primary" id="xr-save">Save roles</button></div></div></div>`;
+  document.getElementById("xr-cancel").addEventListener("click", ()=>{ root.innerHTML = ""; });
+  document.getElementById("xr-save").addEventListener("click", async e=>{
+    const next = [...root.querySelectorAll("[data-xr]:checked:not(:disabled)")].map(x=>x.dataset.xr);
+    const added = next.filter(r=>!cur.has(r)), removed = [...cur].filter(r=>!next.includes(r));
+    if(!added.length && !removed.length){ root.innerHTML = ""; return; }
+    if(added.includes("admin") && !(await confirmDialog(`Give ${t.name||email} full admin access (manage staff, delete anything)?`))) return;
+    e.target.disabled = true;
+    try{
+      await updateDoc(doc(db,"teachers",email), {extraRoles: next});
+      logActivity("teacher_role_changed", `Roles for ${email}: ${[...added.map(r=>"+"+ROLE_LABEL[r]), ...removed.map(r=>"−"+ROLE_LABEL[r])].join(", ")}`, email);
+      // Taking away the last authoring role moves their pending reviews on.
+      if(isAuthorRole(t) && !isAuthorRole({role:t.role, extraRoles:next})){
+        const theirPending = questions.filter(q=>q.peerReview?.outcome==="pending" && q.peerReview.reviewerEmail===email);
+        if(theirPending.length) await reassignBrokenReviews(theirPending, email);
+      }
+      root.innerHTML = "";
+      toast("Roles saved — they take effect when the person next signs in or reloads");
+      if(email===currentUser.email.toLowerCase()) checkTeacherStatus();
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); e.target.disabled = false; }
+  });
+}
 async function setTeacherRole(email, newRole, selectEl){
   const isSelf = email===currentUser.email.toLowerCase();
   if(isSelf && newRole!=="admin" &&
@@ -17923,7 +17900,9 @@ async function setTeacherRole(email, newRole, selectEl){
     return;
   }
   try{
-    await setDoc(doc(db,"teachers",email), {role:newRole}, {merge:true});
+    const tdoc = allTeachers.find(t=>t.email===email) || {};
+    const extras = (tdoc.extraRoles||[]).filter(r=>r!==newRole);
+    await setDoc(doc(db,"teachers",email), {role:newRole, extraRoles:extras}, {merge:true});
     logActivity("teacher_role_changed", `Set ${email}'s role to ${ROLE_LABEL[newRole]}`, email);
     let msg = `Role updated to ${ROLE_LABEL[newRole]}`;
     // Real bug fixed Oct 2026: moving someone OFF teacher/qb_lead used to
@@ -17937,7 +17916,7 @@ async function setTeacherRole(email, newRole, selectEl){
     // that slipped through before this fix existed). `alsoExclude=email`
     // since the just-written role may not have reached the live
     // `allTeachers` snapshot yet -- can't rely on the role filter alone.
-    if(newRole!=="teacher" && newRole!=="qb_lead"){
+    if(!isAuthorRole({role:newRole, extraRoles:extras})){
       const theirPending = questions.filter(q=>q.peerReview?.outcome==="pending" && q.peerReview.reviewerEmail===email);
       if(theirPending.length>0){
         const {fixed, skipped} = await reassignBrokenReviews(theirPending, email);
