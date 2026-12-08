@@ -8337,6 +8337,13 @@ function renderDashPrecontest(body){
 // Split students between coordinators. Contiguous blocks keep each city
 // with one person where possible; "by city"/"by category" hand whole groups
 // to whoever has the fewest so far.
+const COORD_GROUP_MODES = {city:"City", district:"District", center:"Test centre", category:"Category"};
+function coordGroupKey(s, mode){
+  if(mode==="district") return s.district || s.city || "(no district)";
+  if(mode==="city") return s.city || s.district || "(no city)";
+  if(mode==="center") return s.center || s.testCity || "(no centre)";
+  return s.category || "(no category)";
+}
 function planCoordSplit(students, coordEmails, mode, existingLoad){
   const load = Object.fromEntries(coordEmails.map(e=>[e, existingLoad?.[e]||0]));
   const out = new Map();
@@ -8350,7 +8357,7 @@ function planCoordSplit(students, coordEmails, mode, existingLoad){
     sorted.slice(i).forEach(s=>{ const e = least(); out.set(s.formB, e); load[e]++; });
     return out;
   }
-  const key = s=>mode==="city" ? (s.city||s.district||"(no city)") : (s.category||"(no category)");
+  const key = s=>coordGroupKey(s, mode);
   const groups = {}; students.forEach(s=>{ (groups[key(s)] = groups[key(s)] || []).push(s); });
   Object.values(groups).sort((a,b)=>b.length-a.length).forEach(g=>{ const e = least(); g.forEach(s=>out.set(s.formB, e)); load[e] += g.length; });
   return out;
@@ -8362,15 +8369,29 @@ function openCoordAssignDialog(){
   const all = (studentsCache||[]);
   const centers = Array.from(new Set(all.map(s=>s.center).filter(Boolean))).sort();
   const levels = Array.from(new Set(all.map(s=>s.category).filter(Boolean))).sort((a,b)=>LEVELS.indexOf(a)-LEVELS.indexOf(b));
-  const st = {coords:new Set(coords.map(t=>t.email)), level:cdLevel||"", center:"", onlyNew:true, mode:"even"};
+  const st = {coords:new Set(coords.map(t=>t.email)), level:cdLevel||"", center:"", onlyNew:true, mode:"even", groupPick:{}};
   const draw = ()=>{
     const pool = all.filter(s=>(!st.level || s.category===st.level) && (!st.center || s.center===st.center));
     const assigned = new Set([...cdContacts.values()].filter(c=>c.coordinatorEmail).map(c=>c.formB));
     const todo = st.onlyNew ? pool.filter(s=>!assigned.has(s.formB)) : pool;
     const emails = [...st.coords];
     const load = {}; if(st.onlyNew) [...cdContacts.values()].forEach(c=>{ if(emails.includes(c.coordinatorEmail)) load[c.coordinatorEmail] = (load[c.coordinatorEmail]||0)+1; });
-    const plan = emails.length ? planCoordSplit(todo, emails, st.mode, load) : new Map();
-    const per = {}; plan.forEach(e=>{ per[e] = (per[e]||0)+1; });
+    // By city / district / centre / category: the admin picks the coordinator
+    // for each group; groups not picked yet are suggested (fewest students first).
+    const grouped = COORD_GROUP_MODES[st.mode];
+    const groups = {};
+    if(grouped) todo.forEach(s=>{ const k = coordGroupKey(s, st.mode); (groups[k] = groups[k] || []).push(s); });
+    if(grouped){
+      Object.keys(st.groupPick).forEach(k=>{ if(!emails.includes(st.groupPick[k])) delete st.groupPick[k]; });
+      const gl = {...load}; emails.forEach(e=>{ gl[e] = gl[e]||0; });
+      Object.entries(groups).forEach(([k,arr])=>{ if(st.groupPick[k]) gl[st.groupPick[k]] += arr.length; });
+      Object.entries(groups).filter(([k])=>!st.groupPick[k]).sort((a,b)=>b[1].length-a[1].length).forEach(([k,arr])=>{
+        const e = emails.slice().sort((a,b)=>gl[a]-gl[b] || a.localeCompare(b))[0]; if(e){ st.groupPick[k] = e; gl[e] += arr.length; } });
+    }
+    const plan = !emails.length ? new Map() : grouped
+      ? new Map(todo.map(s=>[s.formB, st.groupPick[coordGroupKey(s, st.mode)]]))
+      : planCoordSplit(todo, emails, st.mode, load);
+    const per = {}; plan.forEach(e=>{ if(e) per[e] = (per[e]||0)+1; });
     root.innerHTML = `<div class="overlay" style="z-index:220;"><div class="gate-card" style="width:min(560px,95vw); text-align:left; max-height:90vh; overflow:auto;">
       <h2 style="margin-top:0; font-size:16px;">Assign students to coordinators — ${escapeHtml(cdGroup)}</h2>
       <div class="field"><label>Coordinators</label>${coords.map(t=>`<label style="display:flex; gap:6px; align-items:center; font-size:13px;"><input type="checkbox" data-ca-coord="${escapeHtml(t.email)}" ${st.coords.has(t.email)?"checked":""} /> ${escapeHtml(t.name||t.email)} <span class="hint">${per[t.email]?`gets ${per[t.email]}`:""}${load[t.email]?` · already has ${load[t.email]}`:""}</span></label>`).join("")}</div>
@@ -8380,8 +8401,14 @@ function openCoordAssignDialog(){
       </div>
       <div class="field"><label>How to split</label><select id="ca-mode">
         <option value="even" ${st.mode==="even"?"selected":""}>Evenly (students of one city kept together where possible)</option>
-        <option value="city" ${st.mode==="city"?"selected":""}>By city — each city to one coordinator</option>
-        <option value="category" ${st.mode==="category"?"selected":""}>By category — each category to one coordinator</option></select></div>
+        <option value="district" ${st.mode==="district"?"selected":""}>By district — you choose a coordinator for each district</option>
+        <option value="city" ${st.mode==="city"?"selected":""}>By city — you choose a coordinator for each city</option>
+        <option value="center" ${st.mode==="center"?"selected":""}>By test centre — you choose a coordinator for each centre</option>
+        <option value="category" ${st.mode==="category"?"selected":""}>By category — you choose a coordinator for each category</option></select></div>
+      ${grouped && emails.length ? `<div class="field"><label>${COORD_GROUP_MODES[st.mode]}: who calls whom <button type="button" class="link-btn" id="ca-resuggest" style="margin-left:6px;">↻ suggest again</button></label>
+        <div class="table-wrap" style="max-height:260px; overflow:auto;"><table class="data cd-table"><thead><tr><th>${COORD_GROUP_MODES[st.mode]}</th><th>Students</th><th>Coordinator</th></tr></thead><tbody>
+        ${Object.entries(groups).sort((a,b)=>b[1].length-a[1].length || a[0].localeCompare(b[0])).map(([k,arr])=>`<tr><td>${escapeHtml(k)}</td><td class="mono">${arr.length}</td><td><select data-ca-group="${escapeHtml(k)}">${emails.map(em=>`<option value="${escapeHtml(em)}" ${st.groupPick[k]===em?"selected":""}>${escapeHtml(allTeachers.find(t=>t.email===em)?.name||em)}</option>`).join("")}</select></td></tr>`).join("")}
+        </tbody></table></div></div>` : ""}
       <label style="display:flex; gap:6px; align-items:center; font-size:13px;"><input type="checkbox" id="ca-onlynew" ${st.onlyNew?"checked":""} /> Only students not yet assigned (untick to re-split everyone — calls and statuses are kept)</label>
       <p class="hint">${todo.length} student(s) will be assigned. Their contact details (phone, WhatsApp, city, category, school) are copied to the calling list; scores are never shared with coordinators.</p>
       <div style="display:flex; gap:8px; margin-top:10px;"><button class="btn ghost" id="ca-cancel">Cancel</button><button class="btn primary" id="ca-go" ${todo.length&&emails.length?"":"disabled"}>Assign ${todo.length}</button></div>
@@ -8389,7 +8416,9 @@ function openCoordAssignDialog(){
     root.querySelectorAll("[data-ca-coord]").forEach(b=>b.addEventListener("change", ()=>{ b.checked ? st.coords.add(b.dataset.caCoord) : st.coords.delete(b.dataset.caCoord); draw(); }));
     document.getElementById("ca-level").addEventListener("change", e=>{ st.level = e.target.value; draw(); });
     document.getElementById("ca-center").addEventListener("change", e=>{ st.center = e.target.value; draw(); });
-    document.getElementById("ca-mode").addEventListener("change", e=>{ st.mode = e.target.value; draw(); });
+    document.getElementById("ca-mode").addEventListener("change", e=>{ st.mode = e.target.value; st.groupPick = {}; draw(); });
+    root.querySelectorAll("[data-ca-group]").forEach(sel=>sel.addEventListener("change", ()=>{ st.groupPick[sel.dataset.caGroup] = sel.value; draw(); }));
+    document.getElementById("ca-resuggest")?.addEventListener("click", ()=>{ st.groupPick = {}; draw(); });
     document.getElementById("ca-onlynew").addEventListener("change", e=>{ st.onlyNew = e.target.checked; draw(); });
     document.getElementById("ca-cancel").addEventListener("click", ()=>{ root.innerHTML = ""; });
     document.getElementById("ca-go").addEventListener("click", async e=>{
