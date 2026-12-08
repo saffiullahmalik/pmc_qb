@@ -17614,7 +17614,7 @@ function renderAdmin(){
       </div>
       <div class="field" style="margin:0; min-width:120px;">
         <label>Role</label>
-        <select id="new-teacher-role"><option value="teacher">Teacher</option><option value="qb_lead">QB Lead</option><option value="admin">Admin</option><option value="external_reviewer">External Reviewer</option><option value="uploader">Uploader</option><option value="automation">Automation (service account)</option><option value="student_reviewer">Student Reviewer (reviews students only)</option><option value="invigilator">Invigilator (enters paper responses only)</option><option value="contest_manager">Contest Manager (contests &amp; results, no authoring)</option></select>
+        <select id="new-teacher-role">${Object.keys(ROLE_LABEL).map(r=>`<option value="${r}">${escapeHtml(ROLE_LABEL[r])}${ROLE_HELP[r]?` — ${escapeHtml(ROLE_HELP[r])}`:""}</option>`).join("")}</select>
       </div>
       <button class="btn primary" id="add-teacher-btn">Create account</button>
     </div>
