@@ -70,6 +70,13 @@ service cloud.firestore {
       return isSignedIn() &&
         get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role == "response_reviewer";
     }
+    // Contest Registration Manager (Dec 2026): works the registration desk --
+    // reads student profiles/photos and the round lists, captures photos,
+    // records document checks and gives roll numbers. Nothing else.
+    function isRegistrationManager() {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role == "registration_manager";
+    }
 
     // Two ways to be a student reviewer: the `isStudentReviewer` boolean
     // (Oct 2026) for a teacher/qb_lead/admin who ALSO reviews students --
@@ -95,7 +102,7 @@ service cloud.firestore {
       allow read: if isTeacher();
       allow create, update: if isAdmin() &&
         email == email.lower() &&
-        request.resource.data.role in ["teacher", "qb_lead", "admin", "external_reviewer", "uploader", "automation", "student_reviewer", "invigilator", "contest_manager", "response_reviewer"];
+        request.resource.data.role in ["teacher", "qb_lead", "admin", "external_reviewer", "uploader", "automation", "student_reviewer", "invigilator", "contest_manager", "response_reviewer", "registration_manager"];
       allow delete: if isAdmin();
     }
 
@@ -149,7 +156,7 @@ service cloud.firestore {
     match /settings/{id} {
       allow read: if isTeacher();
       // studentSummary_<round>: one small summary per round's student list.
-      allow write: if isAdmin() || (isContestManager() && (id == "integrityThresholds" || id == "studentSummary" || id.matches("studentSummary_.*")));
+      allow write: if isAdmin() || (isContestManager() && (id == "integrityThresholds" || id == "studentSummary" || id == "profilesMeta" || id.matches("studentSummary_.*")));
     }
 
     // Student lists for physical rounds (Dec 2026), one per round: doc id
@@ -157,8 +164,38 @@ service cloud.firestore {
     // students; only admins and contest managers import or change it.
     match /students/{formB} {
       // Phone numbers live here, so only the roles that need the list read it.
-      allow read: if canManageContests() || isInvigilator();
+      allow read: if canManageContests() || isInvigilator() || isRegistrationManager();
       allow write: if canManageContests();
+      // The registration desk records checks and roll numbers, and may
+      // enrol a walk-in student.
+      allow create: if isRegistrationManager() && request.resource.data.walkIn == true;
+      allow update: if isRegistrationManager() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["registration", "regHistory", "rollNo", "updatedAt"]);
+    }
+
+    // Master student profiles (Dec 2026), independent of contests: bio
+    // only. studentPhotos holds each photo separately so lists stay light.
+    match /studentProfiles/{formB} {
+      allow read: if canManageContests() || isInvigilator() || isRegistrationManager();
+      allow write: if canManageContests();
+      allow create: if isRegistrationManager() && request.resource.data.walkIn == true;
+      allow update: if isRegistrationManager() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["hasPhoto", "photoUpdatedAt", "photoSource", "updatedAt", "updatedBy"]);
+    }
+    match /studentPhotos/{formB} {
+      allow read: if canManageContests() || isRegistrationManager();
+      allow write: if canManageContests() || isRegistrationManager();
+    }
+    // One roll-number counter per round, used in a transaction by the desk.
+    match /rollCounters/{roster} {
+      allow read, write: if canManageContests() || isRegistrationManager();
+    }
+    // Append-only audit trail of profile changes, photos, enrolments and
+    // every registration-desk action.
+    match /studentAudit/{id} {
+      allow read: if canManageContests();
+      allow create: if (canManageContests() || isRegistrationManager()) && request.resource.data.by.lower() == request.auth.token.email.lower();
+      allow update, delete: if false;
     }
 
     // Per-round result settings for the Contest Dashboard (merit basis,
