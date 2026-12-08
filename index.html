@@ -8946,36 +8946,59 @@ function renderContestDashboard(){
   document.getElementById("cd-edit-event")?.addEventListener("click", ()=>openEventDialog(eventFor(cdGroup)));
   if(cdGroup) loadAndRenderDashboard();
 }
-async function loadAndRenderDashboard(){
-  const body = document.getElementById("cd-body");
-  if(!body) return;
-  const want = cdGroup;
-  if(!studentsCache || studentsCacheFor!==roundSlug(want) || cdSubsFor!==want){
-    body.innerHTML = loadingState("Loading results…");
-    try{
-      await loadStudents(want);
-      if(cdSubsFor!==want){
-        stopCdSubs(); cdSubsFor = want; cdSubsMap = new Map(); cdSubs = [];
-        const ids = contests.filter(c=>paperRoundGroup(c)===want).map(c=>c.id);
-        let pending = Math.ceil(ids.length/30);
-        await new Promise(resolve=>{
-          if(!pending){ resolve(); return; }
-          for(let i=0; i<ids.length; i+=30){
-            let first = true;
-            cdUnsubs.push(onSnapshot(query(collection(db,"examSubmissions"), where("contestId","in",ids.slice(i,i+30))), snap=>{
-              snap.docChanges().forEach(ch=>{ if(ch.type==="removed") cdSubsMap.delete(ch.doc.id); else cdSubsMap.set(ch.doc.id, {id:ch.doc.id, ...ch.doc.data()}); });
-              cdSubs = [...cdSubsMap.values()];
-              if(first){ first = false; if(--pending===0) resolve(); }
-              else if(currentTab==="dashboard" && cdGroup===want) cdScheduleRender();
-            }, err=>{ console.error(err); if(first){ first = false; if(--pending===0) resolve(); } }));
-          }
-        });
-        const snap = await getDoc(doc(db,"resultSettings",roundSlug(want)));
-        cdSettings = snap.exists() ? snap.data() : {...DEFAULT_RESULT_SETTINGS};
+// One load per round at a time (Dec 2026, real report: the dashboard stuck on
+// "Loading results…"). Several redraws can arrive while a round is loading
+// (live updates of events, contests, the student list); they used to start
+// overlapping loads, and with a slow connection the copy left on screen could
+// wait forever. Now they all wait for the same load, nothing waits longer than
+// 20 s, and an error is shown instead of an endless spinner.
+let cdLoadPromise = null, cdLoadFor = null, cdLoadSlow = false;
+function withLimit(p, ms){ return Promise.race([p, new Promise(res=>setTimeout(()=>res("__timeout__"), ms))]); }
+async function loadDashboardData(want){
+  cdLoadSlow = false;
+  const r1 = await withLimit(loadStudents(want), 20000);
+  if(r1==="__timeout__"){ cdLoadSlow = true; }
+  if(cdSubsFor!==want){
+    stopCdSubs(); cdSubsFor = want; cdSubsMap = new Map(); cdSubs = [];
+    const ids = contests.filter(c=>paperRoundGroup(c)===want).map(c=>c.id);
+    let pending = Math.ceil(ids.length/30);
+    const ready = new Promise(resolve=>{
+      if(!pending){ resolve(); return; }
+      for(let i=0; i<ids.length; i+=30){
+        let first = true;
+        cdUnsubs.push(onSnapshot(query(collection(db,"examSubmissions"), where("contestId","in",ids.slice(i,i+30))), snap=>{
+          snap.docChanges().forEach(ch=>{ if(ch.type==="removed") cdSubsMap.delete(ch.doc.id); else cdSubsMap.set(ch.doc.id, {id:ch.doc.id, ...ch.doc.data()}); });
+          cdSubs = [...cdSubsMap.values()];
+          if(first){ first = false; if(--pending===0) resolve(); }
+          else if(currentTab==="dashboard" && cdGroup===want) cdScheduleRender();
+        }, err=>{ console.error(err); if(first){ first = false; if(--pending===0) resolve(); } }));
       }
+    });
+    if(await withLimit(ready, 20000)==="__timeout__") cdLoadSlow = true;
+    try{
+      const snap = await withLimit(getDoc(doc(db,"resultSettings",roundSlug(want))), 15000);
+      cdSettings = (snap && snap!=="__timeout__" && snap.exists()) ? snap.data() : {...DEFAULT_RESULT_SETTINGS};
+    }catch(e){ console.warn(e); cdSettings = {...DEFAULT_RESULT_SETTINGS}; }
+  }
+}
+async function loadAndRenderDashboard(){
+  if(!document.getElementById("cd-body")) return;
+  const want = cdGroup;
+  if(!studentsCache || studentsCacheFor!==roundSlug(want) || cdSubsFor!==want || cdLoadPromise){
+    const body = document.getElementById("cd-body");
+    body.innerHTML = loadingState("Loading the student list and results…");
+    try{
+      if(!cdLoadPromise || cdLoadFor!==want){
+        cdLoadFor = want;
+        const p = loadDashboardData(want);
+        cdLoadPromise = p;
+        p.finally(()=>{ if(cdLoadPromise===p) cdLoadPromise = null; }).catch(()=>{});
+      }
+      await cdLoadPromise;
     }catch(err){
       console.error(err);
-      body.innerHTML = `<div class="callout warn">Couldn't load results (${escapeHtml(err.code||err.message||"error")}).</div>`;
+      const b = document.getElementById("cd-body");
+      if(b) b.innerHTML = `<div class="callout warn">Couldn't load this round (${escapeHtml(err.code||err.message||"error")}). Click ↻ to try again.</div>`;
       return;
     }
     if(cdGroup!==want || !document.getElementById("cd-body")) return;
@@ -9033,6 +9056,14 @@ function cdProgressTable(title, map, firstCol){
 function renderDashboardBody(){
   const body = document.getElementById("cd-body");
   if(!body) return;
+  try{ renderDashboardBodyInner(body); }
+  catch(err){
+    console.error(err);
+    body.innerHTML = `<div class="callout warn">Something went wrong showing this tab (${escapeHtml(err.message||String(err))}). Click ↻ to reload; if it keeps happening, send this message to the developer.</div>`;
+  }
+  if(cdLoadSlow && document.getElementById("cd-body")) document.getElementById("cd-body").insertAdjacentHTML("afterbegin", `<div class="callout warn" style="margin-bottom:8px;">The connection is slow — some results may still be arriving. Click ↻ to reload.</div>`);
+}
+function renderDashboardBodyInner(body){
   if(cdTab==="precontest") return renderDashPrecontest(body);
   if(cdTab==="registration") return renderDashRegistration(body);
   if(cdTab==="overview") return renderDashOverview(body);
