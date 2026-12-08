@@ -1,4 +1,4 @@
-# Question Bank by SundarSTEM — Project Guide
+# PMC Management (Pakistan Math Contest, a SundarSTEM project) — Project Guide
 
 This is the plain-language guide to how the whole portal works — written for Saffi, teachers, and admins, not for an AI or a developer (that's what `CLAUDE.md` is for). If you want to know "what does this button do" or "why does the app behave this way," this is the file to read.
 

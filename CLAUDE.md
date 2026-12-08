@@ -1,4 +1,6 @@
-# PMC Question Bank — Project Context
+# PMC Management (formerly PMC Question Bank) — Project Context
+
+The portal's visible name is **PMC Management — Pakistan Math Contest, a project of SundarSTEM** (renamed Dec 2026 from "Question Bank by SundarSTEM", since it now runs the whole contest, not just question authoring). Shown in the page title, sidebar brand and sign-in screen. The "Question Bank" tab keeps its name (it is still the question bank). Repo name, URLs, Firebase project id `pmc-qb` and `pmcqb-*` localStorage keys are unchanged on purpose.
 
 Read this before making changes. It's written for Claude Code (or any AI assistant) picking up this project fresh, with no memory of the conversation that built it.
 

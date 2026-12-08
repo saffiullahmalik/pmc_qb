@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Question Bank by SundarSTEM</title>
+<title>PMC Management — Pakistan Math Contest · SundarSTEM</title>
 <script>
   // MathJax v3 does NOT recognize single-$ inline math by default (only
   // \(...\) ) -- every prompt/option/LaTeX-guide in this app tells teachers
@@ -649,8 +649,8 @@
     <div class="brand">
       <img class="mark logo-mark" src="sundarstem_logo.png" alt="SundarSTEM" />
       <div>
-        <div class="name">Question Bank</div>
-        <div class="sub">by SundarSTEM &middot; PMC 4&ndash;7</div>
+        <div class="name">PMC Management</div>
+        <div class="sub">Pakistan Math Contest &middot; a SundarSTEM project</div>
       </div>
     </div>
     <div class="nav" id="nav">
@@ -723,7 +723,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
 
 /* ---------------------------------------------------------------
-   Question Bank by SundarSTEM — GitHub Pages + Firebase edition.
+   PMC Management (Pakistan Math Contest, a SundarSTEM project) — GitHub Pages + Firebase edition.
    Auth: email + password (Firebase Auth). Accounts are created only
    by an admin, from the Admin tab — there is no self-service sign-up.
    Access control: a viewer must have a document in the `teachers`
@@ -1679,7 +1679,8 @@ function renderSignedOut(){
     <div class="gate">
       <div class="gate-card">
         <img class="mark logo-mark" src="sundarstem_logo.png" alt="SundarSTEM" />
-        <h2>Question Bank by SundarSTEM</h2>
+        <h2>PMC Management</h2>
+        <p style="margin-top:-4px; color:var(--ink-dim);">Pakistan Math Contest &middot; a project of SundarSTEM</p>
         <p>Sign in with the email and password your admin gave you.</p>
         <div style="text-align:left;">
           <div class="field"><label>Email</label><input type="email" id="login-email" autocomplete="username" /></div>
@@ -1687,7 +1688,7 @@ function renderSignedOut(){
         </div>
         <button class="btn primary" id="login-btn" style="width:100%; justify-content:center;"><span id="login-btn-label">Sign in</span></button>
         <button class="btn ghost" id="forgot-btn" style="width:100%; justify-content:center; margin-top:6px;">Forgot password?</button>
-        <p class="note">Access is limited to teachers your admin has created an account for. There is no self sign-up — ask your admin if you don't have credentials.</p>
+        <p class="note">Access is limited to staff your admin has created an account for. There is no self sign-up — ask your admin if you don't have credentials.</p>
       </div>
     </div>`;
   const emailEl = document.getElementById("login-email");
