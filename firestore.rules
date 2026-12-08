@@ -56,9 +56,15 @@ service cloud.firestore {
       return isSignedIn() &&
         get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role == "contest_manager";
     }
+    // A contest-day duty is held if it's the person's main role OR one of
+    // their extraRoles (Dec 2026: one person can do several duties).
+    function hasStaffRole(r) {
+      return isSignedIn() && (
+        get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role == r ||
+        r in get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.get("extraRoles", []));
+    }
     function isInvigilator() {
-      return isSignedIn() &&
-        get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role == "invigilator";
+      return hasStaffRole("invigilator");
     }
     function canManageContests() {
       return isAdmin() || isContestManager();
@@ -67,8 +73,7 @@ service cloud.firestore {
     // an invigilator entered and marks the entry OK or "needs fixing". Can
     // read results and scanned copies; can change ONLY the verify fields.
     function isResponseReviewer() {
-      return isSignedIn() &&
-        get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role == "response_reviewer";
+      return hasStaffRole("response_reviewer");
     }
     // Contest Registration Manager (Dec 2026): works the registration desk --
     // reads student profiles/photos and the round lists, captures photos,
@@ -77,12 +82,10 @@ service cloud.firestore {
     // records attendance, accommodation and guests -- only on the
     // contactList docs assigned to them. Never reads scores.
     function isEventCoordinator() {
-      return isSignedIn() &&
-        get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role == "event_coordinator";
+      return hasStaffRole("event_coordinator");
     }
     function isRegistrationManager() {
-      return isSignedIn() &&
-        get(/databases/$(database)/documents/teachers/$(request.auth.token.email)).data.role == "registration_manager";
+      return hasStaffRole("registration_manager");
     }
 
     // Two ways to be a student reviewer: the `isStudentReviewer` boolean

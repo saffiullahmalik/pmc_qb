@@ -183,6 +183,8 @@
   .pill.role-contest_manager{ background:var(--blue-soft); color:var(--blue); }
   .pill.role-response_reviewer{ background:var(--accent-soft); color:var(--accent); }
   .pill.role-registration_manager{ background:var(--accent-soft); color:var(--accent); }
+  .duty-cell{ white-space:nowrap; font-size:12px; }
+  .duty-cell label{ display:flex; gap:4px; align-items:center; }
   .pill.role-event_coordinator{ background:var(--violet-soft); color:var(--violet); }
   .ct-drawer{ width:min(560px,100vw); }
   .ct-contact{ display:flex; gap:8px; flex-wrap:wrap; margin:6px 0 10px; }
@@ -1371,6 +1373,17 @@ let isStudentReviewerOnlyUser = false;
 let isInvigilatorUser = false;
 let isResponseReviewerUser = false;   // Dec 2026: checks entered answers against scanned copies
 let isRegistrationManagerUser = false; // Dec 2026: Contest Registration Manager, only the Registration Desk
+// Contest-day staff duties (Dec 2026, real request: "one person can be
+// response entry, reg desk and pre-contest at the same time ... roles can be
+// increased or decreased from admin end"). A person's main `role` plus any
+// `extraRoles` (teachers/{email}.extraRoles, staff duties only) are all
+// held at once. Someone whose MAIN role is a staff duty sees only the tabs
+// of the duties they hold; anyone else keeps their normal tabs and gains
+// the duty tabs.
+const STAFF_ROLE_TAB = {event_coordinator:"coord", registration_manager:"regdesk", invigilator:"responses", response_reviewer:"verify"};
+const STAFF_ROLE_SHORT = {event_coordinator:"Calls (pre-contest)", registration_manager:"Registration desk", invigilator:"Response entry", response_reviewer:"Response review"};
+let staffOnlyUser = false, staffTabs = [];
+function rolesOf(t){ return new Set([t?.role, ...(Array.isArray(t?.extraRoles) ? t.extraRoles.filter(r=>STAFF_ROLE_TAB[r]) : [])].filter(Boolean)); }
 let isContestManagerUser = false;
 let canManageContests = false;
 const CONTEST_MANAGER_HIDDEN_TABS = ["bank","activity","workload","curriculum","admin"];
@@ -1773,10 +1786,13 @@ async function checkTeacherStatus(){
       // the same way isUploaderUser restricts an uploader to just Upload).
       isStudentReviewerUser = snap.data().isStudentReviewer === true || snap.data().role === "student_reviewer";
       isStudentReviewerOnlyUser = snap.data().role === "student_reviewer";
-      isInvigilatorUser = snap.data().role === "invigilator";
-      isResponseReviewerUser = snap.data().role === "response_reviewer";
-      isRegistrationManagerUser = snap.data().role === "registration_manager";
-      isEventCoordinatorUser = snap.data().role === "event_coordinator";
+      const myRoles = rolesOf(snap.data());
+      isInvigilatorUser = myRoles.has("invigilator");
+      isResponseReviewerUser = myRoles.has("response_reviewer");
+      isRegistrationManagerUser = myRoles.has("registration_manager");
+      isEventCoordinatorUser = myRoles.has("event_coordinator");
+      staffOnlyUser = !!STAFF_ROLE_TAB[snap.data().role];
+      staffTabs = Object.keys(STAFF_ROLE_TAB).filter(r=>myRoles.has(r)).map(r=>STAFF_ROLE_TAB[r]);
       isContestManagerUser = snap.data().role === "contest_manager";
       canManageContests = isAdminUser || isContestManagerUser;
       document.querySelectorAll('[data-tab="admin"]').forEach(b=>b.hidden = !isAdminUser);
@@ -1834,31 +1850,19 @@ async function checkTeacherStatus(){
           document.querySelectorAll(`[data-tab="${t}"]`).forEach(b=>b.hidden = true);
         });
       }
-      if(isInvigilatorUser){
-        // An invigilator only enters paper responses -- every other tab hidden.
-        document.querySelectorAll("[data-tab]").forEach(b=>{ if(b.dataset.tab!=="responses") b.hidden = true; });
-      }
-      if(isResponseReviewerUser){
-        // A response reviewer only checks entries against scanned sheets.
-        document.querySelectorAll("[data-tab]").forEach(b=>{ if(b.dataset.tab!=="verify") b.hidden = true; });
-      }
-      if(isRegistrationManagerUser){
-        // A registration manager only works the Registration Desk.
-        document.querySelectorAll("[data-tab]").forEach(b=>{ if(b.dataset.tab!=="regdesk") b.hidden = true; });
-      }
-      // An event coordinator only calls students (Calls & Attendance).
+      // Calls & Attendance is only for event coordinators (main or extra duty).
       document.querySelectorAll('[data-tab="coord"]').forEach(b=>b.hidden = !isEventCoordinatorUser);
-      if(isEventCoordinatorUser) document.querySelectorAll("[data-tab]").forEach(b=>{ if(b.dataset.tab!=="coord") b.hidden = true; });
+      // Contest-day staff (main role invigilator / response reviewer /
+      // registration desk / coordinator) see only the tabs of the duties
+      // they hold -- one or several.
+      if(staffOnlyUser) document.querySelectorAll("[data-tab]").forEach(b=>{ b.hidden = !staffTabs.includes(b.dataset.tab); });
       if(isContestManagerUser){
         CONTEST_MANAGER_HIDDEN_TABS.forEach(t=>document.querySelectorAll(`[data-tab="${t}"]`).forEach(b=>b.hidden = true));
         if(!isStudentReviewerUser) document.querySelectorAll('[data-tab="reviewstudents"]').forEach(b=>b.hidden = true);
       }
       if(isUploaderUser) currentTab = "quilgo";
       if(isStudentReviewerOnlyUser) currentTab = "reviewstudents";
-      if(isInvigilatorUser) currentTab = "responses";
-      if(isResponseReviewerUser) currentTab = "verify";
-      if(isRegistrationManagerUser) currentTab = "regdesk";
-      if(isEventCoordinatorUser) currentTab = "coord";
+      if(staffOnlyUser && !staffTabs.includes(currentTab)) currentTab = staffTabs[0];
       if(isContestManagerUser && (CONTEST_MANAGER_HIDDEN_TABS.includes(currentTab) || (currentTab==="reviewstudents" && !isStudentReviewerUser))) currentTab = "dashboard";
       // The nav's "active" highlight is hardcoded onto the Bank button in
       // the static HTML skeleton -- harmless when currentTab really does
@@ -2001,8 +2005,13 @@ const LOADING_GATED_TABS = ["responses","verify","dashboard","postproc","reviews
 let sessionsLoadedOnce = false;
 function startDataSubscriptions(){
   sessionsLoadedOnce = false;
-  if(isEventCoordinatorUser){ dataReady = {questions:true, contests:true, assignments:true}; return; }
-  if(isInvigilatorUser || isResponseReviewerUser || isRegistrationManagerUser){ startLeanSubscriptions(); return; }
+  if(staffOnlyUser){
+    // Contest-day staff: only the physical papers and their questions (and a
+    // coordinator-only login needs nothing at all -- Calls loads its own list).
+    if(isInvigilatorUser || isResponseReviewerUser || isRegistrationManagerUser) startLeanSubscriptions();
+    else dataReady = {questions:true, contests:true, assignments:true};
+    return;
+  }
   const qy = query(collection(db,"questions"), orderBy("createdAt","desc"), limit(5000));
   unsubQuestions = onSnapshot(qy, snap=>{
     questions = snap.docs.map(d=>({id:d.id, ...d.data()}));
@@ -2092,10 +2101,7 @@ function startDataSubscriptions(){
 function enforceTabForRole(){
   if(isUploaderUser && currentTab!=="quilgo") currentTab = "quilgo";
   else if(isStudentReviewerOnlyUser && currentTab!=="reviewstudents") currentTab = "reviewstudents";
-  else if(isInvigilatorUser && currentTab!=="responses") currentTab = "responses";
-  else if(isResponseReviewerUser && currentTab!=="verify") currentTab = "verify";
-  else if(isRegistrationManagerUser && currentTab!=="regdesk") currentTab = "regdesk";
-  else if(isEventCoordinatorUser && currentTab!=="coord") currentTab = "coord";
+  else if(staffOnlyUser && !staffTabs.includes(currentTab)) currentTab = staffTabs[0];
   else if(isContestManagerUser && (CONTEST_MANAGER_HIDDEN_TABS.includes(currentTab) || (currentTab==="reviewstudents" && !isStudentReviewerUser))) currentTab = "dashboard";
   // Response Entry / Contest Dashboard are only for the roles that hold them.
   if(currentTab==="responses" && !(canManageContests || isInvigilatorUser)) currentTab = "bank";
@@ -2137,7 +2143,7 @@ function renderTab(){
 function renderGamifyBar(){
   const bar = document.getElementById("gamify-bar");
   if(!bar) return;
-  if(!isTeacherApproved || !currentUser || isExternalReviewerUser || isUploaderUser || isStudentReviewerOnlyUser || isInvigilatorUser || isResponseReviewerUser || isRegistrationManagerUser || isEventCoordinatorUser || isContestManagerUser){ bar.innerHTML = ""; return; }
+  if(!isTeacherApproved || !currentUser || isExternalReviewerUser || isUploaderUser || isStudentReviewerOnlyUser || staffOnlyUser || isContestManagerUser){ bar.innerHTML = ""; return; }
   const streak = computeStreak(currentUser.email);
   const today = countTodayCreated(currentUser.email);
   const week = countThisWeek(currentUser.email);
@@ -13345,7 +13351,7 @@ const IQ_PROMPTS = {
 // Read live from allTeachers so a change takes effect without signing out.
 function canUseIqGenerator(){
   if(isAdminUser) return true;
-  if(isExternalReviewerUser || isUploaderUser || isInvigilatorUser || isResponseReviewerUser || isRegistrationManagerUser || isContestManagerUser || isStudentReviewerOnlyUser) return false;
+  if(isExternalReviewerUser || isUploaderUser || staffOnlyUser || isContestManagerUser || isStudentReviewerOnlyUser) return false;
   return !!allTeachers.find(t=>t.email===currentUser?.email)?.canUseIqGenerator;
 }
 let iqGenSettings = null;
@@ -17502,7 +17508,7 @@ function renderAdmin(){
     <details class="records-details" open style="margin-top:12px;">
       <summary class="section-label" style="cursor:pointer; display:inline-block; margin-top:0;">Teacher accounts</summary>
       <div class="table-wrap"><table class="data">
-        <thead><tr><th>Name</th><th>Email</th><th>Role</th><th title="Independent of role -- can be ticked on any account">Student reviewer</th><th title="Blocks them from starting a NEW question (editing existing drafts still works) regardless of their review backlog">Paused</th><th title="Can use the ⚡ IQ generator on the Question Bank tab (admins always can)">IQ generator</th><th>Added</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>Email</th><th>Role</th><th title="Contest-day duties held at the same time as the role -- tick as many as needed">Contest-day duties</th><th title="Independent of role -- can be ticked on any account">Student reviewer</th><th title="Blocks them from starting a NEW question (editing existing drafts still works) regardless of their review backlog">Paused</th><th title="Can use the ⚡ IQ generator on the Question Bank tab (admins always can)">IQ generator</th><th>Added</th><th></th></tr></thead>
         <tbody id="teachers-tbody"><tr><td colspan="7" class="hint" style="padding:14px;">Loading…</td></tr></tbody>
       </table></div>
     </details>
@@ -17775,13 +17781,14 @@ function renderTeachersTable(list){
   allTeachers = list;
   const tbody = document.getElementById("teachers-tbody");
   if(!tbody) return;
-  if(list.length===0){ tbody.innerHTML = `<tr><td colspan="8" class="hint" style="padding:14px;">No teachers added yet.</td></tr>`; return; }
+  if(list.length===0){ tbody.innerHTML = `<tr><td colspan="9" class="hint" style="padding:14px;">No teachers added yet.</td></tr>`; return; }
   list.sort((a,b)=> a.email.localeCompare(b.email));
   tbody.innerHTML = list.map(t=>`
     <tr>
       <td data-name-cell>${escapeHtml(t.name||"—")} <button type="button" class="link-btn" data-edit-name="${escapeHtml(t.email)}" title="Edit name" style="margin-left:2px;">✎</button></td>
       <td>${escapeHtml(t.email)}</td>
       <td><span class="pill role-${t.role}">${ROLE_LABEL[t.role]||t.role}</span></td>
+      <td class="duty-cell">${Object.keys(STAFF_ROLE_TAB).map(r=>{ const main = t.role===r, on = main || (t.extraRoles||[]).includes(r); return `<label title="${main?"This is their main role":"Also does this on contest day"}"><input type="checkbox" data-toggle-duty="${escapeHtml(t.email)}|${r}" ${on?"checked":""} ${main?"disabled":""} /> ${STAFF_ROLE_SHORT[r]}</label>`; }).join("")}</td>
       <td><input type="checkbox" data-toggle-reviewer="${escapeHtml(t.email)}" ${t.isStudentReviewer?"checked":""} title="Can also review student submissions for integrity, regardless of their role above" /></td>
       <td><input type="checkbox" data-toggle-paused="${escapeHtml(t.email)}" ${t.questionMakingPaused?"checked":""} title="Pause new question creation for this account" /></td>
       <td><input type="checkbox" data-toggle-iqgen="${escapeHtml(t.email)}" ${t.canUseIqGenerator||t.role==="admin"?"checked":""} ${t.role==="admin"?"disabled":""} title="${t.role==="admin"?"Admins can always use the IQ generator":"Allow this person to generate IQ questions"}" /></td>
@@ -17821,6 +17828,15 @@ function renderTeachersTable(list){
   // IQ generator access (Dec 2026): an admin decides who may generate IQ
   // questions; the work itself is then assigned the normal way (an IQ
   // chapter quota in the Assignment tab).
+  // Contest-day duties: extra staff roles held alongside the main role.
+  tbody.querySelectorAll("[data-toggle-duty]").forEach(cb=>cb.addEventListener("change", async ()=>{
+    const [email, r] = cb.dataset.toggleDuty.split("|");
+    try{
+      await updateDoc(doc(db,"teachers",email), {extraRoles: cb.checked ? arrayUnion(r) : arrayRemove(r)});
+      logActivity("teacher_role_changed", `${cb.checked?"Added":"Removed"} contest-day duty "${STAFF_ROLE_SHORT[r]}" for ${email}`, email);
+      toast(`${cb.checked?"Added":"Removed"}: ${STAFF_ROLE_SHORT[r]} — takes effect when they next sign in or reload`);
+    }catch(err){ console.error(err); toast("Couldn't update ("+(err.code||err.message)+")"); cb.checked = !cb.checked; }
+  }));
   tbody.querySelectorAll("[data-toggle-iqgen]").forEach(cb=>cb.addEventListener("change", async ()=>{
     const email = cb.dataset.toggleIqgen;
     try{
