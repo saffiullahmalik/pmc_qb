@@ -255,3 +255,9 @@ This whole app is one file, `index.html`, with no build step — anyone with rep
 - **Which paper a student sits**: the paper of their category in that round. To give a student another paper, change their category; to take them out, open them and click "Remove from this round".
 - **Contest Dashboard -> Students** shows each category's paper (or that one is missing) and has a 🖨 button on every student to print just their QR response sheet (handy to test scanning).
 - **Coordinators** now see the student's district on each card instead of the city.
+
+## Bubble sheet, camera and the centre package (Dec 2026)
+
+- **Bubble sheets** are darker and roomier (bigger bubbles, more space, black outlines, bigger corner squares). Sheets printed before this change must be printed again.
+- **Camera** captures only when the whole sheet is in view; otherwise it tells you to move back or closer.
+- **Centre package** (Contest Dashboard -> 📦 Centre package): choose a centre (and day) and print, sorted by roll number: admit slips (8 per page), exam hall attendance sheets, chair roll-number labels (24 per page) and the QR response sheets with spares.

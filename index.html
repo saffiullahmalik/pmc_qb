@@ -651,6 +651,36 @@
     .vf-split #vf-fix{ max-height:none; overflow:visible; }
   }
   @page rs{ size:A4; margin:0; }
+  .pk-sheet{ position:relative; width:190mm; height:270mm; background:#fff; color:#000; font-family:'Public Sans',sans-serif; font-size:9pt; box-sizing:border-box; }
+  .pk-opt{ display:flex; gap:6px; align-items:center; font-weight:400 !important; font-size:13px; margin:3px 0; }
+  .pk-head{ display:flex; gap:3mm; align-items:center; border-bottom:0.4mm solid #000; padding-bottom:2mm; margin-bottom:2mm; }
+  .pk-head img{ width:12mm; height:12mm; object-fit:contain; }
+  .pk-title{ font-size:15pt; font-weight:800; }
+  .pk-sub{ font-size:9pt; }
+  .pk-hall{ font-size:9.5pt; margin:1mm 0 2mm; }
+  .pk-att{ width:100%; border-collapse:collapse; font-size:9.5pt; }
+  .pk-att th, .pk-att td{ border:0.3mm solid #000; padding:0 1.5mm; height:9.6mm; text-align:left; }
+  .pk-att th{ height:7mm; background:#eee; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  .pk-att td:nth-child(1){ width:7mm; } .pk-att td:nth-child(2){ width:13mm; font-size:11pt; } .pk-att td:nth-child(6){ width:14mm; text-align:center; } .pk-att td:nth-child(7){ width:38mm; }
+  .pk-box{ display:inline-block; width:5mm; height:5mm; border:0.35mm solid #000; }
+  .pk-att-foot{ margin-top:3mm; font-size:9.5pt; }
+  .pk-slips{ display:grid; grid-template-columns:repeat(2, 95mm); grid-template-rows:repeat(4, 67.5mm); }
+  .pk-slip{ border:0.3mm dashed #777; box-sizing:border-box; padding:3mm 3.5mm; display:flex; flex-direction:column; gap:1.5mm; overflow:hidden; }
+  .pk-slip-top{ display:flex; gap:2.5mm; align-items:center; border-bottom:0.3mm solid #000; padding-bottom:1.2mm; font-size:8pt; }
+  .pk-slip-top img{ width:9mm; height:9mm; object-fit:contain; }
+  .pk-slip-top b{ font-size:10pt; letter-spacing:0.3pt; }
+  .pk-slip-body{ display:flex; gap:3mm; flex:1; min-height:0; }
+  .pk-slip-photo{ width:22mm; height:27mm; border:0.3mm solid #000; display:flex; align-items:center; justify-content:center; font-size:7pt; color:#777; flex:none; overflow:hidden; }
+  .pk-slip-photo img{ width:100%; height:100%; object-fit:cover; }
+  .pk-slip-info{ display:flex; flex-direction:column; gap:0.6mm; font-size:8.5pt; min-width:0; }
+  .pk-slip-info > div{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .pk-slip-info span{ display:inline-block; width:15mm; color:#444; font-size:7.5pt; }
+  .pk-slip-roll{ font-size:10pt; margin-bottom:0.5mm; } .pk-slip-roll b{ font-size:20pt; }
+  .pk-slip-foot{ font-size:7.5pt; border-top:0.3mm solid #999; padding-top:1mm; }
+  .pk-labels{ display:grid; grid-template-columns:repeat(3, 1fr); grid-template-rows:repeat(8, 1fr); height:270mm; }
+  .pk-label{ border:0.3mm dashed #777; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+  .pk-label-roll{ font-size:40pt; font-weight:800; line-height:1; }
+  .pk-label-sub{ font-size:9pt; margin-top:1mm; }
   .rs-sheet{ position:relative; width:190mm; height:270mm; background:#fff; color:#000; font-family:'Public Sans',sans-serif; }
   .print-opt-item .k{ font-weight:700; width:20px; height:20px; border-radius:50%; background:#eef1ee; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; font-size:11px; }
   .answer-key-grid{ display:grid; grid-template-columns:repeat(4,1fr); gap:8px; font-size:13.5px; }
@@ -9471,6 +9501,7 @@ function renderContestDashboard(){
         <button class="btn small" id="cd-refresh" title="Reload students and results">↻</button>
         ${canManageContests ? `<button class="btn small" id="cd-new-event">+ New event</button>${eventFor(cdGroup)?`<button class="btn small" id="cd-edit-event" title="Edit this event">✎ Event</button>`:""}` : ""}
         <button class="btn small" id="cd-add-student" ${cdGroup?"":"disabled"}>+ Add student</button>
+        ${canManageContests ? `<button class="btn small" id="cd-package" ${cdGroup?"":"disabled"} title="Admit slips, hall attendance, chair labels and QR response sheets for one centre">📦 Centre package</button>` : ""}
         <button class="btn small primary" id="cd-xlsx" ${cdGroup?"":"disabled"}>⬇ Download${cdLevel?` — ${escapeHtml(cdLevel)}`:""}</button>
       </div>
     </div>
@@ -9487,6 +9518,7 @@ function renderContestDashboard(){
   main.querySelectorAll("[data-cd-tab]").forEach(b=>b.addEventListener("click", ()=>{ cdTab = b.dataset.cdTab; renderContestDashboard(); }));
   document.getElementById("cd-xlsx").addEventListener("click", openDashDownloads);
   document.getElementById("cd-add-student").addEventListener("click", ()=>openRoundStudentEditor(cdGroup, null));
+  document.getElementById("cd-package")?.addEventListener("click", ()=>openCentrePackage(cdGroup));
   document.getElementById("cd-new-event")?.addEventListener("click", ()=>openEventDialog(null));
   document.getElementById("cd-edit-event")?.addEventListener("click", ()=>openEventDialog(eventFor(cdGroup)));
   if(cdGroup) loadAndRenderDashboard();
@@ -10608,7 +10640,9 @@ async function exportResultsExcel(levels){
    values fill the normal entry grid, uncertain rows are highlighted, and
    the invigilator must still confirm in the review step. The photo itself
    is never uploaded or stored. */
-const RS = {W:190, H:270, marker:7, top:56, bottom:262};
+// Dec 2026: corner squares 9 mm (were 7) so the camera finds the sheet from
+// further away and never mistakes a QR finder square for a corner.
+const RS = {W:190, H:270, marker:9, top:56, bottom:258};
 const RS_MARKER_CENTERS = [
   {x:RS.marker/2, y:RS.marker/2}, {x:RS.W-RS.marker/2, y:RS.marker/2},
   {x:RS.marker/2, y:RS.H-RS.marker/2}, {x:RS.W-RS.marker/2, y:RS.H-RS.marker/2},
@@ -10636,7 +10670,7 @@ function responseSheetLayout(c){
   // Largest row height (max 10mm) that fits; more columns only if needed.
   let cols = n<=40 ? 2 : 3, rowH = 10, placed = null;
   for(; cols<=4 && !placed; cols++){
-    for(rowH=10; rowH>=4.5 && !placed; rowH-=0.25) placed = place(rowH, cols);
+    for(rowH=11; rowH>=4.5 && !placed; rowH-=0.25) placed = place(rowH, cols);
   }
   cols--; rowH += 0.25;
   if(!placed){ cols = 4; rowH = 4.5; placed = place(4.5, 99) || []; }
@@ -10654,8 +10688,10 @@ function responseSheetLayout(c){
     const {q, i} = e, cy = y+rowH/2;
     if(isMcq(q)){
       const nOpt = nOptAll;
-      const d = Math.min(5.2, rowH-1.6);
-      const spacing = Math.min(8, (colW-12)/nOpt);
+      // Roomier bubbles (Dec 2026, "bubbles are too close"): up to 6 mm wide
+      // with at least 2.5 mm of paper between neighbours.
+      const spacing = Math.min(10, (colW-12)/nOpt);
+      const d = Math.max(3, Math.min(6, rowH-2.2, spacing-2.5));
       items.push({q, i, x, y, rowH, type:"mcq", bubbles: Array.from({length:nOpt}, (_,k)=>({label:String.fromCharCode(65+k), cx:x+12+spacing*k+spacing/2, cy, r:d/2}))});
       return;
     }
@@ -10779,10 +10815,10 @@ function responseSheetHtml(c, who){
       </div>`}
       ${L.headBoxes.map(hb=>`<div style="${box(hb.x, hb.y+0.6, hb.w, hb.h-1.2, "font-size:8.5pt; font-weight:700; border-bottom:0.35mm solid #000; display:flex; align-items:flex-end; white-space:nowrap; overflow:hidden;")}">${escapeHtml(sectionHeadingText(hb.h0))}</div>`).join("")}
       ${L.items.map(it=>`
-        <div style="${box(it.x, it.y, 9, it.rowH, `font-size:${Math.min(10, it.rowH*1.6)}pt; font-weight:700; display:flex; align-items:center;`)}">${it.i+1}</div>
+        <div style="${box(it.x, it.y, 9, it.rowH, `font-size:${Math.min(11, it.rowH*1.6)}pt; font-weight:800; color:#000; display:flex; align-items:center;`)}">${it.i+1}</div>
         ${it.type==="mcq"
-          ? it.bubbles.map(b=>`<div style="${box(b.cx-b.r, b.cy-b.r, b.r*2, b.r*2, `border:0.3mm solid #444; border-radius:50%; box-sizing:border-box; display:flex; align-items:center; justify-content:center; font-size:${Math.max(5, b.r*2.2)}pt; color:#bbb;`)}">${b.label}</div>`).join("")
-          : it.boxes.map(b=>`<div style="${box(b.x, b.y, b.w, b.h, "border:0.35mm solid #222; box-sizing:border-box; font-size:6pt; color:#888; padding:0 0.6mm;")}">${escapeHtml(b.label)}</div>`).join("")}`).join("")}
+          ? it.bubbles.map(b=>`<div style="${box(b.cx-b.r, b.cy-b.r, b.r*2, b.r*2, `border:0.4mm solid #000; border-radius:50%; box-sizing:border-box; display:flex; align-items:center; justify-content:center; font-size:${Math.max(5.5, b.r*2.3)}pt; font-weight:600; color:#555; -webkit-print-color-adjust:exact; print-color-adjust:exact;`)}">${b.label}</div>`).join("")
+          : it.boxes.map(b=>`<div style="${box(b.x, b.y, b.w, b.h, "border:0.4mm solid #000; box-sizing:border-box; font-size:6.5pt; color:#444; padding:0 0.6mm;")}">${escapeHtml(b.label)}</div>`).join("")}`).join("")}
     </div>`;
 }
 // Header of a personal (one student) or spare QR sheet. Fields stay left of
@@ -10884,6 +10920,148 @@ function renderResponseSheetPrint(c, pages){
   document.getElementById("do-print").addEventListener("click", ()=>printWithTitle(printFileTitle(c, blank ? "Blank Response Sheet" : "Response Sheets", blank ? "" : `${pages.length} sheets`)));
 }
 
+/* Centre package (Dec 2026, real request: "admit slip for the reg desk where
+   the student is given a roll number, 8 slips per page; one or two sheets for
+   exam-hall attendance; one sheet with just roll numbers to paste on the
+   chair where the student sits -- the complete package sent to one centre").
+   One print for one centre (and optionally one test day / some categories):
+   admit slips (8 per A4), hall attendance sheets (per day and category), chair
+   roll-number labels (24 per A4) and the personal QR response sheets plus
+   spares, all sorted by roll number. Every page is an A4 .rs-page so the
+   existing print CSS (one page each, zero margin) applies. */
+function pkChunk(arr, n){ const out = []; for(let i=0;i<arr.length;i+=n) out.push(arr.slice(i,i+n)); return out; }
+function pkByRoll(a, b){ return (+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name||"").localeCompare(String(b.name||"")); }
+function pkHeader(group, title, sub){
+  return `<div class="pk-head"><img src="sundarstem_logo.png" alt="" /><div><div class="pk-title">${escapeHtml(title)}</div><div class="pk-sub">Pakistan Math Contest · ${escapeHtml(group)}${sub?` · ${escapeHtml(sub)}`:""}</div></div></div>`;
+}
+function pkSlipsPage(group, list, photos){
+  const slip = s=>`<div class="pk-slip">
+      <div class="pk-slip-top"><img src="sundarstem_logo.png" alt="" /><div><b>PAKISTAN MATH CONTEST</b><div>Admit slip · ${escapeHtml(group)}</div></div></div>
+      <div class="pk-slip-body">
+        <div class="pk-slip-photo">${photos?.get(s.formB) ? `<img src="${photos.get(s.formB)}" alt="" />` : "Photo"}</div>
+        <div class="pk-slip-info">
+          <div class="pk-slip-roll">Roll No <b>${escapeHtml(String(s.rollNo??"____"))}</b></div>
+          <div><span>Name</span> <b>${escapeHtml(s.name||"")}</b></div>
+          <div><span>Father</span> ${escapeHtml(s.fatherName||"")}</div>
+          <div><span>Form B</span> ${escapeHtml(s.formB||"")}</div>
+          <div><span>Category</span> <b>${escapeHtml(s.category||"")}</b></div>
+          <div><span>Centre</span> ${escapeHtml([s.center||s.testCity, s.testDay].filter(Boolean).join(" · "))}</div>
+        </div>
+      </div>
+      <div class="pk-slip-foot">Hall: ________ &nbsp; Seat: ________ &nbsp; Desk stamp / sign: ____________</div>
+    </div>`;
+  return `<div class="pk-sheet"><div class="pk-slips">${list.map(slip).join("")}</div></div>`;
+}
+function pkAttendancePages(group, centre, day, cat, list){
+  const per = 22, chunks = pkChunk(list, per);
+  return chunks.map((ch, pi)=>`<div class="pk-sheet">
+      ${pkHeader(group, "Exam hall attendance", [centre, day, cat].filter(Boolean).join(" · "))}
+      <div class="pk-hall">Hall / room: ____________________ &nbsp; Invigilator: ____________________ &nbsp; Page ${pi+1} of ${chunks.length}</div>
+      <table class="pk-att"><thead><tr><th>#</th><th>Roll</th><th>Name</th><th>Father name</th><th>Form B</th><th>Present</th><th>Signature</th></tr></thead>
+        <tbody>${ch.map((s,i)=>`<tr><td>${pi*per+i+1}</td><td><b>${escapeHtml(String(s.rollNo??""))}</b></td><td>${escapeHtml(s.name||"")}</td><td>${escapeHtml(s.fatherName||"")}</td><td class="mono">${escapeHtml(s.formB||"")}</td><td><span class="pk-box"></span></td><td></td></tr>`).join("")}</tbody></table>
+      <div class="pk-att-foot">Students on this page: ${ch.length} &nbsp; Present: ______ &nbsp; Absent: ______ &nbsp;&nbsp; Invigilator signature: ____________________</div>
+    </div>`);
+}
+function pkLabelPages(group, list){
+  return pkChunk(list, 24).map(ch=>`<div class="pk-sheet"><div class="pk-labels">${ch.map(s=>`<div class="pk-label"><div class="pk-label-roll">${escapeHtml(String(s.rollNo??"—"))}</div><div class="pk-label-sub">${escapeHtml([s.category, s.testDay].filter(Boolean).join(" · "))}</div></div>`).join("")}</div></div>`);
+}
+async function openCentrePackage(group){
+  if(!canManageContests){ toast("Only admins and contest managers print the centre package"); return; }
+  const root = document.getElementById("confirm-root");
+  root.innerHTML = `<div class="overlay" style="z-index:210;"><div class="gate-card" style="width:min(520px,94vw); text-align:left;">${loadingState("Loading the student list…")}</div></div>`;
+  let all = [];
+  try{ all = await loadStudents(group); }catch(err){ console.error(err); toast("Couldn't load the student list ("+(err.code||err.message)+")"); root.innerHTML = ""; return; }
+  const centres = {}; all.forEach(s=>{ const k = s.center||s.testCity||"(no centre)"; centres[k] = (centres[k]||0)+1; });
+  const cKeys = Object.keys(centres).sort();
+  const days = Array.from(new Set(all.map(s=>s.testDay).filter(Boolean))).sort();
+  const cats = levelsInRound(group).filter(l=>all.some(s=>s.category===l));
+  root.innerHTML = `<div class="overlay" style="z-index:210;"><div class="gate-card" style="width:min(540px,94vw); text-align:left; max-height:90vh; overflow:auto;">
+    <h2 style="margin-top:0; font-size:16px;">📦 Centre package — ${escapeHtml(group)}</h2>
+    <p class="hint" style="margin-top:0;">Everything one centre needs, sorted by roll number, ready to print on A4.</p>
+    <div class="field"><label>Centre</label><select id="pk-centre">${cKeys.map(k=>`<option value="${escapeHtml(k)}">${escapeHtml(k)} (${centres[k]})</option>`).join("")}</select></div>
+    ${days.length ? `<div class="field"><label>Test day</label><select id="pk-day"><option value="">All days</option>${days.map(d=>`<option>${escapeHtml(d)}</option>`).join("")}</select></div>` : ""}
+    <div class="field"><label>Categories</label><div style="display:flex; gap:10px; flex-wrap:wrap;">${cats.map(l=>`<label style="display:flex; gap:4px; align-items:center; font-size:13px; font-weight:400;"><input type="checkbox" data-pk-cat="${escapeHtml(l)}" checked /> ${escapeHtml(l)}</label>`).join("")}</div></div>
+    <div class="field"><label>Include</label>
+      <label class="pk-opt"><input type="checkbox" id="pk-slips" checked /> Admit slips — 8 per page <span class="hint">(<label style="font-weight:400;"><input type="checkbox" id="pk-photos" /> with photo</label>)</span></label>
+      <label class="pk-opt"><input type="checkbox" id="pk-att" checked /> Exam hall attendance sheets — per day and category, 22 per page</label>
+      <label class="pk-opt"><input type="checkbox" id="pk-labels" checked /> Chair labels — big roll numbers, 24 per page</label>
+      <label class="pk-opt"><input type="checkbox" id="pk-sheets" checked /> QR response sheets — one per student, plus <input type="number" id="pk-spare" min="0" max="50" value="3" style="width:56px;" /> spares per category</label>
+    </div>
+    <div id="pk-note" class="hint"></div>
+    <div style="display:flex; gap:8px; margin-top:12px;"><button class="btn ghost" id="pk-cancel" style="flex:1; justify-content:center;">Cancel</button><button class="btn primary" id="pk-go" style="flex:1; justify-content:center;">Prepare for printing</button></div>
+  </div></div>`;
+  const pick = ()=>{
+    const centre = document.getElementById("pk-centre").value, day = document.getElementById("pk-day")?.value || "";
+    const cs = new Set([...root.querySelectorAll("[data-pk-cat]:checked")].map(x=>x.dataset.pkCat));
+    return {centre, day, cs, list: all.filter(s=>(s.center||s.testCity||"(no centre)")===centre && (!day || s.testDay===day) && cs.has(s.category)).sort(pkByRoll)};
+  };
+  const note = ()=>{
+    const {list, cs} = pick();
+    const noRoll = list.filter(s=>s.rollNo==null || s.rollNo==="").length;
+    const noPaper = [...cs].filter(l=>!roundPaperFor(group, {category:l}).length);
+    document.getElementById("pk-note").innerHTML = `<b>${list.length}</b> student(s).${noRoll?` <span style="color:var(--gold);">${noRoll} have no roll number yet (their slip and label show a blank).</span>`:""}${noPaper.length && document.getElementById("pk-sheets").checked ? ` <span style="color:var(--red);">No paper yet for ${noPaper.map(escapeHtml).join(", ")} — no response sheets for them.</span>`:""}`;
+  };
+  root.querySelectorAll("select, input").forEach(el=>el.addEventListener("change", note)); note();
+  document.getElementById("pk-cancel").addEventListener("click", ()=>{ root.innerHTML = ""; });
+  document.getElementById("pk-go").addEventListener("click", async e=>{
+    const {centre, day, cs, list} = pick();
+    if(!list.length){ toast("No students for that choice"); return; }
+    const btn = e.target; btn.disabled = true; btn.textContent = "Preparing…";
+    const want = id=>document.getElementById(id).checked;
+    const pages = [];   // {html} or {paper, who}
+    try{
+      let photos = null;
+      if(want("pk-slips") && want("pk-photos")){
+        photos = new Map();
+        for(const ch of pkChunk(list.map(s=>s.formB), 30)){
+          const snap = await getDocs(query(collection(db,"studentPhotos"), where(documentId(),"in",ch)));
+          snap.docs.forEach(d=>{ if(d.data().photo) photos.set(d.id, d.data().photo); });
+        }
+      }
+      if(want("pk-slips")) pkChunk(list, 8).forEach(ch=>pages.push({html: pkSlipsPage(group, ch, photos)}));
+      if(want("pk-att")){
+        const groups = {};
+        list.forEach(s=>{ const k = `${s.testDay||""}|${s.category||""}`; (groups[k] = groups[k] || []).push(s); });
+        Object.keys(groups).sort().forEach(k=>{ const [d, cat] = k.split("|"); pkAttendancePages(group, centre, d, cat, groups[k]).forEach(html=>pages.push({html})); });
+      }
+      if(want("pk-labels")) pkLabelPages(group, list).forEach(html=>pages.push({html}));
+      let missing = [];
+      if(want("pk-sheets")){
+        const spare = Math.max(0, Math.min(50, parseInt(document.getElementById("pk-spare").value,10)||0));
+        await loadQrGen();
+        let spareNo = 0;
+        [...cs].forEach(cat=>{
+          const papers = roundPaperFor(group, {category:cat});
+          const studs = list.filter(s=>s.category===cat);
+          if(!papers.length){ if(studs.length) missing.push(cat); return; }
+          papers.forEach(paper=>{
+            studs.forEach(s=>pages.push({paper, who:{student:s}}));
+            for(let i=0;i<spare;i++) pages.push({paper, who:{spare:`${++spareNo}`}});
+          });
+        });
+      }
+      root.innerHTML = "";
+      renderCentrePackagePrint(group, centre, day, pages, missing);
+      logActivity("centre_package", `Prepared the centre package for ${centre}${day?` (${day})`:""}, "${group}": ${pages.length} pages`, roundSlug(group));
+    }catch(err){ console.error(err); toast("Couldn't prepare it ("+(err.code||err.message)+")"); btn.disabled = false; btn.textContent = "Prepare for printing"; }
+  });
+}
+function renderCentrePackagePrint(group, centre, day, pages, missing){
+  const root = document.getElementById("modal-root");
+  const title = `${group} - ${centre}${day?` - ${day}`:""} - Centre package - ${new Date().toISOString().slice(0,10)}`.replace(/[\\/:*?"<>|]+/g, " ");
+  root.innerHTML = `
+    <div class="print-overlay" id="print-overlay">
+      <div class="print-toolbar">
+        <button class="btn ghost small" id="close-print">Close</button>
+        <button class="btn primary small" id="do-print">Print / Save as PDF</button>
+        <span class="hint" style="margin-left:12px;">${pages.length} A4 pages for ${escapeHtml(centre)}${day?` · ${escapeHtml(day)}`:""}. Print at 100% / "actual size". Don't photocopy QR sheets — every one is different.${missing.length?` <b style="color:var(--red);">No paper yet for ${missing.map(escapeHtml).join(", ")} — their response sheets are not included.</b>`:""}</span>
+      </div>
+      ${pages.map(p=>`<div class="print-page rs-page">${p.html || (isContestPhysical(p.paper) ? responseSheetHtml(p.paper, p.who) : `<div class="pk-sheet"><p style="padding:20mm;">"${escapeHtml(paperDisplayName(p.paper))}" is not marked as held on paper — mark it in the Contests tab to print its response sheets.</p></div>`)}</div>`).join("")}
+    </div>`;
+  document.body.classList.add("rs-printing");
+  document.getElementById("close-print").addEventListener("click", closeModal);
+  document.getElementById("do-print").addEventListener("click", ()=>printWithTitle(title));
+}
 /* --- scanner: image maths, all in the browser --- */
 function otsuThreshold(gray){
   const hist = new Array(256).fill(0);
@@ -11197,7 +11375,7 @@ function sheetMarkerCandidates(g, w, h){
   }
   return out;
 }
-const RS_MARKER_ASPECT = (270-7)/(190-7);   // marker centre distances, long/short
+const RS_MARKER_ASPECT = (RS.H-RS.marker)/(RS.W-RS.marker);   // marker centre distances, long/short
 function bestMarkerQuad(cands, w, h){
   const C = cands.slice().sort((a,b)=>b.area*b.fill-a.area*a.fill).slice(0,18);
   const top = [];
@@ -11224,7 +11402,7 @@ function bestMarkerQuad(cands, w, h){
     // Each square's size against the sheet's scale AT THAT CORNER (the two
     // sides meeting there): under perspective the near squares look bigger
     // than the far ones, but each still matches its own corner's scale.
-    const ratios = Q.map((p,i)=>p.area/(s[(i+3)%4]*s[i]*49/(183*263)));
+    const ratios = Q.map((p,i)=>p.area/(s[(i+3)%4]*s[i]*RS.marker*RS.marker/((RS.W-RS.marker)*(RS.H-RS.marker))));
     const rMax = Math.max(...ratios), rMin = Math.min(...ratios);
     const sizeRatio = Math.exp(ratios.reduce((t,v)=>t+Math.log(v),0)/4);
     if(sizeRatio<0.2 || sizeRatio>5) continue;
@@ -11338,9 +11516,10 @@ function sheetMarkersOk(gray, W, H, Hm){
     const left = m.x<RS.W/2, top = m.y<RS.H/2;
     const X = u=>left ? u : RS.W-u, Y = v=>top ? v : RS.H-v;
     let inSum = 0, inN = 0; const ring = [];
-    for(let v=1; v<=6.01; v+=0.6) for(let u=1; u<=6.01; u+=0.6){ const g = at(X(u),Y(v)); if(g!=null){ inSum += g; inN++; } }
+    const k = RS.marker/7;   // the checks were tuned on 7 mm squares
+    for(let v=1; v<=6.01; v+=0.6) for(let u=1; u<=6.01; u+=0.6){ const g = at(X(u*k),Y(v*k)); if(g!=null){ inSum += g; inN++; } }
     for(let a=0; a<=10.01; a+=0.5){
-      for(const b of [8.4, 9.2, 10]){ const g1 = at(X(b),Y(a)); if(g1!=null) ring.push(g1); const g2 = at(X(a),Y(b)); if(g2!=null) ring.push(g2); }
+      for(const b of [8.4, 9.2, 10]){ const g1 = at(X(b*k),Y(a*k)); if(g1!=null) ring.push(g1); const g2 = at(X(a*k),Y(b*k)); if(g2!=null) ring.push(g2); }
     }
     if(inN<50 || ring.length<40) return false;
     ring.sort((p,q)=>p-q);
@@ -11909,13 +12088,28 @@ function openLiveScanner(c){
   document.getElementById("cam-shot").addEventListener("click", ()=>capture(true));
   const tick = ()=>{
     if(st.stopped) return;
-    st.timer = setTimeout(tick, 120);
+    st.timer = setTimeout(tick, 100);
     if(st.busy || !video.videoWidth) return;
-    const sw = Math.min(1, 560/Math.max(video.videoWidth, video.videoHeight));
+    const sw = Math.min(1, 800/Math.max(video.videoWidth, video.videoHeight));
     small.width = Math.round(video.videoWidth*sw); small.height = Math.round(video.videoHeight*sw);
     small.getContext("2d", {willReadFrequently:true}).drawImage(video, 0, 0, small.width, small.height);
     let det = null;
-    try{ det = detectSheetCorners(canvasToGray(small), small.width, small.height, {fast:true, maxSide:560}); }catch(e){ console.warn(e); }
+    try{ det = detectSheetCorners(canvasToGray(small), small.width, small.height, {fast:true, maxSide:800}); }catch(e){ console.warn(e); }
+    // Only accept a sheet that is wholly in view and big enough (Dec 2026:
+    // it used to lock with an edge outside the frame). The whole printed
+    // area, mapped through the found corners, must lie inside the picture.
+    if(det){
+      const mg = 0.01*Math.min(small.width, small.height);
+      const outside = [[0,0],[RS.W,0],[0,RS.H],[RS.W,RS.H]].map(([x,y])=>applyH(det.Hm, x, y)).some(p=>!isFinite(p.x) || p.x<mg || p.y<mg || p.x>small.width-mg || p.y>small.height-mg);
+      const Q = det.quad; let a2 = 0; for(let i=0;i<4;i++){ const p = Q[i], q = Q[(i+1)%4]; a2 += p.x*q.y-q.x*p.y; }
+      const tooSmall = Math.abs(a2)/2 < 0.12*small.width*small.height;
+      if(outside || tooSmall){
+        st.stable = 0; st.last = null;
+        drawOutline(det.quad, sw, "rgba(255,196,0,1)", 0);
+        msg(outside ? "Part of the sheet is outside the camera — move the phone back a little." : "Move closer — the sheet should fill most of the screen.");
+        return;
+      }
+    }
     if(!det){
       st.stable = 0; st.last = null; st.misses++;
       drawOutline(null, sw);
