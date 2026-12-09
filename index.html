@@ -8381,10 +8381,12 @@ async function loadMsgSettings(roster, force){
   if(!roster) return msgSettingsFrom(null);
   const ev = contestEvents.find(e=>e.id===roster);
   if(ev && !force) return msgSettingsFrom(ev);
-  if(msgCache.has(roster) && !force) return msgCache.get(roster);
+  // Kept for one minute only, so links the admin adds reach phones without a reload.
+  const hit = msgCache.get(roster);
+  if(hit && !force && Date.now()-hit.at < 60000) return hit.s;
   let s;
   try{ const d = await getDoc(doc(db,"events",roster)); s = msgSettingsFrom(d.exists() ? d.data() : null); }catch(e){ console.warn(e); s = msgSettingsFrom(null); }
-  msgCache.set(roster, s); return s;
+  msgCache.set(roster, {s, at:Date.now()}); return s;
 }
 function msgTemplateFor(settings, c){
   const g = normKey(c.inviteGroup), T = settings.templates||[];
