@@ -12070,6 +12070,18 @@ async function paperHtmlToPdf(pageHtml, q, footer){
     const place = (node, parentOrig)=>{
       const t = holder(parentOrig); t.appendChild(node);
       if(page.scrollHeight > pageH+1 && used>0){
+        // A page must not be left without a question (page 1 after a tall
+        // header): shrink this question to fit the space left instead.
+        const isQ = node.nodeType===1 && (node.matches(".question-container") || !!node.querySelector(".question-container"));
+        const pageHasQ = [...shell.querySelectorAll(".question-container")].some(x=>!node.contains(x));
+        if(isQ && !pageHasQ){
+          const h = node.getBoundingClientRect().height, over = page.scrollHeight - pageH;
+          const f = Math.max(0.45, (h-over-2)/h);
+          const mb = parseFloat(getComputedStyle(node).marginBottom)||0;
+          node.style.transform = `scale(${f})`; node.style.transformOrigin = "top center";
+          node.style.marginBottom = `${mb - h*(1-f)}px`;
+          used++; return;   // if still too tall, the whole page is shrunk when it is captured
+        }
         node.remove(); tidy(t); newPage(); holder(parentOrig).appendChild(node);
       }
       used++;
