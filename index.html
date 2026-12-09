@@ -10250,7 +10250,7 @@ function renderContestDashboard(){
         <button class="btn small" id="cd-refresh" title="Reload students and results">↻</button>
         ${canManageContests ? `<button class="btn small" id="cd-new-event">+ New event</button>${eventFor(cdGroup)?`<button class="btn small" id="cd-edit-event" title="Edit this event">✎ Event</button>`:""}` : ""}
         <button class="btn small" id="cd-add-student" ${cdGroup?"":"disabled"}>+ Add student</button>
-        ${canManageContests ? `<button class="btn small" id="cd-package" ${cdGroup?"":"disabled"} title="Admit slips, hall attendance, chair labels and QR response sheets for one centre">📦 Centre package</button><button class="btn small" id="cd-bundle" ${cdGroup?"":"disabled"} title="Every centre's package and every category's question paper as PDFs in one ZIP">🗂 All as ZIP</button>` : ""}
+        ${canManageContests ? `<button class="btn small" id="cd-package" ${cdGroup?"":"disabled"} title="Admit slips, hall attendance, chair labels and QR response sheets for one centre">📦 Centre package</button><button class="btn small" id="cd-papers" ${cdGroup?"":"disabled"} title="Every category's question paper as a PDF, in one ZIP">📄 Papers ZIP</button><button class="btn small" id="cd-bundle" ${cdGroup?"":"disabled"} title="Every centre's package and every category's question paper as PDFs in one ZIP">🗂 All as ZIP</button>` : ""}
         ${canManageContests ? `<button class="btn small" id="cd-printcounts" ${cdGroup?"":"disabled"} title="How many question papers to print for each category at each centre">🖨 Print counts</button>` : ""}
         <button class="btn small primary" id="cd-xlsx" ${cdGroup?"":"disabled"}>⬇ Download${cdLevel?` — ${escapeHtml(cdLevel)}`:""}</button>
       </div>
@@ -10271,6 +10271,7 @@ function renderContestDashboard(){
   document.getElementById("cd-package")?.addEventListener("click", ()=>openCentrePackage(cdGroup));
   document.getElementById("cd-printcounts")?.addEventListener("click", ()=>openPrintCounts(cdGroup));
   document.getElementById("cd-bundle")?.addEventListener("click", ()=>openDispatchBundle(cdGroup));
+  document.getElementById("cd-papers")?.addEventListener("click", ()=>openDispatchBundle(cdGroup, {papersOnly:true}));
   document.getElementById("cd-new-event")?.addEventListener("click", ()=>openEventDialog(null));
   document.getElementById("cd-edit-event")?.addEventListener("click", ()=>openEventDialog(eventFor(cdGroup)));
   if(cdGroup) loadAndRenderDashboard();
@@ -11948,7 +11949,7 @@ function renderDashDispatch(body){
   const m = dispatchModelNow();
   body.innerHTML = `<div class="cd-card">
     <div class="cd-card-title" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">📦 Dispatch — question papers per centre${cdLevel?` — ${escapeHtml(cdLevel)}`:""}<span style="flex:1;"></span>
-      ${canManageContests ? `<button class="btn small" id="dp-package">📦 Centre package</button><button class="btn small primary" id="dp-zip">🗂 Download everything (ZIP)</button>` : ""}<button class="btn small" id="pcn-xlsx">⬇ Excel</button></div>
+      ${canManageContests ? `<button class="btn small" id="dp-package">📦 Centre package</button><button class="btn small" id="dp-papers" title="Every category's question paper as a PDF, in one ZIP">📄 Question papers only (ZIP)</button><button class="btn small primary" id="dp-zip">🗂 Download everything (ZIP)</button>` : ""}<button class="btn small" id="pcn-xlsx">⬇ Excel</button></div>
     <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:flex-end;">
       <div class="field" style="margin:0;"><label>Count</label><select id="pcn-basis">${Object.entries(DISP_BASIS).map(([k,v])=>`<option value="${k}" ${dispBasis===k?"selected":""}>${v[0].toUpperCase()+v.slice(1)}</option>`).join("")}</select></div>
       <div class="field" style="margin:0;"><label>Spare papers per category in each pack</label><input type="number" id="pcn-spare" min="0" max="100" value="${dispSpare}" style="width:90px;" /></div>
@@ -11964,6 +11965,7 @@ function renderDashDispatch(body){
   body.querySelector("#pcn-spare").addEventListener("change", e=>{ const v = Math.max(0, Math.min(100, parseInt(e.target.value,10)||0)); if(v===dispSpare) return; dispSpare = v; try{ localStorage.setItem("pmcqb-disp-spare", String(dispSpare)); }catch(_){} redraw(); });
   body.querySelector("#dp-package")?.addEventListener("click", ()=>openCentrePackage(cdGroup));
   body.querySelector("#dp-zip")?.addEventListener("click", ()=>openDispatchBundle(cdGroup));
+  body.querySelector("#dp-papers")?.addEventListener("click", ()=>openDispatchBundle(cdGroup, {papersOnly:true}));
   body.querySelector("#pcn-xlsx").addEventListener("click", async ()=>{
     const XLSX = await loadSheetJS();
     XLSX.writeFile(printCountWorkbook(XLSX, dispatchModelNow()), `${roundSlug(cdGroup)}_dispatch_print_counts.xlsx`);
@@ -12030,6 +12032,11 @@ async function a4PagesToPdf(htmls, q, onPage, stopped){
 // A question paper (print view HTML) on A4 with 12 mm margins: drawn once,
 // then cut into pages only where no question / heading is split.
 async function paperHtmlToPdf(pageHtml, q, footer){
+  // Pages are laid out in the page itself (questions moved one by one onto
+  // A4-sized pages, a question that doesn't fit goes to the next page), and
+  // each page is captured on its own. Capturing one long picture and cutting
+  // it by measured positions split questions whenever the capture's layout
+  // differed slightly from the measured one.
   const jsPDF = await loadJsPDF(), h2c = await waitForHtml2Canvas();
   const M = 12, CW = 210-2*M, CH = 297-2*M-6;   // 6 mm kept for the page number
   const host = document.createElement("div");
@@ -12038,32 +12045,53 @@ async function paperHtmlToPdf(pageHtml, q, footer){
   host.innerHTML = pageHtml;
   document.body.appendChild(host);
   try{
-    const pg = host.querySelector(".print-page"); if(pg) pg.style.cssText += "margin:0; padding:0; box-shadow:none; border-radius:0; max-width:none;";
+    const pg = host.querySelector(".print-page");
+    if(!pg) throw new Error("nothing to print");
+    pg.style.cssText += "margin:0; padding:0; box-shadow:none; border-radius:0; max-width:none; width:100%; min-height:0;";
+    try{ await document.fonts?.ready; }catch(_){}
     if(window.MathJax?.typesetPromise) await window.MathJax.typesetPromise([host]).catch(()=>{});
     await flattenMathToImages(host);
     await waitImages(host);
-    const hb = host.getBoundingClientRect(), pxmm = hb.width/CW, totalH = host.scrollHeight;
-    const blocks = [...host.querySelectorAll(".question-container, .paper-section-head, .sec-start"), ...(pg ? [...pg.children].filter(ch=>!ch.querySelector(".question-container")) : [])]
-      .map(el=>{ const r = el.getBoundingClientRect(); return [r.top-hb.top, r.bottom-hb.top]; }).filter(([a,b])=>b-a>2);
-    const inside = y=>blocks.some(([a,b])=>a+1<y && y<b-1);
-    const pageH = CH*pxmm, cuts = [0];
-    while(totalH - cuts[cuts.length-1] > pageH){
-      const from = cuts[cuts.length-1], lim = from+pageH;
-      const cands = [lim, ...blocks.flatMap(([a,b])=>[a,b])].filter(y=>y>from+pageH*0.3 && y<=lim && !inside(y));
-      cuts.push(cands.length ? Math.max(...cands) : lim);
-    }
-    cuts.push(totalH);
-    const scale = Math.min(q.scale, 30000/Math.max(1,totalH));
-    const big = await h2c(host, {scale, backgroundColor:"#ffffff", logging:false, useCORS:true, height:totalH, windowHeight:Math.max(window.innerHeight, totalH)});
+    const pxmm = host.getBoundingClientRect().width/CW, pageH = CH*pxmm;
+    const SPLIT = ".q-list, .staff-section, .answer-key-grid";
+    const pages = []; let page, shell, clones, used;
+    const newPage = ()=>{
+      page = document.createElement("div");
+      page.style.cssText = `width:${CW}mm; background:#fff; overflow:visible;`;
+      shell = pg.cloneNode(false); page.appendChild(shell);
+      host.appendChild(page); pages.push(page); clones = new Map(); used = 0;
+    };
+    const holder = orig=>{
+      if(orig===pg) return shell;
+      if(clones.has(orig)) return clones.get(orig);
+      const cl = orig.cloneNode(false); holder(orig.parentNode).appendChild(cl); clones.set(orig, cl); return cl;
+    };
+    const tidy = el=>{ while(el && el!==shell && !el.children.length){ const up = el.parentNode; for(const [k,v] of clones) if(v===el) clones.delete(k); el.remove(); el = up; } };
+    const place = (node, parentOrig)=>{
+      const t = holder(parentOrig); t.appendChild(node);
+      if(page.scrollHeight > pageH+1 && used>0){
+        node.remove(); tidy(t); newPage(); holder(parentOrig).appendChild(node);
+      }
+      used++;
+    };
+    const flow = (node, parentOrig)=>{
+      if(node.nodeType!==1){ if(node.textContent.trim()) place(node, parentOrig); else node.remove(); return; }
+      if(node.classList.contains("new-page") && used>0) newPage();
+      if(node.matches(SPLIT)){ [...node.childNodes].forEach(ch=>flow(ch, node)); return; }
+      place(node, parentOrig);
+    };
+    newPage();
+    [...pg.childNodes].forEach(ch=>flow(ch, pg));
+    pg.remove();
     const pdf = new jsPDF({unit:"mm", format:"a4", compress:true});
-    const n = cuts.length-1, k = big.height/totalH;
+    const n = pages.length;
     for(let i=0;i<n;i++){
-      const a = Math.round(cuts[i]*k), b = Math.min(big.height, Math.round(cuts[i+1]*k));
-      if(b-a<2) continue;
-      const cv = document.createElement("canvas"); cv.width = big.width; cv.height = b-a;
-      const g = cv.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0,0,cv.width,cv.height); g.drawImage(big, 0, a, big.width, b-a, 0, 0, big.width, b-a);
+      const el = pages[i], hPx = el.scrollHeight;
+      const cv = await h2c(el, {scale:q.scale, backgroundColor:"#ffffff", logging:false, useCORS:true, height:hPx, windowHeight:Math.max(window.innerHeight, hPx)});
+      let w = CW, h = hPx/pxmm;
+      if(h > CH){ w = CW*CH/h; h = CH; }   // one question taller than a page: shrink to fit
       if(i) pdf.addPage();
-      pdf.addImage(cv.toDataURL("image/jpeg", q.jpeg), "JPEG", M, M, CW, (b-a)/k/pxmm, undefined, "FAST");
+      pdf.addImage(cv.toDataURL("image/jpeg", q.jpeg), "JPEG", M+(CW-w)/2, M, w, h, undefined, "FAST");
       pdf.setFontSize(8); pdf.setTextColor(90);
       pdf.text(`${footer} — page ${i+1} of ${n}`, 105, 297-7, {align:"center"});
     }
@@ -12078,14 +12106,15 @@ function paperPrintHtml(c, what){
   closeModal();
   return html;
 }
-async function openDispatchBundle(group){
+async function openDispatchBundle(group, opts){
+  const papersOnly = !!(opts && opts.papersOnly);
   if(!canManageContests){ toast("Only admins and contest managers can download this"); return; }
   const root = document.getElementById("modal-root");
   root.innerHTML = `<div class="overlay" id="db-ov"><div class="drawer wide" style="width:min(760px,96vw);">${loadingState("Loading the student list…")}</div></div>`;
   let all = [];
   try{ all = await loadStudents(group); }catch(err){ console.error(err); toast("Couldn't load the student list ("+(err.code||err.message)+")"); root.innerHTML = ""; return; }
   if(dispBasis!=="all"){ ensureCdContacts(group); for(let i=0;i<100 && !cdContactsReady;i++) await new Promise(r=>setTimeout(r,100)); }
-  const st = {basis: dispBasis, spare: dispSpare, quality:"standard", keys:false, slips:true, photos:false, att:true, blankAtt:5, labels:true, sheets:true, split:true, cats:null, centres:null};
+  const st = {basis: dispBasis, spare: dispSpare, quality:"standard", keys:false, slips:true, photos:false, att:true, blankAtt:5, labels:true, sheets:true, split:true, cats:null, centres: papersOnly ? new Set() : null};
   const model = ()=>printCountModel(group, all, new Map([...cdContacts.values()].map(c=>[c.formB, c.status||""])), st.basis, st.spare);
   const draw = ()=>{
     const m = model();
@@ -12093,9 +12122,9 @@ async function openDispatchBundle(group){
     if(!st.centres) st.centres = new Set(m.centres);
     const studsAt = ce=>all.filter(s=>m.cOf(s)===ce && m.cats.includes(s.category)).length;
     root.querySelector(".drawer").innerHTML = `
-      <div class="drawer-head"><h2 style="margin:0; font-size:16px;">🗂 Download everything — ${escapeHtml(group)}</h2><button class="btn small ghost" id="db-close">Close</button></div>
+      <div class="drawer-head"><h2 style="margin:0; font-size:16px;">${papersOnly ? "📄 Question papers only" : "🗂 Download everything"} — ${escapeHtml(group)}</h2><button class="btn small ghost" id="db-close">Close</button></div>
       <div style="padding:12px 18px;">
-        <p class="hint" style="margin-top:0;">One ZIP with a PDF of each category's question paper (as set in the Contests tab) and each centre's complete package, plus a summary of how many copies to print.</p>
+        <p class="hint" style="margin-top:0;">${papersOnly ? "One ZIP with a PDF of each category's question paper (as set in the Contests tab), named with the number of copies to print, plus a summary." : "One ZIP with a PDF of each category's question paper (as set in the Contests tab) and each centre's complete package, plus a summary of how many copies to print."}</p>
         <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:flex-end;">
           <div class="field" style="margin:0;"><label>Count students</label><select id="db-basis">${Object.entries(DISP_BASIS).map(([k,v])=>`<option value="${k}" ${st.basis===k?"selected":""}>${v[0].toUpperCase()+v.slice(1)}</option>`).join("")}</select></div>
           <div class="field" style="margin:0;"><label>Spares per category in each pack</label><input type="number" id="db-spare" min="0" max="50" value="${st.spare}" style="width:80px;" /></div>
@@ -12105,7 +12134,7 @@ async function openDispatchBundle(group){
           ${m.cats.map(l=>{ const pp = roundPaperFor(group, {category:l}); const t = m.G[l]; return `<label class="pk-opt"><input type="checkbox" data-db-cat="${escapeHtml(l)}" ${st.cats.has(l)?"checked":""} ${pp.length?"":"disabled"}/> <b>${escapeHtml(l)}</b> — ${pp.length ? `print <b>${m.tot(t)}</b> copies (${t.n} students + ${t.spare} spare)${pp.length>1?` · ${pp.length} papers`:""}${isContestPhysical(pp[0])?"":` <span class="hint">(not marked held on paper)</span>`}` : `<span style="color:var(--red);">no paper yet</span>`}</label>`; }).join("") || `<p class="hint">No categories with students.</p>`}
           <label class="pk-opt"><input type="checkbox" id="db-keys" ${st.keys?"checked":""}/> Also the answer keys (staff only — a separate folder)</label>
         </div>
-        <div class="cd-card"><div class="cd-card-title">Centre packages</div>
+        ${papersOnly ? "" : `<div class="cd-card"><div class="cd-card-title">Centre packages</div>
           ${m.centres.map(ce=>`<label class="pk-opt"><input type="checkbox" data-db-centre="${escapeHtml(ce)}" ${st.centres.has(ce)?"checked":""}/> <b>${escapeHtml(ce)}</b> — ${studsAt(ce)} students · papers: ${m.cats.map(l=>{ const t = m.sumPacks(m.packs.filter(p=>p.centre===ce))[l]; return t.list ? `${escapeHtml(l)} ${m.tot(t)}` : ""; }).filter(Boolean).join(", ")}</label>`).join("")}
           <div class="hint" style="margin:6px 0 2px;">Each package contains:</div>
           <label class="pk-opt"><input type="checkbox" id="db-slips" ${st.slips?"checked":""}/> Admit slips (<label style="font-weight:400;"><input type="checkbox" id="db-photos" ${st.photos?"checked":""}/> with photo</label>)</label>
@@ -12114,7 +12143,7 @@ async function openDispatchBundle(group){
           <label class="pk-opt"><input type="checkbox" id="db-sheets" ${st.sheets?"checked":""}/> QR response sheets — one per student plus the spares above per paper in each pack</label>
           <label class="pk-opt"><input type="checkbox" id="db-split" ${st.split?"checked":""}/> One sealed pack per test day (cover sheet each)</label>
         </div>
-        <p class="hint">Large centres take a few minutes (every QR sheet is a page). Keep this tab open until the ZIP downloads.</p>
+        <p class="hint">Large centres take a few minutes (every QR sheet is a page). Keep this tab open until the ZIP downloads.</p>`}
         <div style="display:flex; gap:8px;"><span style="flex:1;"></span><button class="btn primary" id="db-go">Make the ZIP</button></div>
       </div>`;
     const on = id=>root.querySelector("#"+id);
@@ -12124,8 +12153,8 @@ async function openDispatchBundle(group){
     on("db-quality").addEventListener("change", e=>{ st.quality = e.target.value; });
     root.querySelectorAll("[data-db-cat]").forEach(b=>b.addEventListener("change", ()=>{ b.checked ? st.cats.add(b.dataset.dbCat) : st.cats.delete(b.dataset.dbCat); }));
     root.querySelectorAll("[data-db-centre]").forEach(b=>b.addEventListener("change", ()=>{ b.checked ? st.centres.add(b.dataset.dbCentre) : st.centres.delete(b.dataset.dbCentre); }));
-    ["keys","slips","photos","att","labels","sheets","split"].forEach(k=>on("db-"+k).addEventListener("change", e=>{ st[k] = e.target.checked; }));
-    on("db-blankatt").addEventListener("change", e=>{ st.blankAtt = Math.max(0, Math.min(30, parseInt(e.target.value,10)||0)); });
+    ["keys","slips","photos","att","labels","sheets","split"].forEach(k=>on("db-"+k)?.addEventListener("change", e=>{ st[k] = e.target.checked; }));
+    on("db-blankatt")?.addEventListener("change", e=>{ st.blankAtt = Math.max(0, Math.min(30, parseInt(e.target.value,10)||0)); });
     on("db-go").addEventListener("click", ()=>run(model()));
   };
   const run = async (m)=>{
@@ -12194,7 +12223,7 @@ async function openDispatchBundle(group){
       try{ const XLSX = await loadSheetJS(); zip.file(`${safe(group)} - Print counts.xlsx`, XLSX.write(printCountWorkbook(XLSX, m), {type:"array", bookType:"xlsx"}), {binary:true}); }catch(err){ console.warn(err); }
       prog("Packing the ZIP…", 1);
       const blob = await zip.generateAsync({type:"blob", compression:"STORE"});
-      downloadBlob(blob, `${safe(group)} - Dispatch - ${date}.zip`);
+      downloadBlob(blob, `${safe(group)} - ${papersOnly ? "Question papers" : "Dispatch"} - ${date}.zip`);
       logActivity("dispatch_zip", `Downloaded the dispatch ZIP for "${group}": ${files.length} file(s)${failed.length?`, ${failed.length} failed`:""}`, roundSlug(group));
       toast(failed.length ? `ZIP downloaded — ${failed.length} file(s) couldn't be made (see README)` : `ZIP downloaded — ${files.length} PDF(s)`);
     }catch(err){
