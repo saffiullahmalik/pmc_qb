@@ -271,3 +271,4 @@ This whole app is one file, `index.html`, with no build step — anyone with rep
 
 - Contests tab -> **✎ Format review** on any paper (admins): see every question exactly as it prints and change option columns, option picture size, figure size, text size and working space; mark each one done.
 - The teacher you assign a paper to in **📝 IQ text review** can now fix the print format as well as the wording.
+- The **centre package** can be split into **one sealed pack per test day**, each with a cover sheet (contents, counts, seal and signature lines). Each pack has 10 spare QR sheets per paper and 5 blank attendance sheets for walk-ins (both adjustable).

@@ -687,7 +687,7 @@
   .pk-att{ width:100%; border-collapse:collapse; font-size:9.5pt; }
   .pk-att th, .pk-att td{ border:0.3mm solid #000; padding:0 1.5mm; height:9.6mm; text-align:left; }
   .pk-att th{ height:7mm; background:#eee; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
-  .pk-att td:nth-child(1){ width:7mm; } .pk-att td:nth-child(2){ width:13mm; font-size:11pt; } .pk-att td:nth-child(6){ width:14mm; text-align:center; } .pk-att td:nth-child(7){ width:38mm; }
+  .pk-list td:nth-child(1){ width:7mm; } .pk-list td:nth-child(2){ width:13mm; font-size:11pt; } .pk-list td:nth-child(6){ width:14mm; text-align:center; } .pk-list td:nth-child(7){ width:38mm; }
   .pk-box{ display:inline-block; width:5mm; height:5mm; border:0.35mm solid #000; }
   .pk-att-foot{ margin-top:3mm; font-size:9.5pt; }
   .pk-slips{ display:grid; grid-template-columns:repeat(2, 95mm); grid-template-rows:repeat(4, 67.5mm); }
@@ -703,6 +703,10 @@
   .pk-slip-info span{ display:inline-block; width:15mm; color:#444; font-size:7.5pt; }
   .pk-slip-roll{ font-size:10pt; margin-bottom:0.5mm; } .pk-slip-roll b{ font-size:20pt; }
   .pk-slip-foot{ font-size:7.5pt; border-top:0.3mm solid #999; padding-top:1mm; }
+  .pk-cover-big{ font-size:30pt; font-weight:800; text-align:center; margin:10mm 0 4mm; line-height:1.15; }
+  .pk-cover-big span{ font-size:22pt; }
+  .pk-contents td:nth-child(2){ width:40mm; } .pk-contents td:nth-child(3){ width:18mm; text-align:center; }
+  .pk-sign{ margin-top:6mm; } .pk-sign td{ height:12mm; } .pk-sign td:nth-child(1){ width:45mm; color:#333; } .pk-sign td:nth-child(3){ width:25mm; color:#333; } .pk-sign td:nth-child(4){ width:40mm; }
   .pk-labels{ display:grid; grid-template-columns:repeat(3, 1fr); grid-template-rows:repeat(8, 1fr); height:270mm; }
   .pk-label{ border:0.3mm dashed #777; display:flex; flex-direction:column; align-items:center; justify-content:center; }
   .pk-label-roll{ font-size:40pt; font-weight:800; line-height:1; }
@@ -11261,13 +11265,49 @@ function pkAttendancePages(group, centre, day, cat, list){
   return chunks.map((ch, pi)=>`<div class="pk-sheet">
       ${pkHeader(group, "Exam hall attendance", [centre, day, cat].filter(Boolean).join(" · "))}
       <div class="pk-hall">Hall / room: ____________________ &nbsp; Invigilator: ____________________ &nbsp; Page ${pi+1} of ${chunks.length}</div>
-      <table class="pk-att"><thead><tr><th>#</th><th>Roll</th><th>Name</th><th>Father name</th><th>Form B</th><th>Present</th><th>Signature</th></tr></thead>
+      <table class="pk-att pk-list"><thead><tr><th>#</th><th>Roll</th><th>Name</th><th>Father name</th><th>Form B</th><th>Present</th><th>Signature</th></tr></thead>
         <tbody>${ch.map((s,i)=>`<tr><td>${pi*per+i+1}</td><td><b>${escapeHtml(String(s.rollNo??""))}</b></td><td>${escapeHtml(s.name||"")}</td><td>${escapeHtml(s.fatherName||"")}</td><td class="mono">${escapeHtml(s.formB||"")}</td><td><span class="pk-box"></span></td><td></td></tr>`).join("")}</tbody></table>
       <div class="pk-att-foot">Students on this page: ${ch.length} &nbsp; Present: ______ &nbsp; Absent: ______ &nbsp;&nbsp; Invigilator signature: ____________________</div>
     </div>`);
 }
 function pkLabelPages(group, list){
   return pkChunk(list, 24).map(ch=>`<div class="pk-sheet"><div class="pk-labels">${ch.map(s=>`<div class="pk-label"><div class="pk-label-roll">${escapeHtml(String(s.rollNo??"—"))}</div><div class="pk-label-sub">${escapeHtml([s.category, s.testDay].filter(Boolean).join(" · "))}</div></div>`).join("")}</div></div>`);
+}
+// Blank attendance sheet for students not on the list (walk-ins).
+function pkBlankAttendancePage(group, centre, day){
+  return `<div class="pk-sheet">
+      ${pkHeader(group, "Exam hall attendance — extra sheet", [centre, day].filter(Boolean).join(" · "))}
+      <div class="pk-hall">For students not on the printed list (walk-ins, changed centre). Category: ______________ &nbsp; Hall / room: ______________ &nbsp; Invigilator: ______________</div>
+      <table class="pk-att pk-list"><thead><tr><th>#</th><th>Roll</th><th>Name</th><th>Father name</th><th>Form B</th><th>Present</th><th>Signature</th></tr></thead>
+        <tbody>${Array.from({length:22}, (_,i)=>`<tr><td>${i+1}</td><td></td><td></td><td></td><td></td><td><span class="pk-box"></span></td><td></td></tr>`).join("")}</tbody></table>
+      <div class="pk-att-foot">Students on this page: ______ &nbsp;&nbsp; Invigilator signature: ____________________</div>
+    </div>`;
+}
+// Cover sheet of one sealed pack (one test day at one centre).
+function pkCoverPage(group, centre, day, n, of, sub, cats, inc, packPageCount){
+  const rolls = sub.map(s=>+s.rollNo).filter(Boolean);
+  const range = rolls.length ? `${Math.min(...rolls)} – ${Math.max(...rolls)}` : "—";
+  const row = (what, count)=>`<tr><td>${what}</td><td class="mono"><b>${count}</b></td><td><span class="pk-box"></span></td></tr>`;
+  const att = Object.values(sub.reduce((m,s)=>{ const k = s.category||""; m[k] = (m[k]||0)+1; return m; }, {}));
+  return `<div class="pk-sheet pk-cover">
+      ${pkHeader(group, `PACK ${n} of ${of}`, "Seal this pack. Open only at the centre on the test day.")}
+      <div class="pk-cover-big">${escapeHtml(centre)}<br><span>${escapeHtml(day || "All days")}</span></div>
+      <div class="pk-hall">${sub.length} students · roll numbers ${range} · ${cats.map(escapeHtml).join(", ")}</div>
+      <table class="pk-att pk-contents"><thead><tr><th>Contents</th><th>Count</th><th>Checked</th></tr></thead><tbody>
+        ${inc.slips ? row("Admit slips (8 per page)", sub.length) : ""}
+        ${inc.att ? row("Hall attendance sheets (printed list)", (n=>n+(n===1?" page":" pages"))(att.reduce((t,v)=>t+Math.ceil(v/22),0))) : ""}
+        ${inc.att && inc.blankAtt ? row("Blank attendance sheets (walk-ins)", inc.blankAtt+(inc.blankAtt===1?" page":" pages")) : ""}
+        ${inc.labels ? row("Chair roll-number labels", sub.length) : ""}
+        ${Object.entries(inc.sheetCount).map(([cat, x])=>row(`QR response sheets — ${escapeHtml(cat)}`, `${x.students} + ${x.spares} spare`)).join("")}
+        <tr><td><b>Question papers — ${cats.map(escapeHtml).join(", ")}</b> (packed separately)</td><td class="mono">${cats.map(c=>`${c}: ${sub.filter(s=>s.category===c).length}`).join("<br>")}</td><td><span class="pk-box"></span></td></tr>
+      </tbody></table>
+      <div class="pk-hall" style="margin-top:4mm;">This pack: ${packPageCount} printed pages after this cover.</div>
+      <table class="pk-att pk-sign"><tbody>
+        <tr><td>Packed and sealed by</td><td></td><td>Date / time</td><td></td></tr>
+        <tr><td>Received at centre by</td><td></td><td>Date / time</td><td></td></tr>
+        <tr><td>Seal opened by (witness)</td><td></td><td>Time</td><td></td></tr>
+      </tbody></table>
+    </div>`;
 }
 async function openCentrePackage(group){
   if(!canManageContests){ toast("Only admins and contest managers print the centre package"); return; }
@@ -11287,10 +11327,11 @@ async function openCentrePackage(group){
     <div class="field"><label>Categories</label><div style="display:flex; gap:10px; flex-wrap:wrap;">${cats.map(l=>`<label style="display:flex; gap:4px; align-items:center; font-size:13px; font-weight:400;"><input type="checkbox" data-pk-cat="${escapeHtml(l)}" checked /> ${escapeHtml(l)}</label>`).join("")}</div></div>
     <div class="field"><label>Include</label>
       <label class="pk-opt"><input type="checkbox" id="pk-slips" checked /> Admit slips — 8 per page <span class="hint">(<label style="font-weight:400;"><input type="checkbox" id="pk-photos" /> with photo</label>)</span></label>
-      <label class="pk-opt"><input type="checkbox" id="pk-att" checked /> Exam hall attendance sheets — per day and category, 22 per page</label>
+      <label class="pk-opt"><input type="checkbox" id="pk-att" checked /> Exam hall attendance sheets — per day and category, 22 per page, plus <input type="number" id="pk-blankatt" min="0" max="30" value="5" style="width:56px;" /> blank sheets per pack (walk-ins)</label>
       <label class="pk-opt"><input type="checkbox" id="pk-labels" checked /> Chair labels — big roll numbers, 24 per page</label>
-      <label class="pk-opt"><input type="checkbox" id="pk-sheets" checked /> QR response sheets — one per student, plus <input type="number" id="pk-spare" min="0" max="50" value="3" style="width:56px;" /> spares per category</label>
+      <label class="pk-opt"><input type="checkbox" id="pk-sheets" checked /> QR response sheets — one per student, plus <input type="number" id="pk-spare" min="0" max="50" value="10" style="width:56px;" /> spare QR sheets per paper in each pack</label>
     </div>
+    <label class="pk-opt"><input type="checkbox" id="pk-split" checked /> <b>One sealed pack per test day</b> — each starts with a cover sheet listing what's inside</label>
     <div id="pk-note" class="hint"></div>
     <div style="display:flex; gap:8px; margin-top:12px;"><button class="btn ghost" id="pk-cancel" style="flex:1; justify-content:center;">Cancel</button><button class="btn primary" id="pk-go" style="flex:1; justify-content:center;">Prepare for printing</button></div>
   </div></div>`;
@@ -11322,31 +11363,42 @@ async function openCentrePackage(group){
           snap.docs.forEach(d=>{ if(d.data().photo) photos.set(d.id, d.data().photo); });
         }
       }
-      if(want("pk-slips")) pkChunk(list, 8).forEach(ch=>pages.push({html: pkSlipsPage(group, ch, photos)}));
-      if(want("pk-att")){
-        const groups = {};
-        list.forEach(s=>{ const k = `${s.testDay||""}|${s.category||""}`; (groups[k] = groups[k] || []).push(s); });
-        Object.keys(groups).sort().forEach(k=>{ const [d, cat] = k.split("|"); pkAttendancePages(group, centre, d, cat, groups[k]).forEach(html=>pages.push({html})); });
-      }
-      if(want("pk-labels")) pkLabelPages(group, list).forEach(html=>pages.push({html}));
-      let missing = [];
-      if(want("pk-sheets")){
-        const spare = Math.max(0, Math.min(50, parseInt(document.getElementById("pk-spare").value,10)||0));
-        await loadQrGen();
-        let spareNo = 0;
-        [...cs].forEach(cat=>{
+      const spare = want("pk-sheets") ? Math.max(0, Math.min(50, parseInt(document.getElementById("pk-spare").value,10)||0)) : 0;
+      const blankAtt = want("pk-att") ? Math.max(0, Math.min(30, parseInt(document.getElementById("pk-blankatt").value,10)||0)) : 0;
+      if(want("pk-sheets")) await loadQrGen();
+      // One pack per test day (sealed separately), or one pack for everything.
+      const split = want("pk-split");
+      const packDays = split ? Array.from(new Set(list.map(s=>s.testDay||""))).sort() : [null];
+      let spareNo = 0; const missing = new Set();
+      packDays.forEach((pd, pi)=>{
+        const sub = pd===null ? list : list.filter(s=>(s.testDay||"")===pd);
+        const cats = [...cs].filter(cat=>sub.some(s=>s.category===cat));
+        const packPages = [];
+        if(want("pk-slips")) pkChunk(sub, 8).forEach(ch=>packPages.push({html: pkSlipsPage(group, ch, photos)}));
+        if(want("pk-att")){
+          const groups = {};
+          sub.forEach(s=>{ const k = `${s.testDay||""}|${s.category||""}`; (groups[k] = groups[k] || []).push(s); });
+          Object.keys(groups).sort().forEach(k=>{ const [d, cat] = k.split("|"); pkAttendancePages(group, centre, d, cat, groups[k]).forEach(html=>packPages.push({html})); });
+          for(let b=0;b<blankAtt;b++) packPages.push({html: pkBlankAttendancePage(group, centre, pd||day||"")});
+        }
+        if(want("pk-labels")) pkLabelPages(group, sub).forEach(html=>packPages.push({html}));
+        const sheetCount = {};
+        if(want("pk-sheets")) cats.forEach(cat=>{
           const papers = roundPaperFor(group, {category:cat});
-          const studs = list.filter(s=>s.category===cat);
-          if(!papers.length){ if(studs.length) missing.push(cat); return; }
+          const studs = sub.filter(s=>s.category===cat);
+          if(!papers.length){ missing.add(cat); return; }
           papers.forEach(paper=>{
-            studs.forEach(s=>pages.push({paper, who:{student:s}}));
-            for(let i=0;i<spare;i++) pages.push({paper, who:{spare:`${++spareNo}`}});
+            studs.forEach(s=>packPages.push({paper, who:{student:s}}));
+            for(let k=0;k<spare;k++) packPages.push({paper, who:{spare:`${++spareNo}`}});
+            sheetCount[cat] = {students: studs.length, spares: spare};
           });
         });
-      }
+        if(split) pages.push({html: pkCoverPage(group, centre, pd, pi+1, packDays.length, sub, cats, {slips: want("pk-slips"), att: want("pk-att"), blankAtt, labels: want("pk-labels"), sheetCount}, packPages.length)});
+        pages.push(...packPages);
+      });
       root.innerHTML = "";
-      renderCentrePackagePrint(group, centre, day, pages, missing);
-      logActivity("centre_package", `Prepared the centre package for ${centre}${day?` (${day})`:""}, "${group}": ${pages.length} pages`, roundSlug(group));
+      renderCentrePackagePrint(group, centre, day || (split && packDays.length>1 ? `${packDays.length} day packs` : (packDays[0]||"")), pages, [...missing]);
+      logActivity("centre_package", `Prepared the centre package for ${centre}${day?` (${day})`:""}${split?` in ${packDays.length} day pack(s)`:""}, "${group}": ${pages.length} pages`, roundSlug(group));
     }catch(err){ console.error(err); toast("Couldn't prepare it ("+(err.code||err.message)+")"); btn.disabled = false; btn.textContent = "Prepare for printing"; }
   });
 }
