@@ -710,6 +710,8 @@
   .pc-centre-main b{ display:block; font-size:24px; font-family:'IBM Plex Mono', monospace; line-height:1.1; }
   .pc-centre-main span{ font-size:12px; color:var(--ink-dim); }
   .pc-centre-main .good b{ color:var(--accent); }
+  .pc-stay{ background:var(--accent-soft); }
+  .pc-stay .pc-centre-main{ gap:14px; }
   .pc-centre .cd-bar{ display:block; width:100%; }
   .pc-centre-sub{ font-size:12px; color:var(--ink-dim); margin-top:6px; line-height:1.45; }
   .pk-cover-big{ font-size:30pt; font-weight:800; text-align:center; margin:10mm 0 4mm; line-height:1.15; }
@@ -8526,11 +8528,13 @@ function contactFields(s, p){
     roster:s.roster || roundSlug(s.round||""), round:s.round||""};
 }
 function contactCounts(list){
-  const r = {total:list.length, contacted:0, confirmed:0, declined:0, noResponse:0, notCalled:0, pending:0, acc1:0, acc2:0, accNone:0, accAsk:0, guests:0, guestExceptions:0, msgSent:0, calls:0, callsToday:0, last:""};
+  const r = {total:list.length, contacted:0, confirmed:0, declined:0, noResponse:0, notCalled:0, pending:0, acc1:0, acc2:0, accNone:0, accAsk:0, guests:0, guestExceptions:0, msgSent:0, calls:0, callsToday:0, last:"", accStudents:0, accGuests:0, accPeople:0, personNights:0, dayGuests:0};
   const today = new Date().toISOString().slice(0,10);
   list.forEach(c=>{
     if(wasContacted(c)) r.contacted++; else r.notCalled++;
-    if(c.status==="confirmed"){ r.confirmed++; if(c.accommodation==="1") r.acc1++; else if(c.accommodation==="2") r.acc2++; else if(c.accommodation==="none") r.accNone++; else r.accAsk++; r.guests += guestsOf(c); if(guestsOf(c)>1) r.guestExceptions++; }
+    if(c.status==="confirmed"){ r.confirmed++; if(c.accommodation==="1") r.acc1++; else if(c.accommodation==="2") r.acc2++; else if(c.accommodation==="none") r.accNone++; else r.accAsk++; r.guests += guestsOf(c); if(guestsOf(c)>1) r.guestExceptions++;
+      const nights = c.accommodation==="1" ? 1 : c.accommodation==="2" ? 2 : 0;
+      if(nights){ r.accStudents++; r.accGuests += guestsOf(c); r.accPeople += 1+guestsOf(c); r.personNights += (1+guestsOf(c))*nights; } else r.dayGuests += guestsOf(c); }
     else if(c.status==="declined") r.declined++;
     else { r.pending++; if(c.status==="no_response") r.noResponse++; }
     if(c.officialSentAt) r.msgSent++;
@@ -9034,7 +9038,9 @@ function renderCoord(){
     ${scope==="all" ? `<p class="hint" style="margin:0 0 6px;">You can update any student here. When you change a student assigned to someone else, they are told who changed what.</p>
       <div class="cd-filters" style="margin-bottom:6px;"><select id="co-coord"><option value="">All coordinators (${scoped.length})</option>${coords.map(e=>`<option value="${e?escapeHtml(e):"__none__"}" ${(coCoord===(e||"__none__"))?"selected":""}>${escapeHtml(coordName(e))} (${scoped.filter(c=>(c.coordinatorEmail||"")===e).length})</option>`).join("")}</select></div>` : ""}
     <div class="cd-kpis co-kpis">${cdKpi(K.total, scope==="all"?"Students":"Assigned")}${cdKpi(K.notCalled,"Not called yet",K.notCalled?"warn":"")}${cdKpi(K.msgSent,"Official message sent")}${cdKpi(K.confirmed,"Confirmed","good")}${cdKpi(K.declined,"Not coming",K.declined?"bad":"")}${cdKpi(K.noResponse,"No response",K.noResponse?"warn":"")}${cdKpi(K.acc1+" / "+K.acc2,"Stay 1 day / 2 days")}${cdKpi(K.guests,"Guests")}</div>
-    ${scope==="all" ? `<details class="records-details co-dash" ${window.innerWidth>900?"open":""}><summary class="section-label" style="cursor:pointer; display:inline-block;">Dashboard — coordinators, days and centres</summary>
+    ${scope==="all" ? `<div class="pc-centres">${pcStayTilesHtml(pool)}</div>
+      <div style="margin:0 0 8px;"><button class="btn small primary" id="co-xlsx" title="Summary by centre and district, confirmed students, the hotel list and everyone">⬇ Download list (Excel)</button> <span class="hint">${coCenter||coCoord ? "Downloads what is shown (your filters)." : "Downloads every student of the round."}</span></div>
+      <details class="records-details co-dash" ${window.innerWidth>900?"open":""}><summary class="section-label" style="cursor:pointer; display:inline-block;">Dashboard — coordinators, days and centres</summary>
       <p class="hint" style="margin:4px 0 8px;">Expected on the day: <b>${K.confirmed} students + ${K.guests} guests = ${K.confirmed+K.guests}</b>${K.guestExceptions?` · ${K.guestExceptions} student(s) with more than one guest (exception)`:""}.</p>
       ${pcCoordTableHtml(pool, coordName)}${pcDayCentreTableHtml(pool)}</details>` : ""}
     ${centres.length>1 ? `<div class="cd-chips co-chips"><button class="${!coCenter?"active":""}" data-co-center="">All centres</button>${centres.map(ce=>`<button class="${coCenter===ce?"active":""}" data-co-center="${escapeHtml(ce)}">📍 ${escapeHtml(ce)} (${byCoord.filter(c=>centreOf(c)===ce).length})</button>`).join("")}</div>` : ""}
@@ -9056,6 +9062,7 @@ function renderCoord(){
   document.getElementById("co-round")?.addEventListener("change", e=>{ coRound = e.target.value; try{ localStorage.setItem("pmcqb-co-round", coRound); }catch(_){} renderCoord(); });
   main.querySelectorAll("[data-co-scope]").forEach(b=>b.addEventListener("click", ()=>{ coScope = b.dataset.coScope; try{ localStorage.setItem("pmcqb-co-scope", coScope); }catch(_){} renderCoord(); }));
   document.getElementById("co-coord")?.addEventListener("change", e=>{ coCoord = e.target.value; renderCoord(); });
+  document.getElementById("co-xlsx")?.addEventListener("click", ()=>exportCallsWorkbook(pool, coRound, [coCenter, coCoord ? coordName(coCoord==="__none__"?"":coCoord) : ""].filter(Boolean).join(" · ") || "Everyone").catch(err=>{ console.error(err); toast("Couldn't build the file ("+(err.message||err)+")"); }));
   document.getElementById("co-see-notify")?.addEventListener("click", e=>{ e.preventDefault(); coScope = "mine"; coFilter = "notify"; coDay = ""; renderCoord(); });
   const q = document.getElementById("co-q");
   q?.addEventListener("input", ()=>{ coQuery = q.value; renderCoord(); const q2 = document.getElementById("co-q"); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); });
@@ -9106,8 +9113,24 @@ function pcCentreTilesHtml(roster, contacts){
       <div class="pc-centre-name">📍 ${escapeHtml(ce)}</div>
       <div class="pc-centre-main"><div><b>${enrolled}</b><span>enrolled</span></div><div class="good"><b>${k.confirmed}</b><span>confirmed</span></div></div>
       <div class="cd-bar"><span style="width:${pct}%"></span></div>
-      <div class="pc-centre-sub">${pct}% confirmed · ${k.declined} not coming · ${k.pending} pending${enrolled>(byC[ce]||[]).length?` · ${enrolled-(byC[ce]||[]).length} not assigned`:""}${!enrolled && (byC[ce]||[]).length ? `<br><span style="color:var(--gold);">⚠ The calling list still has ${(byC[ce]||[]).length} student(s) here but the student list doesn't — click ⟳ Refresh contact details.</span>` : ""}<br>Expected on the day: <b>${k.confirmed+k.guests}</b> (${k.confirmed} + ${k.guests} guests)</div>
-    </div>`; }).join("")}</div>`;
+      <div class="pc-centre-sub">${k.accStudents ? `<b>🛏 ${k.accStudents} staying</b> (+${k.accGuests} guest${k.accGuests===1?"":"s"}) · ` : ""}${pct}% confirmed · ${k.declined} not coming · ${k.pending} pending${enrolled>(byC[ce]||[]).length?` · ${enrolled-(byC[ce]||[]).length} not assigned`:""}${!enrolled && (byC[ce]||[]).length ? `<br><span style="color:var(--gold);">⚠ The calling list still has ${(byC[ce]||[]).length} student(s) here but the student list doesn't — click ⟳ Refresh contact details.</span>` : ""}<br>Expected on the day: <b>${k.confirmed+k.guests}</b> (${k.confirmed} + ${k.guests} guests)</div>
+    </div>`; }).join("")}${pcStayTilesHtml(contacts)}</div>`;
+}
+// Accommodation and guests at a glance (Dec 2026, real request: "how many are
+// taking accommodation and total guests for accommodation, so they can be
+// separated easily"). Confirmed students only.
+function pcStayTilesHtml(contacts){
+  const k = contactCounts(contacts);
+  return `<div class="pc-centre pc-stay">
+      <div class="pc-centre-name">🛏 Accommodation</div>
+      <div class="pc-centre-main"><div><b>${k.accStudents}</b><span>students</span></div><div><b>${k.accGuests}</b><span>their guests</span></div><div class="good"><b>${k.accPeople}</b><span>people to house</span></div></div>
+      <div class="pc-centre-sub">1 night: <b>${k.acc1}</b> students · 2 nights: <b>${k.acc2}</b> students<br>Person-nights: <b>${k.personNights}</b>${k.accAsk?` · <span style="color:var(--gold);">${k.accAsk} confirmed not asked yet</span>`:""}</div>
+    </div>
+    <div class="pc-centre pc-stay">
+      <div class="pc-centre-name">👥 Guests</div>
+      <div class="pc-centre-main"><div><b>${k.guests}</b><span>all guests</span></div><div><b>${k.accGuests}</b><span>staying</span></div><div><b>${k.dayGuests}</b><span>day only</span></div></div>
+      <div class="pc-centre-sub">${k.guestExceptions ? `<span style="color:var(--gold);">${k.guestExceptions} student(s) bring more than 1 guest (exception)</span><br>` : ""}Expected on the day: <b>${k.confirmed+k.guests}</b> (${k.confirmed} students + ${k.guests} guests)</div>
+    </div>`;
 }
 function renderDashPrecontest(body){
   ensureCdContacts(cdGroup);
@@ -9548,6 +9571,43 @@ async function exportRoundStudentsExcel(){
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Students");
   XLSX.writeFile(wb, xlsxName("students"));
 }
+// The hotel's list (Dec 2026, real request: "send the guest list with student
+// details to the hotel for the students taking accommodation"): one row per
+// confirmed student staying 1 or 2 nights, with their guests.
+function hotelListRows(contacts){
+  const stay = contacts.filter(c=>c.status==="confirmed" && (c.accommodation==="1" || c.accommodation==="2"))
+    .sort((a,b)=>String(a.center||a.testCity||"").localeCompare(String(b.center||b.testCity||"")) || String(a.testDay||"").localeCompare(String(b.testDay||"")) || String(a.name||"").localeCompare(String(b.name||"")));
+  const rows = stay.map((c,i)=>[i+1, c.center||c.testCity||"", c.testDay||"", +c.accommodation, c.name||"", c.fatherName||"", c.formB||"", c.rollNo??"", c.category||"", c.district||c.city||"", c.school||"", c.phone||"", c.whatsapp||"", guestsOf(c), 1+guestsOf(c), (1+guestsOf(c))*(+c.accommodation), c.reason||""]);
+  const tot = rows.reduce((t,r)=>({g:t.g+r[13], p:t.p+r[14], n:t.n+r[15]}), {g:0,p:0,n:0});
+  return [["#","Centre","Test day","Nights","Student name","Father name","Form B","Roll no","Category","District","School","Phone","WhatsApp","Guests","People (student + guests)","Person-nights","Comment"], ...rows, [], ["","","","","TOTAL: "+rows.length+" students","","","","","","","","",tot.g,tot.p,tot.n,""]];
+}
+function centreDistrictRows(contacts){
+  const one = (label, arr)=>{ const k = contactCounts(arr); return [label, k.total, k.confirmed, k.declined, k.pending, k.acc1, k.acc2, k.accStudents, k.accGuests, k.accPeople, k.personNights, k.guests, k.confirmed+k.guests]; };
+  const head = ["","Students","Confirmed","Not coming","Pending","Stay 1 night","Stay 2 nights","Staying students","Their guests","People to house","Person-nights","All guests","Expected on the day"];
+  const group = f=>{ const m = {}; contacts.forEach(c=>{ const k = f(c); (m[k] = m[k] || []).push(c); }); return Object.entries(m).sort((a,b)=>a[0].localeCompare(b[0])); };
+  return [["By test centre", ...head.slice(1)], ...group(c=>c.center||c.testCity||"(no centre)").map(([k,a])=>one(k,a)), one("TOTAL", contacts), [],
+    ["By centre and day", ...head.slice(1)], ...group(c=>`${c.center||c.testCity||"(no centre)"} · ${c.testDay||"(no day)"}`).map(([k,a])=>one(k,a)), [],
+    ["By district", ...head.slice(1)], ...group(c=>c.district||c.city||"(no district)").map(([k,a])=>one(k,a)), [],
+    ["By centre and district", ...head.slice(1)], ...group(c=>`${c.center||c.testCity||"(no centre)"} · ${c.district||c.city||"(no district)"}`).map(([k,a])=>one(k,a))];
+}
+// Pre-contest manager's download (and anyone on the Everyone view): the whole
+// list on screen -- summary by centre and district, confirmed students, the
+// hotel list and everyone.
+async function exportCallsWorkbook(contacts, round, label){
+  const XLSX = await loadSheetJS();
+  const coordName = e=>allTeachers.find(t=>t.email===e)?.name || contacts.find(c=>c.coordinatorEmail===e)?.coordinatorName || e || "Not assigned";
+  const head = ["Form B","Roll no","Name","Father name","Category","Test day","Test centre","District","City","School","Phone","WhatsApp","Coordinator","Attendance","Accommodation","Guests","Comment","Official message sent","Calls","Last call"];
+  const rowOf = c=>[c.formB, c.rollNo??"", c.name||"", c.fatherName||"", c.category||"", c.testDay||"", c.center||c.testCity||"", c.district||"", c.city||"", c.school||"", c.phone||"", c.whatsapp||"", coordName(c.coordinatorEmail), c.status?attLabel(c.status):(c.callCount?"Called, no status":"Not called yet"), accomText(c), c.status==="confirmed"?guestsOf(c):"", c.reason||"", c.officialSentAt?"Yes":"", c.callCount||0, c.lastContactAt||""];
+  const sort = (a,b)=>String(a.center||a.testCity||"").localeCompare(String(b.center||b.testCity||"")) || String(a.district||"").localeCompare(String(b.district||"")) || String(a.name||"").localeCompare(String(b.name||""));
+  const all = contacts.slice().sort(sort);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Round", round], ["List", label||"Everyone"], ["Downloaded", new Date().toLocaleString()], [], ...centreDistrictRows(all)]), "Summary");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...all.filter(c=>c.status==="confirmed").map(rowOf)]), "Confirmed");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(hotelListRows(all)), "Hotel list");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...all.map(rowOf)]), "Everyone");
+  XLSX.writeFile(wb, `${roundSlug(round)}_calls_${roundSlug(label||"everyone")}_${new Date().toISOString().slice(0,10)}.xlsx`);
+  logActivity("calls_downloaded", `Downloaded the calls list (${label||"everyone"}) for "${round}"`, roundSlug(round));
+}
 async function exportAttendanceExcel(){
   const XLSX = await loadSheetJS();
   ensureCdContacts(cdGroup);
@@ -9560,7 +9620,7 @@ async function exportAttendanceExcel(){
   const K = contactCounts(contacts);
   const summary = [["Round", cdGroup], ["Category", cdLevel||"All"], ["Downloaded", new Date().toLocaleString()], [],
     ["On the student list", contacts.length+unassigned.length], ["Assigned to a coordinator", contacts.length], ["Contacted", K.contacted], ["Confirmed", K.confirmed], ["Declined (not coming)", K.declined], ["Pending", K.pending], ["  of which no response", K.noResponse], ["  of which not called yet", K.notCalled],
-    ["Accommodation 1 day", K.acc1], ["Accommodation 2 days", K.acc2], ["Accommodation not needed", K.accNone], ["Accommodation not asked yet", K.accAsk], ["Guests", K.guests], ["Expected people (students + guests)", K.confirmed+K.guests], [],
+    ["Accommodation 1 day", K.acc1], ["Accommodation 2 days", K.acc2], ["Students staying", K.accStudents], ["Guests staying with them", K.accGuests], ["People to house", K.accPeople], ["Person-nights", K.personNights], ["Day-only guests", K.dayGuests], ["Accommodation not needed", K.accNone], ["Accommodation not asked yet", K.accAsk], ["Guests", K.guests], ["Expected people (students + guests)", K.confirmed+K.guests], [],
     ["Coordinator","Assigned","Contacted","Confirmed","Declined","No response","Not called","Calls logged"],
     ...Object.entries(contacts.reduce((m,c)=>{ (m[c.coordinatorEmail||""] = m[c.coordinatorEmail||""] || []).push(c); return m; }, {})).map(([e,arr])=>{ const k = contactCounts(arr); return [coordName(e), k.total, k.contacted, k.confirmed, k.declined, k.noResponse, k.notCalled, k.calls]; })];
   const calls = [];
@@ -9570,6 +9630,8 @@ async function exportAttendanceExcel(){
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summary), "Summary");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...contacts.map(rowOf), ...unassigned.map(s=>[s.formB, s.name||"", s.fatherName||"", s.category||"", s.testDay||"", s.center||s.testCity||"", s.city||"", s.district||"", s.school||"", s.phone||"", "", "(not assigned)", "Not called yet"])]), "Attendance");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...contacts.filter(c=>c.status==="confirmed" && (c.accommodation==="1"||c.accommodation==="2")).map(rowOf)]), "Accommodation");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(hotelListRows(contacts)), "Hotel list");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(centreDistrictRows(contacts)), "By centre and district");
   const dc = {}; contacts.forEach(c=>{ const k = `${c.testDay||"(no day)"}|${c.center||c.testCity||"(no centre)"}`; (dc[k] = dc[k] || []).push(c); });
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Test day","Centre","Assigned","Confirmed","Declined","Pending","Stay 1 day","Stay 2 days","Guests","Expected people"],
     ...Object.entries(dc).sort((a,b)=>a[0].localeCompare(b[0])).map(([k,arr])=>{ const [d,ce] = k.split("|"), x = contactCounts(arr); return [d, ce, x.total, x.confirmed, x.declined, x.pending, x.acc1, x.acc2, x.guests, x.confirmed+x.guests]; })]), "By day and centre");
