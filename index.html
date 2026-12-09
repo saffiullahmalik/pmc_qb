@@ -710,6 +710,9 @@
   .pc-centre-main b{ display:block; font-size:24px; font-family:'IBM Plex Mono', monospace; line-height:1.1; }
   .pc-centre-main span{ font-size:12px; color:var(--ink-dim); }
   .pc-centre-main .good b{ color:var(--accent); }
+  .cheat-r.on{ background:var(--red); color:#fff; border-color:var(--red); }
+  .cheat-banner{ border-color:var(--red) !important; background:var(--red-soft) !important; }
+  .cheat-tag{ margin-top:3px; font-size:12px; color:var(--red); font-weight:600; }
   .pb{ margin:0 0 10px; }
   .pb-sum{ display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); gap:6px; margin-bottom:10px; }
   .pb-k{ border:1px solid var(--border); border-radius:10px; background:var(--surface); padding:7px 9px; min-width:0; }
@@ -7281,6 +7284,50 @@ function reTally(c){
   qs.forEach((q,i)=>{ if(gradeResponse(q, reDraft[i]).chosenLabel!=="") answered++; });
   return {answered, blank: qs.length-answered, total: qs.length};
 }
+/* Cheating report (Dec 2026, real request: "a button for the response entry
+   account to red-mark any student caught cheating, after scanning the bubble
+   sheet, with remarks on what he / she did"). Stored on the result as
+   `cheating` {reasons[], remark, by, byName, at} and as a manual integrity
+   flag; the student is NOT dropped automatically -- the admin decides in the
+   Contest Dashboard's Results (Count / Exclude). If the student has no saved
+   result yet, the report is kept and saved with the entry. */
+const CHEAT_REASONS = ["Copying from another student","Using a phone or device","Cheat sheet / notes","Talking or signalling","Someone else sitting the paper","Leaving the hall without permission","Other"];
+let reCheatDraft = null;   // {formB, reasons, remark} until the entry is saved
+function reCheatFor(s, existing){ return existing?.cheating || (reCheatDraft && reCheatDraft.formB===s.formB ? reCheatDraft : null); }
+function openCheatDialog(c, s, existing){
+  const cur = reCheatFor(s, existing);
+  const chosen = new Set(cur?.reasons||[]);
+  const root = document.getElementById("confirm-root");
+  root.innerHTML = `<div class="overlay" style="z-index:230;"><div class="gate-card" style="width:min(480px,94vw); text-align:left;">
+    <h2 style="margin-top:0; font-size:16px; color:var(--red);">🚩 Report cheating — ${escapeHtml(s.name||s.formB)}${s.rollNo?` (roll ${escapeHtml(String(s.rollNo))})`:""}</h2>
+    <p class="hint" style="margin-top:0;">What did the student do? Tick all that apply and describe it. The admin sees this and decides whether the result counts.</p>
+    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">${CHEAT_REASONS.map(r=>`<button type="button" class="btn small cheat-r ${chosen.has(r)?"on":""}" data-cheat-r="${escapeHtml(r)}">${escapeHtml(r)}</button>`).join("")}</div>
+    <div class="field"><label>Remarks (required)</label><textarea id="cheat-remark" rows="3" placeholder="e.g. Caught copying from the student on the left at 10:40; invigilator Ali saw it">${escapeHtml(cur?.remark||"")}</textarea></div>
+    <div style="display:flex; gap:8px;"><button class="btn ghost" id="cheat-cancel">Cancel</button><span style="flex:1;"></span><button class="btn" id="cheat-save" style="background:var(--red); color:#fff; border-color:var(--red);">🚩 Save report</button></div></div></div>`;
+  root.querySelectorAll("[data-cheat-r]").forEach(b=>b.addEventListener("click", ()=>{ const r = b.dataset.cheatR; chosen.has(r) ? chosen.delete(r) : chosen.add(r); b.classList.toggle("on"); }));
+  document.getElementById("cheat-cancel").addEventListener("click", ()=>{ root.innerHTML = ""; });
+  document.getElementById("cheat-save").addEventListener("click", async e=>{
+    const remark = document.getElementById("cheat-remark").value.trim();
+    if(!chosen.size){ toast("Tick what the student did"); return; }
+    if(remark.length<5){ toast("Write a remark describing what happened"); document.getElementById("cheat-remark").focus(); return; }
+    const now = new Date().toISOString(), by = currentUser.email, byName = currentUser.displayName||currentUser.email;
+    const report = {reasons:[...chosen], remark, by, byName, at:now};
+    const id = `${c.id}_${s.formB}`;
+    e.target.disabled = true;
+    try{
+      if(existing && (existing.source==="manual_entry" || canManageContests)){
+        await updateDoc(doc(db,"examSubmissions",id), {cheating:report, "integrityFlags.manual": arrayUnion({reason:`Cheating: ${report.reasons.join(", ")} — ${remark}`, by, byName, at:now}), reviewStatus:"flagged"});
+        existing.cheating = report;
+        reCheatDraft = null;
+        toast("Cheating report saved");
+      } else {
+        reCheatDraft = {formB:s.formB, ...report};
+        toast("Report kept — it's saved with the entry when you press Review & save");
+      }
+      root.innerHTML = ""; renderReEntry(c);
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); e.target.disabled = false; }
+  });
+}
 function renderReEntry(c){
   const box = document.getElementById("re-entry");
   if(!box || !reStudent) return;
@@ -7302,9 +7349,11 @@ function renderReEntry(c){
       ${existing ? `<div class="callout ${lockedQuilgo?"warn":""}" style="margin-top:8px;">${lockedQuilgo
         ? `This student's result for this paper came from a Quilgo import. ${canManageContests?"Saving here will replace it.":"It can't be changed here — ask an admin."}`
         : `Already entered by <b>${escapeHtml(existing.updatedByName||existing.enteredByName||"—")}</b> on ${fmtDate(existing.updatedAt||existing.enteredAt)}${existing.center&&existing.center!==reCenter&&reCenter?` at ${escapeHtml(existing.center)}`:""}${canManageContests?` (score ${existing.score??0}/${existing.totalQuestions??qs.length})`:""}. ${reScan ? "The scanned answers below replace them when you save" : "Their answers are loaded below"} — saving again replaces them (the change is recorded).${existing.hasScan?` <button class="btn small" id="re-view-scan" style="margin-left:6px;">📄 View saved scan</button>`:""}`}</div>` : ""}
+      ${(()=>{ const ch = reCheatFor(s, existing); return ch ? `<div class="callout cheat-banner" style="margin-top:8px;">🚩 <b>Reported for cheating</b>${existing?.cheating?"":" (saved with the entry)"}: ${escapeHtml((ch.reasons||[]).join(", "))} — ${escapeHtml(ch.remark||"")} <span class="hint">· ${escapeHtml(ch.byName||ch.by||"")}${ch.at?`, ${fmtDate(ch.at)}`:""}</span></div>` : ""; })()}
       <div class="re-scan-btns">
         <button class="btn primary" id="re-scan-live">📷 Scan sheet</button>
         <label class="btn" style="cursor:pointer; justify-content:center;">🖼 Photo<input type="file" accept="image/*" id="re-scan-file" hidden /></label>
+        <button class="btn" id="re-cheat" style="color:var(--red); border-color:var(--red); justify-content:center;">🚩 ${reCheatFor(s, existing)?"Edit cheating report":"Report cheating"}</button>
       </div>
       <p class="hint re-kbd-hint">Or tap the answers. On a keyboard: type letters straight through (A, B, C…); 0 or space = blank; ↑/↓ move.</p>
       <div id="re-scan-status"></div>
@@ -7324,6 +7373,7 @@ function renderReEntry(c){
   document.getElementById("re-review").addEventListener("click", ()=>openReReview(c));
   document.getElementById("re-scan-file").addEventListener("change", e=>{ const f = e.target.files[0]; e.target.value = ""; if(f) scanResponseSheet(c, f); });
   document.getElementById("re-scan-live").addEventListener("click", ()=>openLiveScanner(c));
+  document.getElementById("re-cheat").addEventListener("click", ()=>openCheatDialog(c, s, existing));
   document.getElementById("re-view-scan")?.addEventListener("click", ()=>openScanProof(c.id, s.formB));
   grid.querySelectorAll("[data-re-set]").forEach(b=>b.addEventListener("click", ()=>{
     const [i, v] = b.dataset.reSet.split("|");
@@ -7514,7 +7564,8 @@ async function saveReEntry(c, graded, force){
         completelyFilled: answers.every(a=>a.chosenLabel!==""),
         answers, source: "manual_entry", entryMethod: reScan ? "scan" : "typed", rosterMatched: !s.adHoc,
         meritStatus: existing?.meritStatus || "eligible", reviewStatus: existing?.reviewStatus || "unreviewed",
-        integrityFlags: existing?.integrityFlags || {auto:[], manual:[]},
+        integrityFlags: (()=>{ const f = existing?.integrityFlags || {auto:[], manual:[]}; const d = reCheatDraft && reCheatDraft.formB===s.formB ? reCheatDraft : null; return d ? {...f, manual:[...(f.manual||[]), {reason:`Cheating: ${d.reasons.join(", ")} — ${d.remark}`, by:d.by, byName:d.byName, at:d.at}]} : f; })(),
+        cheating: (reCheatDraft && reCheatDraft.formB===s.formB) ? {reasons:reCheatDraft.reasons, remark:reCheatDraft.remark, by:reCheatDraft.by, byName:reCheatDraft.byName, at:reCheatDraft.at} : (existing?.cheating || null),
         enteredBy: existing?.enteredBy || by, enteredByName: existing?.enteredByName || byName, enteredAt: existing?.enteredAt || now,
         updatedBy: by, updatedByName: byName, updatedAt: now,
         importedAt: existing?.importedAt || now, importedBy: existing?.importedBy || by,
@@ -7530,6 +7581,7 @@ async function saveReEntry(c, graded, force){
     });
     if(result.conflict) return {conflict: result.conflict};
     reSubsByFormB.set(s.formB, {id, ...saved});
+    if(reCheatDraft && reCheatDraft.formB===s.formB) reCheatDraft = null;
     reLoadedVersion = saved.updatedAt;
     // No activity-log line per routine entry (the result's entryHistory
     // already records who saved what, when) -- 5,000 extra writes on an
@@ -9822,6 +9874,7 @@ function computeCategoryResults(group, level, subsAll, settings){
     r.r3 += s.score||0;
     if(s.hasScan) (r.scans = r.scans||[]).push(s.contestId);
     if(s.meritStatus==="excluded") r.excluded = true;
+    if(s.cheating) (r.cheats = r.cheats||[]).push({...s.cheating, subId: s.id || `${s.contestId}_${s.formB}`, meritStatus: s.meritStatus||"eligible"});
     r.enteredBy.add(s.source==="manual_entry" ? (s.updatedByName||s.enteredByName||"—") : "Quilgo import");
     (s.answers||[]).forEach(a=>{
       if(a.result!=="Correct") return;
@@ -10208,6 +10261,7 @@ function renderDashOverview(body){
       ${(()=>{ const reg = (studentsCache||[]).filter(s=>s.registration?.status==="verified" && (!cdLevel || s.category===cdLevel)).length; return reg ? cdKpi(reg, "Verified at the desk", "good") : ""; })()}
       ${cdKpi(t.entered, "Results in", "good")}
       ${(()=>{ const ids = new Set(P.papers.map(c=>c.id)); const n = (cdSubs||[]).filter(s=>ids.has(s.contestId) && s.enteredWithoutRegistration).length; return n ? cdKpi(n, "Entered without registration", "warn") : ""; })()}
+      ${(()=>{ const ids = new Set(P.papers.map(c=>c.id)); const n = (cdSubs||[]).filter(s=>ids.has(s.contestId) && s.cheating).length; return n ? cdKpi(n, "🚩 Reported for cheating (see Results)", "bad") : ""; })()}
       ${cdKpi(pend, "Pending entry", pend?"warn":"")}
       ${physical ? cdKpi(t.scanned, "Scanned sheets") : ""}
       ${physical ? cdKpi(t.toCheck, "Waiting for a check", t.toCheck?"warn":"") : ""}
@@ -10257,7 +10311,7 @@ function renderDashMerit(body){
       <thead><tr><th>Rank</th><th>Roll</th><th>Name</th><th>Form B</th><th>School</th><th>Centre</th><th>R1</th><th>R2</th><th>R3/${R.r3Max}</th><th>Final</th><th title="Sum of (1 − p) over questions answered correctly">Tie pts</th><th>In VSS</th><th>Scan</th></tr></thead>
       <tbody>${shown.map(r=>`<tr style="${r.excluded||r.notCounted?"opacity:.55;":""}">
         <td class="mono">${r.excluded?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Excluded</span>`:r.notCounted?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Not counted</span>`:`<b>${r.rank}</b>${r.tied?" =":""}`}</td>
-        <td class="mono">${r.rollNo??""}</td><td><a href="#" data-cd-edit="${escapeHtml(r.formB)}" title="Edit student details">${escapeHtml(r.name||"—")}</a></td><td class="mono">${escapeHtml(r.formB)}</td><td>${escapeHtml(r.school||"")}</td><td>${escapeHtml(r.center||r.testCity||"")}</td>
+        <td class="mono">${r.rollNo??""}</td><td><a href="#" data-cd-edit="${escapeHtml(r.formB)}" title="Edit student details">${escapeHtml(r.name||"—")}</a>${(r.cheats||[]).map(ch=>`<div class="cheat-tag">🚩 Cheating: ${escapeHtml((ch.reasons||[]).join(", "))} — ${escapeHtml(ch.remark||"")} <span class="hint">(${escapeHtml(ch.byName||ch.by||"")})</span>${canManageContests?` <button class="btn small" data-cheat-merit="${escapeHtml(ch.subId)}" data-v="${ch.meritStatus==="excluded"?"eligible":"excluded"}">${ch.meritStatus==="excluded"?"Count again":"Exclude from merit"}</button>`:""}</div>`).join("")}</td><td class="mono">${escapeHtml(r.formB)}</td><td>${escapeHtml(r.school||"")}</td><td>${escapeHtml(r.center||r.testCity||"")}</td>
         <td class="mono">${fmt(r.r1)}</td><td class="mono">${fmt(r.r2)}</td><td class="mono">${r.r3}</td><td class="mono"><b>${fmt(r.final)}</b></td><td class="mono">${fmt(r.hard)}</td>
         <td>${r.vssFlag && r.vssClasses!=null ? `<div class="hint" style="white-space:nowrap;">${r.vssClasses} VSS class${r.vssClasses===1?"":"es"}</div>` : r.vssFlag ? `<div class="hint">classes not asked</div>` : ""}${r.vssFlag ? (canManageContests ? `<select data-vss-decision="${escapeHtml(r.formB)}" style="font-size:12px; ${r.decision?"":"border-color:var(--gold);"}"><option value="" ${!r.decision?"selected":""}>⚑ Decide…</option><option value="count" ${r.decision==="count"?"selected":""}>Count</option><option value="exclude" ${r.decision==="exclude"?"selected":""}>Don't count</option></select>` : (r.decision==="count"?"Counted":r.decision==="exclude"?"Not counted":"⚑ Pending")) : ""}</td>
         <td>${(r.scans||[]).map(cid=>{ const p = R.papers.find(x=>x.id===cid); return `<button class="btn small" data-scan-proof="${escapeHtml(cid)}|${escapeHtml(r.formB)}" title="View the scanned sheet">📄${R.papers.length>1&&p?` D${p.day}S${p.slot}`:""}</button>`; }).join(" ")}</td>
@@ -10275,6 +10329,17 @@ function renderDashMerit(body){
   document.getElementById("cd-vss-only-btn")?.addEventListener("click", ()=>{ cdVssOnly = true; cdShowAll = false; renderDashboardBody(); });
   body.querySelectorAll("[data-scan-proof]").forEach(b=>b.addEventListener("click", ()=>{ const [cid, f] = b.dataset.scanProof.split("|"); openScanProof(cid, f); }));
   body.querySelectorAll("[data-cd-edit]").forEach(a=>a.addEventListener("click", e=>{ e.preventDefault(); openRoundStudentEditor(cdGroup, a.dataset.cdEdit); }));
+  body.querySelectorAll("[data-cheat-merit]").forEach(b=>b.addEventListener("click", async ()=>{
+    const id = b.dataset.cheatMerit, v = b.dataset.v;
+    if(v==="excluded" && !(await confirmDialog("Exclude this student's result from the merit list because of cheating? You can count it again later.", {danger:true}))) return;
+    b.disabled = true;
+    try{
+      await updateDoc(doc(db,"examSubmissions",id), {meritStatus:v});
+      const s = (cdSubs||[]).find(x=>(x.id||`${x.contestId}_${x.formB}`)===id); if(s) s.meritStatus = v;
+      logActivity("cheating_decision", `${v==="excluded"?"Excluded":"Counted again"} a result reported for cheating (${id})`, id);
+      toast(v==="excluded" ? "Excluded from the merit list" : "Counted again"); renderDashboardBody();
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); b.disabled = false; }
+  }));
   body.querySelectorAll("[data-vss-decision]").forEach(sel=>sel.addEventListener("change", async ()=>{
     const formB = sel.dataset.vssDecision, v = sel.value;
     sel.disabled = true;
