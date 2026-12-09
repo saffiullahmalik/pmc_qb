@@ -241,6 +241,14 @@
   .co-reason{ margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .co-call{ min-width:52px; min-height:52px; justify-content:center; font-size:22px; text-decoration:none; border-radius:50%; }
   @media (max-width:640px){ .co-kpis .cd-kpi .n{ font-size:20px; } }
+  .fc-stage{ position:relative; background:#111; border-radius:12px; overflow:hidden; aspect-ratio:3/4; max-height:62vh; margin:0 auto; }
+  .fc-stage video, .fc-stage #fc-shot{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .fc-guide{ position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  .fc-msg{ position:absolute; left:8px; right:8px; bottom:8px; color:#fff; font-size:14px; font-weight:600; text-align:center; background:rgba(0,0,0,0.55); border-radius:8px; padding:6px 8px; }
+  .fc-msg.ok{ background:rgba(31,157,85,0.85); }
+  .rd-live{ position:relative; }
+  .rd-retake{ position:absolute; bottom:6px; right:6px; }
+  .rd-stations{ margin:6px 0 2px; }
   .rd-faces{ display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:8px; }
   .rd-photo{ aspect-ratio:3/4; border:1px solid var(--border); border-radius:10px; background:var(--surface-2,#f4f4f4); display:flex; align-items:center; justify-content:center; overflow:hidden; }
   .rd-photo img{ width:100%; height:100%; object-fit:cover; }
@@ -7961,6 +7969,17 @@ function regStatusPill(e){
 let rdGroup = (()=>{ try{ return localStorage.getItem("pmcqb-rd-group")||""; }catch(e){ return ""; } })();
 let rdCenter = (()=>{ try{ return localStorage.getItem("pmcqb-rd-center")||""; }catch(e){ return ""; } })();
 let rdUnsub = null, rdFor = "", rdList = new Map(), rdReady = false, rdTab = "waiting", rdOpen = null, rdQuery = "", rdView = "desk";
+// Desk stations (Dec 2026, real request: "one desk account takes only the
+// photo, another checks the details, another gives the registration slip").
+// Chosen per device; "All steps" does everything at one desk.
+const RD_STATIONS = [["all","All steps"],["photo","📷 Photo"],["verify","✓ Verify"],["slip","🎫 Slip"]];
+let rdStation = (()=>{ try{ return localStorage.getItem("pmcqb-rd-station")||"all"; }catch(e){ return "all"; } })();
+const RD_TABS = {
+  photo: [["needphoto","Need photo", s=>!s.deskPhoto],["photodone","Photo taken", s=>!!s.deskPhoto]],
+  slip: [["slipwait","Verified, no slip yet", s=>s.registration?.status==="verified" && !s.deskSlip],["slipdone","Slip given", s=>!!s.deskSlip]],
+  desk: [["waiting","Waiting", s=>!s.registration],["verified","Verified", s=>s.registration?.status==="verified"],["flagged","Not verified", s=>s.registration && s.registration.status!=="verified"]],
+};
+function rdTabsNow(){ return RD_TABS[rdStation==="photo" ? "photo" : rdStation==="slip" ? "slip" : "desk"]; }
 function stopRdSubs(){ if(rdUnsub){ rdUnsub(); rdUnsub = null; } rdFor = ""; rdReady = false; }
 function rdRounds(){ return allRoundGroups(true); }
 function renderRegDesk(){
@@ -7975,6 +7994,7 @@ function renderRegDesk(){
     <div class="re-head">
       <div class="re-head-row"><h1 style="margin:0; font-size:18px;">Registration Desk</h1>
         <div style="display:flex; gap:6px;">${canManageContests ? `<button class="btn small ${rdView==="log"?"primary":""}" id="rd-log">📜 Log</button>` : ""}<button class="btn small" id="rd-refresh" title="Reload">↻</button></div></div>
+      <div class="cd-chips rd-stations">${RD_STATIONS.map(([k,l])=>`<button class="${rdStation===k?"active":""}" data-rd-station="${k}">${l}</button>`).join("")}</div>
       ${rounds.length ? `<div class="re-pickers">
         <select id="rd-round">${rounds.map(r=>`<option ${r===rdGroup?"selected":""}>${escapeHtml(r)}</option>`).join("")}</select>
         <select id="rd-center"><option value="">All centres</option>${centers.map(c=>`<option ${c===rdCenter?"selected":""}>${escapeHtml(c)}</option>`).join("")}</select>
@@ -7985,6 +8005,7 @@ function renderRegDesk(){
   document.getElementById("rd-center")?.addEventListener("change", e=>{ rdCenter = e.target.value; rdOpen = null; stopRdSubs(); try{ localStorage.setItem("pmcqb-rd-center", rdCenter); }catch(_){} renderRegDesk(); });
   document.getElementById("rd-refresh").addEventListener("click", ()=>{ stopRdSubs(); if(roster) delete studentSummaries[roster]; renderRegDesk(); });
   document.getElementById("rd-log")?.addEventListener("click", ()=>{ rdView = rdView==="log" ? "desk" : "log"; renderRegDesk(); });
+  main.querySelectorAll("[data-rd-station]").forEach(b=>b.addEventListener("click", ()=>{ rdStation = b.dataset.rdStation; try{ localStorage.setItem("pmcqb-rd-station", rdStation); }catch(_){} rdOpen = null; rdQuery = ""; rdTab = rdTabsNow()[0][0]; rdView = "desk"; renderRegDesk(); }));
   if(!rdGroup) return;
   if(!sum){ loadStudentSummary(roster).then(()=>{ if(currentTab==="regdesk") renderRegDesk(); }); return; }
   if(rdView==="log") return renderRegLog();
@@ -8002,24 +8023,42 @@ function renderRegDesk(){
 function renderRdList(){
   const body = document.getElementById("rd-body"); if(!body) return;
   const all = [...rdList.values()];
-  const groups = {waiting:all.filter(s=>!s.registration), verified:all.filter(s=>s.registration?.status==="verified"), flagged:all.filter(s=>s.registration && s.registration.status!=="verified")};
+  const TABS = rdTabsNow();
+  if(!TABS.some(t=>t[0]===rdTab)) rdTab = TABS[0][0];
+  const groups = Object.fromEntries(TABS.map(([k,,f])=>[k, all.filter(f)]));
   const qv = rdQuery.trim().toLowerCase(), d = qv.replace(/\D/g,"");
   const isNum = /^[#\s\d-]+$/.test(qv);
   const match = s=>!qv || (isNum ? (d.length<=5 ? +s.rollNo===+d : String(s.formB).includes(d)) : [s.name,s.fatherName,s.school].some(v=>String(v||"").toLowerCase().includes(qv)));
   const src = qv ? all : groups[rdTab];
   const list = src.filter(match).sort((a,b)=>String(a.name||"").localeCompare(String(b.name||"")));
   body.innerHTML = `
-    <div class="re-tabs">${[["waiting","Waiting"],["verified","Verified"],["flagged","Not verified"]].map(([k,l])=>`<button type="button" class="${rdTab===k&&!qv?"active":""}" data-rd-tab="${k}">${l} <b>${rdReady?groups[k].length:"…"}</b></button>`).join("")}</div>
+    <div class="re-tabs">${TABS.map(([k,l])=>`<button type="button" class="${rdTab===k&&!qv?"active":""}" data-rd-tab="${k}">${l} <b>${rdReady?groups[k].length:"…"}</b></button>`).join("")}</div>
+    ${rdStation==="photo" ? `<p class="hint" style="margin:4px 2px;">Photo station: find the student, tap them, and the camera opens. The photo is taken when the face is straight and in the oval; check it and Save.</p>`
+      : rdStation==="slip" ? `<p class="hint" style="margin:4px 2px;">Slip station: tap a verified student to print their admit slip, or print everyone waiting at once (8 per page).${groups.slipwait?.length ? ` <button class="btn small" id="rd-slip-all">🖨 Print all ${groups.slipwait.length} (8 per page)</button>` : ""}</p>` : ""}
     <input type="search" id="rd-q" placeholder="Form B (13 digits), roll no or name" value="${escapeHtml(rdQuery)}" inputmode="search" autocomplete="off" style="font-size:16px;" />
-    <div id="rd-results">${list.length ? list.slice(0,80).map(s=>`<button type="button" class="re-card" data-rd-open="${escapeHtml(s.formB)}">${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}<div class="re-card-main"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span><div class="hint">${escapeHtml([s.fatherName?"s/o "+s.fatherName:"", s.category, s.center].filter(Boolean).join(" · "))}</div>${s.vssFlag?`<div class="hint" style="color:var(--gold); font-weight:600;">⚑ Already in VSS — ask how many classes${s.registration?.vssClasses!=null?` (said ${s.registration.vssClasses})`:""}</div>`:""}</div><div class="re-card-status">${regStatusPill(s)}</div></button>`).join("")
-      : `<div class="hint" style="margin:12px 2px;">${qv ? (d.length===13 ? `Form B ${d} is not enrolled in this round${rdCenter?" at this centre":""}. <button class="btn small" id="rd-walkin">Look up the profile</button>` : "No match. Type all 13 digits of the Form B to look the student up.") : rdTab==="waiting" ? "Nobody waiting. 🎉" : "None."}</div>`}</div>`;
+    <div id="rd-results">${list.length ? list.slice(0,80).map(s=>`<button type="button" class="re-card" data-rd-open="${escapeHtml(s.formB)}">${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}<div class="re-card-main"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span><div class="hint">${escapeHtml([s.fatherName?"s/o "+s.fatherName:"", s.category, s.center].filter(Boolean).join(" · "))}</div>${s.vssFlag?`<div class="hint" style="color:var(--gold); font-weight:600;">⚑ Already in VSS — ask how many classes${s.registration?.vssClasses!=null?` (said ${s.registration.vssClasses})`:""}</div>`:""}</div><div class="re-card-status">${regStatusPill(s)}<div class="hint" style="margin-top:3px;">${s.deskPhoto?"📷 ✓":"📷 —"} ${s.deskSlip?"🎫 ✓":""}</div></div></button>`).join("")
+      : `<div class="hint" style="margin:12px 2px;">${qv ? (d.length===13 && rdStation!=="slip" && rdStation!=="photo" ? `Form B ${d} is not enrolled in this round${rdCenter?" at this centre":""}. <button class="btn small" id="rd-walkin">Look up the profile</button>` : "No match. Type all 13 digits of the Form B to look the student up.") : (rdTab==="waiting" || rdTab==="needphoto" || rdTab==="slipwait") ? "Nobody waiting. 🎉" : "None."}</div>`}</div>`;
   body.querySelectorAll("[data-rd-tab]").forEach(b=>b.addEventListener("click", ()=>{ rdTab = b.dataset.rdTab; rdQuery = ""; renderRdList(); }));
   const q = document.getElementById("rd-q");
   q.addEventListener("input", ()=>{ rdQuery = q.value; renderRdList(); const q2 = document.getElementById("rd-q"); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); });
-  q.addEventListener("keydown", e=>{ if(e.key==="Enter" && list.length===1){ e.preventDefault(); openRdStudent(list[0].formB); } });
+  q.addEventListener("keydown", e=>{ if(e.key==="Enter" && list.length===1){ e.preventDefault(); rdOpenByStation(list[0].formB); } });
   if(window.matchMedia("(pointer:fine)").matches && !rdOpen) q.focus();
   document.getElementById("rd-walkin")?.addEventListener("click", ()=>rdWalkIn(d));
-  body.querySelectorAll("[data-rd-open]").forEach(b=>b.addEventListener("click", ()=>openRdStudent(b.dataset.rdOpen)));
+  body.querySelectorAll("[data-rd-open]").forEach(b=>b.addEventListener("click", ()=>rdOpenByStation(b.dataset.rdOpen)));
+  document.getElementById("rd-slip-all")?.addEventListener("click", ()=>printDeskSlips(groups.slipwait));
+}
+function rdOpenByStation(formB){
+  const s = rdList.get(formB); if(!s) return;
+  if(rdStation==="photo"){
+    openFacePhotoCapture(`Live photo — ${s.name||formB}${s.rollNo?` (roll ${s.rollNo})`:""}`, async url=>{ await saveDeskPhoto(s, url); toast("Photo saved"); rdQuery = ""; renderRdList(); });
+    return;
+  }
+  if(rdStation==="slip"){
+    if(s.registration?.status!=="verified"){ toast("Not verified yet — the verify desk must verify this student first"); return; }
+    printDeskSlips([s]);
+    return;
+  }
+  openRdStudent(formB);
 }
 // A student who is not on this round's list: find the profile and enrol
 // them for their category's paper (marked as a walk-in).
@@ -8053,6 +8092,190 @@ async function rdWalkIn(formB){
     }catch(err){ toast("Couldn't enrol ("+(err.code||err.message)+")"); }
   });
 }
+/* Live profile photo with face detection (Dec 2026, real request: "the
+   registration desk takes a live photo of every candidate, mandatory: a nice
+   official profile photo, straight posture; detect the face automatically,
+   click, and save after the photo taker confirms"). The camera looks for one
+   face: close enough, centred, eyes level and looking straight. When it is
+   right for a moment it takes the photo by itself, crops it like a passport
+   photo (3:4, head and shoulders), and shows it to confirm or retake. Face
+   detection uses the browser's own FaceDetector when there is one, else the
+   MediaPipe face detector (loaded once from jsDelivr); if neither can load,
+   an oval guide and "Capture now" still work. */
+let faceDet = null, faceDetLoading = null;
+async function loadFaceDetector(){
+  if(faceDet) return faceDet;
+  if(faceDetLoading) return faceDetLoading;
+  faceDetLoading = (async ()=>{
+    try{
+      if("FaceDetector" in window){
+        const fd = new window.FaceDetector({fastMode:true, maxDetectedFaces:3});
+        const cv = document.createElement("canvas"); cv.width = cv.height = 8; await fd.detect(cv);
+        faceDet = {kind:"native", detect: async v=>(await fd.detect(v)).map(f=>{
+          const b = f.boundingBox, lm = f.landmarks||[];
+          const eyes = lm.filter(l=>l.type==="eye").map(l=>l.locations?.[0]).filter(Boolean);
+          const nose = lm.find(l=>l.type==="nose")?.locations?.[0] || null;
+          return {x:b.x, y:b.y, w:b.width, h:b.height, eyes: eyes.length===2 ? eyes.sort((a,b)=>a.x-b.x) : null, nose};
+        })};
+        return faceDet;
+      }
+    }catch(_){ /* not usable here -- try MediaPipe */ }
+    const V = "0.10.14";
+    const vision = await withTimeout(import(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${V}/vision_bundle.mjs`), 15000);
+    const files = await vision.FilesetResolver.forVisionTasks(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${V}/wasm`);
+    const det = await withTimeout(vision.FaceDetector.createFromOptions(files, {baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite"}, runningMode:"VIDEO", minDetectionConfidence:0.6}), 15000);
+    faceDet = {kind:"mediapipe", detect: async v=>{
+      const r = det.detectForVideo(v, performance.now());
+      return (r.detections||[]).map(d=>{ const b = d.boundingBox, k = d.keypoints||[], W = v.videoWidth, H = v.videoHeight;
+        const P = i=>k[i] ? {x:k[i].x*W, y:k[i].y*H} : null;
+        const e = [P(0), P(1)].filter(Boolean).sort((a,b)=>a.x-b.x);
+        return {x:b.originX, y:b.originY, w:b.width, h:b.height, eyes: e.length===2 ? e : null, nose: P(2)}; });
+    }};
+    return faceDet;
+  })().catch(err=>{ console.warn("face detector not available:", err?.message||err); faceDetLoading = null; return null; });
+  return faceDetLoading;
+}
+// Passport-style crop around a face box (video pixels) -> 3:4 portrait data URL.
+function facePortrait(video, f){
+  const vw = video.videoWidth, vh = video.videoHeight;
+  let w, h, x, y;
+  if(f){ w = Math.min(vw, f.w*2.1); h = w*4/3; if(h>vh){ h = vh; w = h*3/4; } x = f.x+f.w/2-w/2; y = f.y-f.h*0.55; }
+  else { w = Math.min(vw, vh*3/4); h = w*4/3; x = (vw-w)/2; y = (vh-h)/2; }
+  x = Math.max(0, Math.min(vw-w, x)); y = Math.max(0, Math.min(vh-h, y));
+  const cv = document.createElement("canvas"); cv.width = 480; cv.height = 640;
+  const g = cv.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0,0,480,640);
+  g.drawImage(video, x, y, w, h, 0, 0, 480, 640);
+  return canvasToPhotoDataUrl(cv, 480, 640);
+}
+function openFacePhotoCapture(title, onPhoto){
+  const root = document.getElementById("confirm-root");
+  let stream = null, shot = null, timer = null, stopped = false, good = 0;
+  let facing = (()=>{ try{ return localStorage.getItem("pmcqb-face-cam")||"user"; }catch(e){ return "user"; } })();
+  root.innerHTML = `
+    <div class="overlay" style="z-index:230;"><div class="gate-card" style="width:min(520px,96vw); text-align:left; padding:14px;">
+      <h2 style="margin:0 0 8px; font-size:16px;">${escapeHtml(title)}</h2>
+      <div class="fc-stage" id="fc-stage">
+        <video id="fc-video" playsinline muted autoplay></video>
+        <svg class="fc-guide" viewBox="0 0 300 400" preserveAspectRatio="none"><defs><mask id="fc-m"><rect width="300" height="400" fill="#fff"/><ellipse cx="150" cy="170" rx="82" ry="108" fill="#000"/></mask></defs><rect width="300" height="400" fill="rgba(0,0,0,0.45)" mask="url(#fc-m)"/><ellipse id="fc-oval" cx="150" cy="170" rx="82" ry="108" fill="none" stroke="#ffc400" stroke-width="4"/></svg>
+        <img id="fc-shot" alt="" hidden />
+        <div class="fc-msg" id="fc-msg">Starting the camera…</div>
+      </div>
+      <div class="hint" style="margin:6px 0 0;">Plain background, face the camera, head straight, no cap or sunglasses. It takes the photo by itself when the face is right.</div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+        <button class="btn ghost" id="fc-cancel">Cancel</button>
+        <button class="btn" id="fc-flip">↺ Switch camera</button>
+        <span style="flex:1;"></span>
+        <button class="btn" id="fc-take">📸 Capture now</button>
+        <button class="btn" id="fc-retake" hidden>↺ Retake</button>
+        <button class="btn primary" id="fc-use" hidden>✓ Save photo</button>
+      </div>
+    </div></div>`;
+  const video = document.getElementById("fc-video");
+  const msg = (t, ok)=>{ const m = document.getElementById("fc-msg"); if(m){ m.textContent = t; m.classList.toggle("ok", !!ok); } const o = document.getElementById("fc-oval"); if(o) o.setAttribute("stroke", ok ? "#1f9d55" : "#ffc400"); };
+  const stop = ()=>{ clearTimeout(timer); stream?.getTracks().forEach(t=>t.stop()); stream = null; };
+  const close = ()=>{ stopped = true; stop(); root.innerHTML = ""; };
+  const mirror = ()=>{ video.style.transform = facing==="user" ? "scaleX(-1)" : ""; };
+  let lastFace = null;
+  const showShot = url=>{
+    shot = url; stop();
+    const im = document.getElementById("fc-shot"); im.src = url; im.hidden = false;
+    document.querySelector(".fc-guide").style.display = "none";
+    ["fc-take","fc-flip"].forEach(i=>document.getElementById(i).hidden = true);
+    ["fc-use","fc-retake"].forEach(i=>document.getElementById(i).hidden = false);
+    msg("Check the photo: face clear, straight, eyes open. Save, or Retake.", true);
+    try{ navigator.vibrate?.(50); }catch(_){}
+  };
+  // Is this frame good enough for a profile photo? Returns a hint or "".
+  const judge = faces=>{
+    const vw = video.videoWidth, vh = video.videoHeight;
+    // visible portrait area (object-fit:cover 3:4)
+    const cw = Math.min(vw, vh*3/4), cx0 = (vw-cw)/2;
+    if(!faces.length) return "Looking for a face…";
+    if(faces.length>1) return "Only one person in the picture, please.";
+    const f = faces[0], fx = f.x+f.w/2-cx0, fy = f.y+f.h/2;
+    const rel = f.w/cw;
+    if(rel<0.30) return "Move closer.";
+    if(rel>0.62) return "Move back a little.";
+    if(Math.abs(fx/cw-0.5)>0.10) return "Move so the face is in the middle of the oval.";
+    if(fy/vh<0.28 || fy/vh>0.56) return "Raise or lower the camera to put the face in the oval.";
+    if(f.eyes){
+      const [a, b] = f.eyes, ang = Math.atan2(b.y-a.y, b.x-a.x)*180/Math.PI;
+      if(Math.abs(ang)>7) return "Keep the head straight (not tilted).";
+      if(f.nose){ const d = Math.abs(f.nose.x-(a.x+b.x)/2)/Math.max(1, b.x-a.x); if(d>0.16) return "Look straight at the camera."; }
+    }
+    // brightness of the face area
+    const s = document.createElement("canvas"); s.width = 24; s.height = 24;
+    const g = s.getContext("2d", {willReadFrequently:true}); g.drawImage(video, f.x, f.y, f.w, f.h, 0, 0, 24, 24);
+    const d = g.getImageData(0,0,24,24).data; let L = 0; for(let i=0;i<d.length;i+=4) L += 0.3*d[i]+0.59*d[i+1]+0.11*d[i+2];
+    L /= d.length/4;
+    if(L<70) return "Too dark — more light on the face, please.";
+    if(L>235) return "Too bright — move away from the light.";
+    return "";
+  };
+  const tick = async ()=>{
+    if(stopped || shot || !stream) return;
+    timer = setTimeout(tick, 140);
+    if(!video.videoWidth || !faceDet) return;
+    let faces = [];
+    try{ faces = await faceDet.detect(video); }catch(_){ return; }
+    if(stopped || shot) return;
+    const hint = judge(faces);
+    lastFace = faces.length===1 ? faces[0] : null;
+    if(hint){ good = 0; msg(hint); return; }
+    good++;
+    msg(good<5 ? "Good — hold still…" : "Taking the photo…", true);
+    if(good>=5){ clearTimeout(timer); showShot(facePortrait(video, lastFace)); }
+  };
+  const start = async ()=>{
+    stop(); mirror(); good = 0;
+    if(!navigator.mediaDevices?.getUserMedia){ msg("No camera here."); return; }
+    try{
+      stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing}, width:{ideal:1280}, height:{ideal:960}}, audio:false});
+      video.srcObject = stream; await video.play().catch(()=>{});
+      msg("Loading face detection…");
+      const fd = await loadFaceDetector();
+      if(stopped) return;
+      if(!fd){ msg("Fit the face in the oval, then press Capture now."); return; }
+      tick();
+    }catch(err){ msg(err.name==="NotAllowedError" ? "Camera permission refused — allow the camera for this site." : "Couldn't open the camera ("+(err.name||err.message)+")."); }
+  };
+  document.getElementById("fc-cancel").addEventListener("click", close);
+  document.getElementById("fc-flip").addEventListener("click", ()=>{ facing = facing==="user" ? "environment" : "user"; try{ localStorage.setItem("pmcqb-face-cam", facing); }catch(_){} start(); });
+  document.getElementById("fc-take").addEventListener("click", ()=>{ if(!video.videoWidth){ toast("The camera isn't ready yet"); return; } showShot(facePortrait(video, lastFace)); });
+  document.getElementById("fc-retake").addEventListener("click", ()=>{
+    shot = null; document.getElementById("fc-shot").hidden = true; document.querySelector(".fc-guide").style.display = "";
+    ["fc-take","fc-flip"].forEach(i=>document.getElementById(i).hidden = false); ["fc-use","fc-retake"].forEach(i=>document.getElementById(i).hidden = true);
+    start();
+  });
+  document.getElementById("fc-use").addEventListener("click", async ()=>{
+    if(!shot) return; const b = document.getElementById("fc-use"); b.disabled = true; b.textContent = "Saving…";
+    try{ await onPhoto(shot); close(); }catch(err){ console.error(err); toast("Couldn't save the photo ("+(err.code||err.message)+")"); b.disabled = false; b.textContent = "✓ Save photo"; }
+  });
+  start();
+}
+// Saves the desk's live photo for this round's enrolment.
+async function saveDeskPhoto(s, url){
+  await saveStudentPhoto(s.formB, url, "registration desk", {roster:roundSlug(rdGroup), round:rdGroup});
+  const deskPhoto = {at:new Date().toISOString(), by:currentUser.email, byName:currentUser.displayName||currentUser.email};
+  await updateDoc(doc(db,"students",s.id), {deskPhoto, updatedAt:deskPhoto.at});
+  s.deskPhoto = deskPhoto;
+}
+// Admit slips from the desk: one student, or several (8 per page).
+async function printDeskSlips(list){
+  if(!list.length) return;
+  const photos = new Map();
+  try{
+    for(let i=0;i<list.length;i+=30){
+      const snap = await getDocs(query(collection(db,"studentPhotos"), where(documentId(),"in",list.slice(i,i+30).map(s=>s.formB))));
+      snap.docs.forEach(d=>{ if(d.data().photo) photos.set(d.id, d.data().photo); });
+    }
+  }catch(err){ console.warn("photos", err); }
+  const pages = pkChunk(list.slice().sort(pkByRoll), 8).map(ch=>({html: pkSlipsPage(rdGroup, ch, photos)}));
+  renderCentrePackagePrint(rdGroup, rdCenter || "All centres", "", pages, []);
+  const t = document.querySelector("#print-overlay .print-toolbar .hint"); if(t) t.textContent = `${list.length} admit slip(s), 8 per page. Print at 100% / "actual size", then cut along the dashed lines.`;
+  const deskSlip = {at:new Date().toISOString(), by:currentUser.email, byName:currentUser.displayName||currentUser.email};
+  for(const s of list){ try{ await updateDoc(doc(db,"students",s.id), {deskSlip, updatedAt:deskSlip.at}); s.deskSlip = deskSlip; }catch(err){ console.warn("slip mark", err); } }
+}
 let rdChecks = {}, rdRemark = "";
 async function openRdStudent(formB){
   rdOpen = formB;
@@ -8067,8 +8290,8 @@ async function openRdStudent(formB){
         <div style="flex:1; min-width:0;"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(formB)}</span><div class="hint">${escapeHtml([s.category, s.center].filter(Boolean).join(" · "))}</div></div></div>
       <div id="rd-status"></div>
       <div class="rd-faces">
-        <div><div class="hint">Photo on record</div><div class="rd-photo" id="rd-photo">${loadingState("")}</div></div>
-        <div><div class="hint">Student in front of you</div><div class="rd-photo rd-live"><button class="btn" id="rd-cam">📷 Take a new photo</button><div class="hint" style="margin-top:6px; text-align:center;">Only if there is no photo, or it needs replacing</div></div></div>
+        <div><div class="hint">Photo on record (before today)</div><div class="rd-photo" id="rd-photo">${loadingState("")}</div></div>
+        <div><div class="hint">Live photo — today <b style="color:var(--red);">required</b></div><div class="rd-photo rd-live" id="rd-live">${loadingState("")}</div></div>
       </div>
       <div class="cd-card" style="margin-top:8px;"><div class="cd-card-title">Details</div><div id="rd-bio" class="hint">${loadingState("")}</div></div>
       <div class="cd-card"><div class="cd-card-title">Checks</div>
@@ -8077,6 +8300,7 @@ async function openRdStudent(formB){
           <div style="display:flex; gap:8px; align-items:center; margin-top:6px;"><input type="number" id="rd-vss-classes" inputmode="numeric" min="0" max="999" step="1" placeholder="Number of classes" value="${prev?.vssClasses ?? ""}" style="width:170px; min-height:44px; font-size:16px;" /><span class="hint">Enter 0 if none. Needed to verify.</span></div></div>` : ""}
         <div class="field" style="margin-top:8px;"><label>Remark (optional; required if something is ✗)</label><textarea id="rd-remark" rows="2" placeholder="e.g. Smart card forgotten, father's CNIC copy seen"></textarea></div>
       </div>
+      <div class="hint" id="rd-need-photo" style="color:var(--red); margin:4px 2px;">Take the live photo first — Verify stays off until there is one.</div>
       <div class="re-entry-bottom">
         <button class="btn" id="rd-reject" style="color:var(--red); flex:1; justify-content:center;">✗ Not verified</button>
         <button class="btn primary" id="rd-verify" style="flex:2; justify-content:center;">✓ Verify &amp; give roll number</button>
@@ -8086,8 +8310,9 @@ async function openRdStudent(formB){
     body.querySelectorAll("[data-rd-check]").forEach(row=>{ const v = rdChecks[row.dataset.rdCheck]; row.querySelector(".rd-yes").classList.toggle("on", v==="ok"); row.querySelector(".rd-no").classList.toggle("on", v==="no"); row.classList.toggle("bad", v==="no"); });
     const vssIn = document.getElementById("rd-vss-classes");
     const vssOk = !vssIn || /^\d{1,3}$/.test(vssIn.value.trim());
-    const allOk = REG_CHECKS.every(c=>rdChecks[c.k]==="ok") && vssOk;
+    const allOk = REG_CHECKS.every(c=>rdChecks[c.k]==="ok") && vssOk && !!rdList.get(formB)?.deskPhoto;
     document.getElementById("rd-verify").disabled = !allOk;
+    const ph = document.getElementById("rd-need-photo"); if(ph) ph.hidden = !!rdList.get(formB)?.deskPhoto;
   };
   body.querySelectorAll("[data-rd-check] button").forEach(b=>b.addEventListener("click", ()=>{ const k = b.closest("[data-rd-check]").dataset.rdCheck; rdChecks[k] = rdChecks[k]===b.dataset.v ? undefined : b.dataset.v; paintChecks(); }));
   document.getElementById("rd-remark").addEventListener("input", e=>{ rdRemark = e.target.value; });
@@ -8095,15 +8320,20 @@ async function openRdStudent(formB){
   document.getElementById("rd-back").addEventListener("click", ()=>{ rdOpen = null; renderRdList(); });
   document.getElementById("rd-verify").addEventListener("click", ()=>rdSave(s, "verified"));
   document.getElementById("rd-reject").addEventListener("click", ()=>{ if(!document.getElementById("rd-remark").value.trim()){ toast("Write a remark saying what is wrong"); document.getElementById("rd-remark").focus(); return; } rdSave(s, "rejected"); });
-  const showPhoto = url=>{ const b = document.getElementById("rd-photo"); if(b) b.innerHTML = url ? `<img src="${url}" alt="Photo on record" />` : `<div class="hint" style="padding:20px; text-align:center;">No photo on record —<br>take one now</div>`; };
-  document.getElementById("rd-cam").addEventListener("click", ()=>openPhotoCapture(`Photo — ${s.name||formB}`, async url=>{
-    await saveStudentPhoto(formB, url, "registration desk", {roster:roundSlug(rdGroup), round:rdGroup});
-    showPhoto(url); toast("Photo saved to the profile");
-  }));
+  const showPhoto = url=>{ const b = document.getElementById("rd-photo"); if(b) b.innerHTML = url ? `<img src="${url}" alt="Photo on record" />` : `<div class="hint" style="padding:20px; text-align:center;">No earlier photo</div>`; };
+  const showLive = url=>{ const b = document.getElementById("rd-live"); if(!b) return;
+    b.innerHTML = url ? `<img src="${url}" alt="Live photo" /><button class="btn small rd-retake" id="rd-cam">↺ Retake</button>` : `<div style="text-align:center;"><button class="btn primary" id="rd-cam">📷 Take live photo</button><div class="hint" style="margin-top:6px;">Face straight, in the oval — it takes the photo by itself</div></div>`;
+    document.getElementById("rd-cam").addEventListener("click", ()=>openFacePhotoCapture(`Live photo — ${s.name||formB}`, async u=>{
+      await saveDeskPhoto(s, u); const cur = rdList.get(formB); if(cur) cur.deskPhoto = s.deskPhoto;
+      showLive(u); paintChecks(); toast("Live photo saved");
+    }));
+  };
   paintChecks(); rdRefreshOpenStatus();
-  const [photo, prof] = await Promise.all([getStudentPhoto(formB), getDoc(doc(db,"studentProfiles",formB)).then(d=>d.exists()?d.data():null).catch(()=>null)]);
+  const [phDoc, prof] = await Promise.all([getDoc(doc(db,"studentPhotos",formB)).then(d=>d.exists()?d.data():null).catch(()=>null), getDoc(doc(db,"studentProfiles",formB)).then(d=>d.exists()?d.data():null).catch(()=>null)]);
   if(rdOpen!==formB) return;
-  showPhoto(photo);
+  // After today's live photo, the earlier one is kept in `prev`.
+  if(s.deskPhoto){ showPhoto(phDoc?.prev?.photo || null); showLive(phDoc?.photo || null); }
+  else { showPhoto(phDoc?.photo || null); showLive(null); }
   const P = {...s, ...(prof||{})};
   const bio = document.getElementById("rd-bio");
   if(bio) bio.innerHTML = `<div class="rd-bio">${[["Name",P.name],["Father",P.fatherName],["Form B",formB],["Date of birth",P.dob],["Gender",P.gender],["Category",s.category],["School",P.school],["District",P.district||P.city],["Phone",P.phone],["Parent CNIC",P.parentCnic]].filter(([,v])=>v).map(([k,v])=>`<div><span>${k}</span><b>${escapeHtml(String(v))}</b></div>`).join("")}</div>${s.walkIn?`<div class="callout warn" style="margin-top:6px;">Walk-in — was not on the original list.</div>`:""}`;
@@ -8145,8 +8375,10 @@ async function rdSave(s, status){
     const body = document.getElementById("rd-body");
     body.innerHTML = `<div class="rd-done"><div class="hint">Roll number for</div><div style="font-size:18px; font-weight:700;">${escapeHtml(s.name||s.formB)}</div><div class="rd-big-roll mono">${res.roll}</div>
       <div class="hint">${res.assigned ? "New roll number given" : "Roll number already on record"} · ${escapeHtml(s.category||"")}${s.center?` · ${escapeHtml(s.center)}`:""}</div>
-      <button class="btn primary" id="rd-next" style="margin-top:16px; min-height:48px; min-width:200px; justify-content:center;">Next student</button></div>`;
+      <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:16px;"><button class="btn" id="rd-slip1" style="min-height:48px;">🖨 Print admit slip</button><button class="btn primary" id="rd-next" style="min-height:48px; min-width:200px; justify-content:center;">Next student</button></div>
+      <div class="hint" style="margin-top:6px;">Or send the student to the slip desk.</div></div>`;
     document.getElementById("rd-next").addEventListener("click", ()=>{ rdOpen = null; rdQuery = ""; renderRdList(); });
+    document.getElementById("rd-slip1").addEventListener("click", ()=>{ const cur = rdList.get(s.formB) || s; printDeskSlips([{...cur, rollNo: res.roll, registration:{...(cur.registration||{}), status:"verified"}}]); });
   }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); btns.forEach(b=>b && (b.disabled = false)); }
 }
 async function renderRegLog(){
@@ -9080,7 +9312,7 @@ function renderDashRegistration(body){
     .sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name||"").localeCompare(String(b.name||"")));
   const checks = s=>REG_CHECKS.map(c=>s.registration?.checks?.[c.k]==="ok"?"✓":s.registration?.checks?.[c.k]==="no"?"✗":"·").join(" ");
   body.innerHTML = `
-    <div class="cd-kpis">${cdKpi(all.length,"On the student list")}${cdKpi(n.verified,"Verified at the desk","good")}${cdKpi(n.rejected,"Not verified",n.rejected?"bad":"")}${cdKpi(n.waiting,"Not at the desk yet",n.waiting?"warn":"")}${cdContacts.size?cdKpi(confirmedWaiting,"Confirmed attending, not yet arrived",confirmedWaiting?"warn":""):""}</div>
+    <div class="cd-kpis">${cdKpi(all.length,"On the student list")}${cdKpi(n.verified,"Verified at the desk","good")}${cdKpi(all.filter(s=>s.deskPhoto).length,"Live photo taken")}${cdKpi(all.filter(s=>s.deskSlip).length,"Slip given")}${cdKpi(n.rejected,"Not verified",n.rejected?"bad":"")}${cdKpi(n.waiting,"Not at the desk yet",n.waiting?"warn":"")}${cdContacts.size?cdKpi(confirmedWaiting,"Confirmed attending, not yet arrived",confirmedWaiting?"warn":""):""}</div>
     ${Object.keys(byCenter).length ? `<div class="cd-card"><div class="cd-card-title">By centre</div><div class="table-wrap"><table class="data cd-table"><thead><tr><th>Centre</th><th>On list</th><th>Verified</th><th>Not verified</th><th>Waiting</th><th>Progress</th></tr></thead><tbody>
       ${Object.entries(byCenter).sort((a,b)=>a[0].localeCompare(b[0])).map(([k,r])=>{ const pct = r.total?Math.round(r.verified/r.total*100):0; return `<tr><td>${escapeHtml(k)}</td><td class="mono">${r.total}</td><td class="mono">${r.verified}</td><td class="mono ${r.rejected?"cd-bad":""}">${r.rejected}</td><td class="mono">${r.waiting}</td><td><div class="cd-bar"><span style="width:${pct}%"></span></div><span class="hint mono">${pct}%</span></td></tr>`; }).join("")}
     </tbody></table></div></div>` : ""}
@@ -10376,6 +10608,8 @@ async function previewRoundReset(parts){
       list.forEach(s=>{
         const patch = {};
         if(s.registration || s.regHistory){ patch.registration = deleteField(); patch.regHistory = deleteField(); regs++; }
+        if(s.deskPhoto) patch.deskPhoto = deleteField();
+        if(s.deskSlip) patch.deskSlip = deleteField();
         if(s.rollNo!=null && (s.rollFromDesk || deskRolls.has(s.formB))){ patch.rollNo = deleteField(); patch.rollFromDesk = deleteField(); rolls++; }
         if(s.walkIn) walk++;
         if(!listDeleted && Object.keys(patch).length) plan.updates.push([doc(db,"students",s.id), patch]);

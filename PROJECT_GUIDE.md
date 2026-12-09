@@ -261,3 +261,8 @@ This whole app is one file, `index.html`, with no build step — anyone with rep
 - **Bubble sheets** are darker and roomier (bigger bubbles, more space, black outlines, corner squares 12 mm, twice a bubble, so a filled bubble is never taken for a corner). Sheets printed before this change must be printed again.
 - **Camera** captures only when the whole sheet is in view; otherwise it tells you to move back or closer.
 - **Centre package** (Contest Dashboard -> 📦 Centre package): choose a centre (and day) and print, sorted by roll number: admit slips (8 per page), exam hall attendance sheets, chair roll-number labels (24 per page) and the QR response sheets with spares.
+
+## Registration desk: live photo and stations (Dec 2026)
+
+- Every student gets a **live photo** at the desk before they can be verified. The camera shows an oval, tells the photo taker what to fix (closer, centre, head straight, more light) and takes the photo by itself; the taker checks it and presses Save.
+- Each desk device picks a **station** at the top: All steps, 📷 Photo (only photos), ✓ Verify (documents and roll number), 🎫 Slip (prints admit slips, one or 8 per page).
