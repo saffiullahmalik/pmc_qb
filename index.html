@@ -5194,7 +5194,7 @@ function openTextReviewPanel(startId, paper){
     document.getElementById("tr-prev").addEventListener("click", ()=>{ curId = all[idx-1].id; draw(); });
     document.getElementById("tr-next").addEventListener("click", ()=>{ curId = all[idx+1].id; draw(); });
     const en = document.getElementById("tr-en"), ur = document.getElementById("tr-ur");
-    const preview = ()=>{ const box = document.getElementById("tr-preview"); box.innerHTML = printQuestionHtml({...q, ...fmt, promptEn:en.value, promptUr:ur.value}, posInPaper>=0 ? posInPaper : idx, {}); if(window.MathJax?.typesetPromise) MathJax.typesetPromise([box]).catch(()=>{}); };
+    const preview = ()=>{ const box = document.getElementById("tr-preview"); box.innerHTML = printQuestionHtml({...q, ...fmt, promptEn:en.value, promptUr:ur.value}, posInPaper>=0 ? posInPaper : idx, paper ? {answerMode: paper.printLayout?.ans || (isContestPhysical(paper) ? "note" : "lines")} : {}); if(window.MathJax?.typesetPromise) MathJax.typesetPromise([box]).catch(()=>{}); };
     en.addEventListener("input", preview); ur.addEventListener("input", preview); preview();
     const save = async (btn, keepText)=>{
       const newEn = keepText ? (q.promptEn||"") : en.value.trim(), newUr = keepText ? (q.promptUr||"") : ur.value.trim();
@@ -16503,7 +16503,7 @@ function printQuestionHtml(q, i, o){
           ${q.graphicImage ? `<div class="print-graphic" style="text-align:${q.graphicPosition||"center"};"><img src="${q.graphicImage}" alt="Question figure" style="width:${q.graphicImageWidth||400}px; max-width:100%; border-radius:6px;" />${(q.graphicCaption||q.graphicNote)?`<div class="hint" style="margin-top:4px;">${escapeHtml(q.graphicCaption||q.graphicNote)}</div>`:""}</div>` : ""}
           ${isMcq(q) ? `<div class="print-options-grid ${optionsLayoutClass(q.optionsLayout)} ${hasImg?"img-opts":""}">
             ${opts.map((op,oi)=>`<div class="print-opt-item ${op.image?"has-img":""}"><span class="k">${String.fromCharCode(65+oi)}</span> ${optionImgTag(op, "Option image", q)}${renderRichText(escapeHtml(op.text))}</div>`).join("")}
-          </div>` : answerAreaHtml(q, !showUrdu)}
+          </div>` : o.answerMode==="none" ? "" : o.answerMode==="note" ? `<div class="answer-area answer-note"><div class="answer-instr"><span>✎ Write your answer for Question ${i+1} on the response sheet.</span>${showUrdu && hasUrdu(q) ? `<span class="urdu-instr" dir="rtl">جواب جوابی شیٹ پر سوال ${i+1} کے خانے میں لکھیں</span>` : ""}</div></div>` : answerAreaHtml(q, !showUrdu)}
           ${o.showWorking!==false ? workingSpaceHtml(wsFor(q)) : ""}
         </div>`;
 }
@@ -16530,12 +16530,17 @@ function renderPrintView(contestId, opts){
   // Working space can follow each teacher's setting or be one size for all.
   const layout = opts?.layout || c.printLayout?.layout || "normal";
   const wsMode = opts?.ws || c.printLayout?.ws || "teacher";
+  // Answer lines for number / expression questions (Dec 2026, real request:
+  // "no need of answer line in the question book, the student enters the
+  // answer on the response sheet"). Paper held on paper: a one-line note
+  // pointing to the response sheet by default; working space unaffected.
+  const ansMode = opts?.ans || c.printLayout?.ans || (physical ? "note" : "lines");
   const compact = layout==="compact";
   const fsK = compact ? 0.88 : 1;
   const wsFor = q=>({...q, workingSpace: wsMode==="teacher" ? q.workingSpace : wsMode});
-  const state = {shuffled, working: showWorking, urdu: showUrdu, layout, ws: wsMode, what, seed: opts?.seed};
+  const state = {shuffled, working: showWorking, urdu: showUrdu, layout, ws: wsMode, ans: ansMode, what, seed: opts?.seed};
   const reopen = o=>renderPrintView(contestId, {...state, ...o});
-  const keepLayout = (l, w)=>{ if(canManageContests && (c.printLayout?.layout!==l || c.printLayout?.ws!==w)) updateDoc(doc(db,"contests",c.id), {printLayout:{layout:l, ws:w}}).catch(()=>{}); };
+  const keepLayout = (l, w, a)=>{ a = a||ansMode; if(canManageContests && (c.printLayout?.layout!==l || c.printLayout?.ws!==w || c.printLayout?.ans!==a)) updateDoc(doc(db,"contests",c.id), {printLayout:{layout:l, ws:w, ans:a}}).catch(()=>{}); };
   const qs = paperQuestions(c);
   const sectionHeads = paperSectionHeads(c);
   // Each question's option order for THIS print run — shuffled per printout
@@ -16560,7 +16565,7 @@ function renderPrintView(contestId, opts){
           </div>
           ${metaBits.length ? `<div class="ph-meta">${metaBits.map(b=>`<div>${escapeHtml(b)}</div>`).join("")}</div>` : ""}
         </div>`;
-  const questionHtml = (q,i)=>printQuestionHtml(q, i, {fsK, showUrdu, showWorking, wsFor, options: printOptions[i]});
+  const questionHtml = (q,i)=>printQuestionHtml(q, i, {fsK, showUrdu, showWorking, wsFor, answerMode: ansMode, options: printOptions[i]});
   const headFor = i=>{ const h = sectionHeads.find(x=>x.start===i); return h ? `<div class="paper-section-head"><div>${escapeHtml(sectionHeadingText(h))}</div>${h.note?`<div class="psh-note">${escapeHtml(h.note)}</div>`:""}</div>` : ""; };
   // A section heading is kept on the same page as its first question (in
   // one column), so a heading is never left alone at the foot of a page.
@@ -16586,7 +16591,8 @@ function renderPrintView(contestId, opts){
         <label class="pt-opt"><input type="checkbox" id="toggle-working" ${showWorking?"checked":""}/> Working space</label>
         <label class="pt-opt"><input type="checkbox" id="toggle-urdu" ${showUrdu?"checked":""}/> Urdu</label>
         <label class="pt-opt">Layout <select id="print-layout"><option value="normal" ${!compact?"selected":""}>One column</option><option value="compact" ${compact?"selected":""}>Compact — two columns (saves paper)</option></select></label>
-        <label class="pt-opt">Working space <select id="print-ws">${[["teacher","As set by each teacher"],["none","None"],["small","Small for all"],["medium","Medium for all"],["large","Large for all"]].map(([v,l])=>`<option value="${v}" ${wsMode===v?"selected":""}>${l}</option>`).join("")}</select></label>` : `<span class="hint pt-opt">Staff only — never give this to students.${!physical && shuffled ? " Matches the shuffled order of the paper opened in this window." : ""}</span>`}
+        <label class="pt-opt">Working space <select id="print-ws">${[["teacher","As set by each teacher"],["none","None"],["small","Small for all"],["medium","Medium for all"],["large","Large for all"]].map(([v,l])=>`<option value="${v}" ${wsMode===v?"selected":""}>${l}</option>`).join("")}</select></label>
+        ${qs.some(q=>!isMcq(q)) ? `<label class="pt-opt" title="For number / expression questions">Answer lines <select id="print-ans">${[["lines","On the question paper"],["note","None — “answer on the response sheet” note"],["none","None at all"]].map(([v,l])=>`<option value="${v}" ${ansMode===v?"selected":""}>${l}</option>`).join("")}</select></label>` : ""}` : `<span class="hint pt-opt">Staff only — never give this to students.${!physical && shuffled ? " Matches the shuffled order of the paper opened in this window." : ""}</span>`}
         <span class="hint pt-opt" title="The PDF is saved with this name">📄 ${escapeHtml(fileTitle)}.pdf</span>
       </div>
       <div class="print-page ${compact && withPaper?"compact":""} ${withPaper?"":"staff-doc"}">
@@ -16617,6 +16623,7 @@ function renderPrintView(contestId, opts){
   document.getElementById("toggle-urdu")?.addEventListener("change", e=>reopen({urdu: e.target.checked}));
   document.getElementById("print-layout")?.addEventListener("change", e=>{ keepLayout(e.target.value, wsMode); reopen({layout:e.target.value}); });
   document.getElementById("print-ws")?.addEventListener("change", e=>{ keepLayout(layout, e.target.value); reopen({ws:e.target.value}); });
+  document.getElementById("print-ans")?.addEventListener("change", e=>{ keepLayout(layout, wsMode, e.target.value); reopen({ans:e.target.value}); });
   if(window.MathJax?.typesetPromise) window.MathJax.typesetPromise([document.getElementById("print-overlay")]).catch(console.error);
 }
 
