@@ -7764,21 +7764,63 @@ async function blobToPhotoDataUrl(blob){
   const bmp = await createImageBitmap(blob, {imageOrientation:"from-image"}).catch(()=>createImageBitmap(blob));
   return canvasToPhotoDataUrl(bmp, bmp.width, bmp.height);
 }
+// studentPhotos/{formB} holds two photos kept apart (Dec 2026):
+//   photo/source/updatedAt/updatedBy (+prev) -- the PROFILE photo (import,
+//   profile screen); desk {photo, at, by, byName, roster, round} -- the live
+//   photo taken at the registration desk, for comparing with the profile one.
+// Docs saved before this put the desk photo in `photo` (source "registration
+// desk") with the profile photo in `prev`; photoParts() reads both shapes.
+function photoParts(d){
+  if(!d) return {profile:null, desk:null};
+  const pf = o=>o && o.photo ? {photo:o.photo, source:o.source||"", updatedAt:o.updatedAt||"", updatedBy:o.updatedBy||""} : null;
+  if(d.desk && d.desk.photo) return {profile:pf(d), desk:d.desk, prevProfile:pf(d.prev)};
+  if(d.source==="registration desk" && d.photo)
+    return {profile: d.prev && d.prev.source!=="registration desk" ? pf(d.prev) : null, desk:{photo:d.photo, at:d.updatedAt||"", by:d.updatedBy||"", byName:"", legacy:true}};
+  return {profile:pf(d), desk:null, prevProfile:pf(d.prev)};
+}
+function bestPhoto(d){ const p = photoParts(d); return p.desk?.photo || p.profile?.photo || null; }
+async function readPhotoDoc(formB){
+  try{ const d = await getDoc(doc(db,"studentPhotos",formB)); return d.exists() ? d.data() : null; }catch(_){ return null; }
+}
+// Writes the whole doc in the new shape from its two parts.
+async function writePhotoDoc(formB, profile, desk, prevProfile){
+  const rec = {};
+  if(profile) Object.assign(rec, {photo:profile.photo, source:profile.source||"", updatedAt:profile.updatedAt||new Date().toISOString(), updatedBy:profile.updatedBy||""});
+  if(prevProfile) rec.prev = prevProfile;
+  if(desk){ const {legacy, ...dk} = desk; rec.desk = dk; }
+  if(!Object.keys(rec).length){ await deleteDoc(doc(db,"studentPhotos",formB)); return; }
+  await setDoc(doc(db,"studentPhotos",formB), rec);
+}
 async function saveStudentPhoto(formB, dataUrl, source, extraAudit){
   const now = new Date().toISOString();
-  // Keep the photo being replaced (one level) so it can be put back, e.g.
-  // when a test run at the desk is reset.
-  let prev = null;
-  try{ const old = await getDoc(doc(db,"studentPhotos",formB)); if(old.exists() && old.data().photo){ const o = old.data(); prev = {photo:o.photo, source:o.source||"", updatedAt:o.updatedAt||"", updatedBy:o.updatedBy||""}; } }catch(_){}
-  await setDoc(doc(db,"studentPhotos",formB), {photo:dataUrl, updatedAt:now, updatedBy:currentUser.email, source, ...(prev?{prev}:{})});
+  const parts = photoParts(await readPhotoDoc(formB));
+  // The replaced profile photo is kept one level back; the desk photo is untouched.
+  await writePhotoDoc(formB, {photo:dataUrl, source, updatedAt:now, updatedBy:currentUser.email}, parts.desk, parts.profile);
   // The photo itself is saved above; marking the profile can fail for a
   // student enrolled before profiles existed -- the photo is kept either way.
   try{ await setDoc(doc(db,"studentProfiles",formB), {hasPhoto:true, photoUpdatedAt:now, photoSource:source, updatedAt:now, updatedBy:currentUser.email}, {merge:true}); }catch(err){ console.warn("profile flag", err); }
   const p = profilesCache?.get(formB); if(p){ p.hasPhoto = true; p.photoUpdatedAt = now; p.photoSource = source; }
   auditStudent({kind:"photo", formB, source, ...(extraAudit||{})});
 }
-async function getStudentPhoto(formB){
-  try{ const d = await getDoc(doc(db,"studentPhotos",formB)); return d.exists() ? d.data().photo : null; }catch(_){ return null; }
+async function getStudentPhoto(formB){ return photoParts(await readPhotoDoc(formB)).profile?.photo || null; }
+// Admin: delete the profile photo or the desk photo (e.g. one taken in a test).
+async function deleteStudentPhoto(formB, which){
+  const parts = photoParts(await readPhotoDoc(formB));
+  const now = new Date().toISOString();
+  if(which==="desk"){
+    if(!parts.desk) return;
+    await writePhotoDoc(formB, parts.profile, null, parts.prevProfile);
+    // The desk must take a new live photo before verifying again.
+    const snap = await getDocs(query(collection(db,"students"), where("formB","==",formB)));
+    for(const d of snap.docs){ if(d.data().deskPhoto) await updateDoc(doc(db,"students",d.id), {deskPhoto:deleteField(), updatedAt:now}); }
+    auditStudent({kind:"photo", formB, source:"registration desk", summary:"Desk photo deleted"});
+  } else {
+    if(!parts.profile) return;
+    await writePhotoDoc(formB, null, parts.desk, null);
+    try{ await setDoc(doc(db,"studentProfiles",formB), {hasPhoto:false, photoSource:deleteField(), photoUpdatedAt:deleteField(), updatedAt:now, updatedBy:currentUser.email}, {merge:true}); }catch(err){ console.warn(err); }
+    const p = profilesCache?.get(formB); if(p){ p.hasPhoto = false; delete p.photoSource; delete p.photoUpdatedAt; }
+    auditStudent({kind:"photo", formB, source:parts.profile.source||"", summary:"Profile photo deleted"});
+  }
 }
 // Camera / file photo capture used by the profile screen and the desk.
 function openPhotoCapture(title, onPhoto){
@@ -8061,7 +8103,7 @@ async function importPhotoZip(file){
       msg(`Photo ${i+1} of ${matched.length}…`); const bar = document.getElementById("pz-bar"); if(bar) bar.style.width = Math.round((i+1)/matched.length*100)+"%";
       try{
         const url = await blobToPhotoDataUrl(await f.async("blob"));
-        await setDoc(doc(db,"studentPhotos",formB), {photo:url, updatedAt:new Date().toISOString(), updatedBy:currentUser.email, source:"zip import"});
+        { const parts = photoParts(await readPhotoDoc(formB)); await writePhotoDoc(formB, {photo:url, updatedAt:new Date().toISOString(), updatedBy:currentUser.email, source:"zip import"}, parts.desk, parts.profile); }
         await setDoc(doc(db,"studentProfiles",formB), {hasPhoto:true, photoUpdatedAt:new Date().toISOString(), photoSource:"zip import"}, {merge:true});
         profilesCache.get(formB).hasPhoto = true; ok++;
       }catch(err){ console.warn(err); failed.push(f.name); }
@@ -8124,7 +8166,7 @@ async function openProfile(formB){
     <div style="display:grid; grid-template-columns:minmax(150px,200px) 1fr; gap:16px; align-items:start;" class="pf-grid">
       <div>
         <div id="pf-photo" style="aspect-ratio:3/4; border:1px solid var(--border); border-radius:10px; background:var(--surface-2,#f4f4f4); display:flex; align-items:center; justify-content:center; overflow:hidden;">${isNew ? `<span class="hint">Save first</span>` : loadingState("")}</div>
-        ${isNew ? "" : `<button class="btn small" id="pf-photo-btn" style="width:100%; justify-content:center; margin-top:6px;">📷 Capture / change photo</button>`}
+        ${isNew ? "" : `<div class="hint" style="text-align:center; margin-top:3px;">Profile photo</div><button class="btn small" id="pf-photo-btn" style="width:100%; justify-content:center; margin-top:4px;">📷 Capture / change photo</button><div id="pf-prof-del"></div><div id="pf-desk"></div>`}
       </div>
       <form id="pf-form" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:8px;">
         ${PROFILE_FIELDS.map(f=>f.k==="category" ? `<div class="field" style="margin:0;"><label>${f.l}</label><select name="category"><option value="">—</option>${LEVELS.map(l=>`<option ${p.category===l?"selected":""}>${l}</option>`).join("")}</select></div>`
@@ -8161,9 +8203,23 @@ async function openProfile(formB){
     }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); }
   });
   if(isNew) return;
-  const showPhoto = url=>{ const b = document.getElementById("pf-photo"); if(b) b.innerHTML = url ? `<img src="${url}" alt="Photo" style="width:100%; height:100%; object-fit:cover;" />` : `<span class="hint">No photo</span>`; };
-  getStudentPhoto(formB).then(showPhoto);
-  document.getElementById("pf-photo-btn").addEventListener("click", ()=>openPhotoCapture(`Photo — ${p.name||formB}`, async url=>{ await saveStudentPhoto(formB, url, "profile screen"); showPhoto(url); toast("Photo saved"); }));
+  const delBtn = (which)=>isAdminUser ? `<button class="btn small" data-pf-del="${which}" style="width:100%; justify-content:center; margin-top:4px; color:var(--red);">🗑 Delete this photo</button>` : "";
+  const showPhotos = async ()=>{
+    const parts = photoParts(await readPhotoDoc(formB));
+    const b = document.getElementById("pf-photo"); if(!b) return;
+    b.innerHTML = parts.profile ? `<img src="${parts.profile.photo}" alt="Profile photo" style="width:100%; height:100%; object-fit:cover;" />` : `<span class="hint">No photo</span>`;
+    const pd = document.getElementById("pf-prof-del"); if(pd) pd.innerHTML = parts.profile ? delBtn("profile") : "";
+    const dk = document.getElementById("pf-desk");
+    if(dk) dk.innerHTML = parts.desk ? `<div style="margin-top:10px; aspect-ratio:3/4; border:1px solid var(--border); border-radius:10px; overflow:hidden;"><img src="${parts.desk.photo}" alt="Desk photo" style="width:100%; height:100%; object-fit:cover;" /></div>
+      <div class="hint" style="text-align:center; margin-top:3px;">Live photo at the desk${parts.desk.at?` · ${fmtDate(parts.desk.at)}`:""}${parts.desk.byName||parts.desk.by?` · ${escapeHtml(parts.desk.byName||parts.desk.by)}`:""}${parts.desk.round?` · ${escapeHtml(parts.desk.round)}`:""}</div>${delBtn("desk")}` : "";
+    document.querySelectorAll("[data-pf-del]").forEach(btn=>btn.addEventListener("click", async ()=>{
+      const which = btn.dataset.pfDel;
+      if(!(await confirmDialog(which==="desk" ? "Delete the live photo taken at the registration desk? The desk will have to take a new one before verifying this student again." : "Delete the profile photo? The live desk photo (if any) is kept."))) return;
+      try{ await deleteStudentPhoto(formB, which); toast("Photo deleted"); showPhotos(); }catch(err){ console.error(err); toast("Couldn't delete ("+(err.code||err.message)+")"); }
+    }));
+  };
+  showPhotos();
+  document.getElementById("pf-photo-btn").addEventListener("click", ()=>openPhotoCapture(`Photo — ${p.name||formB}`, async url=>{ await saveStudentPhoto(formB, url, "profile screen"); showPhotos(); toast("Photo saved"); }));
   try{
     const snap = await getDocs(query(collection(db,"students"), where("formB","==",formB)));
     const enr = snap.docs.map(d=>({id:d.id, ...d.data()})).filter(e=>e.roster);
@@ -8504,8 +8560,10 @@ function openFacePhotoCapture(title, onPhoto){
 }
 // Saves the desk's live photo for this round's enrolment.
 async function saveDeskPhoto(s, url){
-  await saveStudentPhoto(s.formB, url, "registration desk", {roster:roundSlug(rdGroup), round:rdGroup});
   const deskPhoto = {at:new Date().toISOString(), by:currentUser.email, byName:currentUser.displayName||currentUser.email};
+  const parts = photoParts(await readPhotoDoc(s.formB));
+  await writePhotoDoc(s.formB, parts.profile, {photo:url, ...deskPhoto, roster:roundSlug(rdGroup), round:rdGroup}, parts.prevProfile);
+  auditStudent({kind:"photo", formB:s.formB, source:"registration desk", roster:roundSlug(rdGroup), round:rdGroup});
   await updateDoc(doc(db,"students",s.id), {deskPhoto, updatedAt:deskPhoto.at});
   s.deskPhoto = deskPhoto;
 }
@@ -8516,7 +8574,7 @@ async function printDeskSlips(list){
   try{
     for(let i=0;i<list.length;i+=30){
       const snap = await getDocs(query(collection(db,"studentPhotos"), where(documentId(),"in",list.slice(i,i+30).map(s=>s.formB))));
-      snap.docs.forEach(d=>{ if(d.data().photo) photos.set(d.id, d.data().photo); });
+      snap.docs.forEach(d=>{ const ph = bestPhoto(d.data()); if(ph) photos.set(d.id, ph); });
     }
   }catch(err){ console.warn("photos", err); }
   const pages = pkChunk(list.slice().sort(pkByRoll), 8).map(ch=>({html: pkSlipsPage(rdGroup, ch, photos)}));
@@ -8580,9 +8638,8 @@ async function openRdStudent(formB){
   paintChecks(); rdRefreshOpenStatus();
   const [phDoc, prof] = await Promise.all([getDoc(doc(db,"studentPhotos",formB)).then(d=>d.exists()?d.data():null).catch(()=>null), getDoc(doc(db,"studentProfiles",formB)).then(d=>d.exists()?d.data():null).catch(()=>null)]);
   if(rdOpen!==formB) return;
-  // After today's live photo, the earlier one is kept in `prev`.
-  if(s.deskPhoto){ showPhoto(phDoc?.prev?.photo || null); showLive(phDoc?.photo || null); }
-  else { showPhoto(phDoc?.photo || null); showLive(null); }
+  const parts = photoParts(phDoc);
+  showPhoto(parts.profile?.photo || null); showLive(s.deskPhoto ? (parts.desk?.photo || null) : null);
   const P = {...s, ...(prof||{})};
   const bio = document.getElementById("rd-bio");
   if(bio) bio.innerHTML = `<div class="rd-bio">${[["Name",P.name],["Father",P.fatherName],["Form B",formB],["Date of birth",P.dob],["Gender",P.gender],["Category",s.category],["School",P.school],["District",P.district||P.city],["Phone",P.phone],["Parent CNIC",P.parentCnic]].filter(([,v])=>v).map(([k,v])=>`<div><span>${k}</span><b>${escapeHtml(String(v))}</b></div>`).join("")}</div>${s.walkIn?`<div class="callout warn" style="margin-top:6px;">Walk-in — was not on the original list.</div>`:""}`;
@@ -11147,8 +11204,10 @@ async function previewRoundReset(parts){
       for(const f of walkProfiles){ const p = await getDoc(doc(db,"studentProfiles",f)); if(p.exists() && p.data().walkIn){ plan.deletes.push(doc(db,"studentProfiles",f)); plan.deletes.push(doc(db,"studentPhotos",f)); } }
       // photos captured at this round's desk -> put the earlier photo back
       const photoF = new Set(audit.filter(a=>a.kind==="photo" && a.source==="registration desk").map(a=>a.formB));
-      for(const f of photoF){ if(walkProfiles.has(f)) continue; const ph = await getDoc(doc(db,"studentPhotos",f)); if(ph.exists() && ph.data().source==="registration desk") plan.photoRestores.push([f, ph.data().prev||null]); }
-      plan.summary.push(`${regs} registration record(s), ${rolls} roll number(s) given at the desk, ${walk} walk-in(s) (${walkProfiles.size} walk-in profile(s)), ${plan.photoRestores.length} desk photo(s) (${plan.photoRestores.filter(x=>x[1]).length} put back to the earlier photo, the rest removed)`);
+      for(const f of photoF){ if(walkProfiles.has(f)) continue; const ph = await getDoc(doc(db,"studentPhotos",f)); if(!ph.exists()) continue;
+        const parts = photoParts(ph.data());
+        if(parts.desk && (parts.desk.legacy || !parts.desk.roster || parts.desk.roster===roster)) plan.photoRestores.push([f, parts]); }
+      plan.summary.push(`${regs} registration record(s), ${rolls} roll number(s) given at the desk, ${walk} walk-in(s) (${walkProfiles.size} walk-in profile(s)), ${plan.photoRestores.length} desk photo(s) removed (profile photos kept)`);
     }
     if(parts.includes("decisions")){
       const n = list.filter(s=>s.meritDecision).length;
@@ -11177,9 +11236,10 @@ async function previewRoundReset(parts){
     status.textContent = "Deleting…";
     const ops = [...plan.deletes.map(r=>["d", r]), ...plan.updates.filter(([r])=>!plan.deletes.some(d=>d.path===r.path)).map(([r,p])=>["u", r, p])];
     const now = new Date().toISOString();
-    plan.photoRestores.forEach(([f, prev])=>{
-      if(prev?.photo){ ops.push(["s", doc(db,"studentPhotos",f), {photo:prev.photo, source:prev.source||"", updatedAt:prev.updatedAt||now, updatedBy:prev.updatedBy||"", restoredAt:now, restoredBy:currentUser.email}]); }
-      else { ops.push(["d", doc(db,"studentPhotos",f)]); ops.push(["m", doc(db,"studentProfiles",f), {hasPhoto:false, photoSource:deleteField(), photoUpdatedAt:deleteField()}]); }
+    plan.photoRestores.forEach(([f, parts])=>{
+      const pr = parts.profile;
+      if(pr){ ops.push(["s", doc(db,"studentPhotos",f), {photo:pr.photo, source:pr.source||"", updatedAt:pr.updatedAt||now, updatedBy:pr.updatedBy||"", ...(parts.prevProfile?{prev:parts.prevProfile}:{})}]); }
+      else { ops.push(["d", doc(db,"studentPhotos",f)]); if(parts.desk?.legacy) ops.push(["m", doc(db,"studentProfiles",f), {hasPhoto:false, photoSource:deleteField(), photoUpdatedAt:deleteField()}]); }
     });
     for(let i=0;i<ops.length;i+=400){
       status.textContent = `Deleting ${Math.min(i+400, ops.length)} of ${ops.length}…`;
@@ -11811,7 +11871,7 @@ async function openCentrePackage(group){
         photos = new Map();
         for(const ch of pkChunk(list.map(s=>s.formB), 30)){
           const snap = await getDocs(query(collection(db,"studentPhotos"), where(documentId(),"in",ch)));
-          snap.docs.forEach(d=>{ if(d.data().photo) photos.set(d.id, d.data().photo); });
+          snap.docs.forEach(d=>{ const ph = bestPhoto(d.data()); if(ph) photos.set(d.id, ph); });
         }
       }
       const spare = want("pk-sheets") ? Math.max(0, Math.min(50, parseInt(document.getElementById("pk-spare").value,10)||0)) : 0;
