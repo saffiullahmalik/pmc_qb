@@ -8505,10 +8505,17 @@ async function openMessageSettings(group){
     document.getElementById("ms-file").addEventListener("change", async e=>{
       const f = e.target.files[0]; if(!f) return;
       try{
-        const {header, rows} = await readTableFile(f);
+        // Every sheet of the workbook (the links may be on a "Messages" sheet).
+        const tables = [];
+        if(/\.xlsx?$/i.test(f.name)){
+          const XLSX = await loadSheetJS();
+          const wb = XLSX.read(await f.arrayBuffer(), {type:"array"});
+          wb.SheetNames.forEach(n=>{ const rs = XLSX.utils.sheet_to_json(wb.Sheets[n], {header:1, defval:"", raw:false}); const h = (rs.shift()||[]).map(x=>String(x).trim()); tables.push({header:h, rows:rs.map(r=>r.map(v=>String(v??"")))}); });
+        } else tables.push(await readTableFile(f));
+        let found = 0;
+        tables.forEach(({header, rows})=>{
         const ci = findColIndex(header, ["Test Center","Test Centre","Test city","Centre","Center","City","Venue"]);
         const di = findColIndex(header, ["Test Day","Test day","Day","Test Date"]);
-        let found = 0;
         rows.forEach(r=>{
           const url = (r.join(" ").match(/https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9]+/)||[""])[0]; if(!url) return;
           const ce = ci>=0 ? r[ci] : "", d = di>=0 ? r[di] : "";
@@ -8516,6 +8523,7 @@ async function openMessageSettings(group){
           const x = links.get(k);
           if(x){ if(x.url!==url){ x.url = url; found++; } }
           else { links.set(k, {center:ce, day:d, url, n:0}); found++; }
+        });
         });
         toast(found ? `Read ${found} group link(s)` : "No new group links found in that file");
         draw();
