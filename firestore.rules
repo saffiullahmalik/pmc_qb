@@ -204,7 +204,7 @@ service cloud.firestore {
       allow create: if canManageContests() && validAttendance();
       function attendanceOnly() {
         return request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "statusAt", "reason", "accommodation", "guests", "callLog", "callCount", "lastContactAt", "lastOutcome", "history", "updatedAt", "updatedBy", "updatedByName",
-          "notify", "officialSentAt", "officialSentBy", "officialSentByName"]);
+          "notify", "officialSentAt", "officialSentBy", "officialSentByName", "altPhones"]);
       }
       allow update: if validAttendance() && (canManageContests() || ((isPrecontestManager() || (isEventCoordinator() && isMine())) && attendanceOnly()));
       allow delete: if canManageContests();

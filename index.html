@@ -203,6 +203,9 @@
   .pill.role-precontest_manager{ background:var(--gold-soft); color:var(--gold); }
   .pill.role-event_coordinator{ background:var(--violet-soft); color:var(--violet); }
   .ct-drawer{ width:min(560px,100vw); }
+  .ct-alt{ margin:0 0 10px; display:flex; flex-direction:column; gap:4px; }
+  .ct-alt-row{ display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:13px; border:1px solid var(--border); border-radius:8px; padding:4px 8px; }
+  .ct-alt-row > span{ flex:1; min-width:160px; }
   .ct-msg{ border:1px solid var(--border); border-radius:10px; padding:8px 10px; margin:0 0 10px; display:flex; flex-direction:column; gap:4px; }
   .ct-notify, .co-notify-banner{ background:var(--gold-soft); color:var(--text); border:1px solid var(--gold); border-radius:10px; padding:8px 10px; margin:0 0 10px; font-size:13px; }
   .co-notify{ margin-top:4px; font-size:12px; color:var(--gold); font-weight:600; }
@@ -1099,6 +1102,91 @@ function questionBucket(q){
     return "inReview";
   }
   return null;
+}
+/* Round report (Dec 2026, real report: "question count is suspicious; I can't
+   find the VSS Sem 2 questions Ahmed Jamil made -- he made 15; for Round 3
+   only, who made how many and how many are reviewed"). Questions made
+   WITHOUT an assignment usually carry no round tag, so the Round summary puts
+   them under "No round" rather than Round 3. This report counts a round's
+   questions by author and category: everything tagged with the round, plus
+   (ticked by default) untagged questions created on or after the round's
+   start (the earliest assignment of that round, or a date you pick). Each
+   number opens the list; untagged questions can be tagged with the round in
+   one click so every other count agrees. Reviews done = peer reviews
+   submitted by that teacher on the questions in the report. */
+let rrRound = "", rrSince = "", rrUntagged = true, rrLevel = "";
+function roundStartDate(name){
+  const ds = assignments.filter(a=>roundNameKey(String(a.name||"").replace(LEVEL_SUFFIX_RE,""))===roundNameKey(name)).map(a=>String(a.createdAt||"").slice(0,10)).filter(Boolean).sort();
+  return ds[0] || "";
+}
+function roundReportQuestions(){
+  const key = roundNameKey(rrRound);
+  return questions.filter(q=>{
+    if(rrLevel && !(q.level||[]).includes(rrLevel)) return false;
+    const r = effectiveRound(q) || q.round;
+    if(r && roundNameKey(r)===key) return true;
+    if(rrUntagged && !r && !q.round && rrSince && String(q.createdAt||"").slice(0,10)>=rrSince) return true;
+    return false;
+  });
+}
+function renderRoundReport(){
+  const box = document.getElementById("round-report"); if(!box) return;
+  const rounds = Array.from(new Set([...allRounds(), ...assignments.map(a=>String(a.name||"").replace(LEVEL_SUFFIX_RE,"").trim()).filter(Boolean)])).sort();
+  if(!rrRound || !rounds.includes(rrRound)) rrRound = rounds.find(r=>/round 3/i.test(r)) || rounds[rounds.length-1] || "";
+  if(!rrSince) rrSince = roundStartDate(rrRound);
+  const qs = roundReportQuestions();
+  const untaggedIn = qs.filter(q=>!q.round && !effectiveRound(q));
+  const name = e=>allTeachers.find(t=>t.email===e)?.name || qs.find(q=>q.authorEmail===e)?.authorName || e || "—";
+  const cats = LEVELS.filter(l=>qs.some(q=>(q.level||[]).includes(l)));
+  const byAuthor = {}; qs.forEach(q=>{ (byAuthor[q.authorEmail||""] = byAuthor[q.authorEmail||""] || []).push(q); });
+  const reviewsBy = {}; qs.forEach(q=>{ const pr = q.peerReview; if(pr?.submittedAt){ reviewsBy[pr.reviewerEmail] = (reviewsBy[pr.reviewerEmail]||0)+1; } });
+  const B = list=>{ const r = {draft:0, inReview:0, sentBack:0, reviewed:0, locked:0, uploaded:0}; list.forEach(q=>{ const b = questionBucket(q); if(b) r[b]++; }); return r; };
+  const people = Array.from(new Set([...Object.keys(byAuthor), ...Object.keys(reviewsBy)])).sort((a,b)=>name(a).localeCompare(name(b)));
+  const btn = (who, what, n)=>n ? `<button type="button" class="link-btn" data-rr="${escapeHtml(who)}|${what}">${n}</button>` : "0";
+  const tot = B(qs);
+  box.innerHTML = `<p class="desc" style="margin-top:0;">Pick a round. Questions tagged with it are counted, plus (if ticked) questions with <b>no round tag</b> made on or after the round's start — that's where questions made without an assignment end up. Click a number to see the questions.</p>
+    <div class="cd-filters">
+      <select id="rr-round">${rounds.map(r=>`<option ${r===rrRound?"selected":""}>${escapeHtml(r)}</option>`).join("")}</select>
+      <select id="rr-level"><option value="">All categories</option>${LEVELS.map(l=>`<option ${l===rrLevel?"selected":""}>${l}</option>`).join("")}</select>
+      <label style="display:flex; gap:6px; align-items:center; font-size:13px; font-weight:400;"><input type="checkbox" id="rr-untagged" ${rrUntagged?"checked":""} /> include untagged questions made since</label>
+      <input type="date" id="rr-since" value="${escapeHtml(rrSince)}" />
+    </div>
+    ${untaggedIn.length && isAdminUser ? `<div class="callout warn" style="margin:6px 0;">${untaggedIn.length} question(s) here have no round tag, so other counts (Round summary, session builder) treat them as "No round". <button class="btn small" id="rr-tag">Tag them “${escapeHtml(rrRound)}”</button></div>` : ""}
+    <div class="table-wrap"><table class="data cd-table">
+      <thead><tr><th>Teacher</th>${cats.map(c=>`<th>${escapeHtml(c)}</th>`).join("")}<th>Made</th><th>Draft</th><th>In review</th><th>Sent back</th><th>Reviewed OK</th><th>Locked</th><th>Reviews done <span class="hint">(of others)</span></th></tr></thead>
+      <tbody>${people.map(e=>{ const l = byAuthor[e]||[], b = B(l);
+        return `<tr><td><b>${escapeHtml(name(e))}</b></td>${cats.map(c=>`<td class="mono">${btn(e, "cat:"+c, l.filter(q=>(q.level||[]).includes(c)).length)}</td>`).join("")}
+          <td class="mono"><b>${btn(e, "all", l.length)}</b></td><td class="mono">${btn(e, "draft", b.draft)}</td><td class="mono">${btn(e, "inReview", b.inReview)}</td><td class="mono" style="${b.sentBack?"color:var(--red);":""}">${btn(e, "sentBack", b.sentBack)}</td><td class="mono">${btn(e, "reviewed", b.reviewed)}</td><td class="mono">${btn(e, "locked", b.locked+b.uploaded)}</td><td class="mono">${btn(e, "reviews", reviewsBy[e]||0)}</td></tr>`; }).join("") || `<tr><td colspan="${cats.length+8}" class="hint">No questions for this choice.</td></tr>`}</tbody>
+      <tfoot><tr style="font-weight:700;"><td>Total</td>${cats.map(c=>`<td class="mono">${qs.filter(q=>(q.level||[]).includes(c)).length}</td>`).join("")}<td class="mono">${qs.length}</td><td class="mono">${tot.draft}</td><td class="mono">${tot.inReview}</td><td class="mono">${tot.sentBack}</td><td class="mono">${tot.reviewed}</td><td class="mono">${tot.locked+tot.uploaded}</td><td class="mono">${Object.values(reviewsBy).reduce((s,v)=>s+v,0)}</td></tr></tfoot>
+    </table></div>
+    <p class="hint">A question tagged for several categories counts once in "Made" but appears under each of its categories. "Reviewed OK" = peer-reviewed and agreed, waiting to be locked.</p>`;
+  document.getElementById("rr-round").addEventListener("change", e=>{ rrRound = e.target.value; rrSince = roundStartDate(rrRound); renderRoundReport(); });
+  document.getElementById("rr-level").addEventListener("change", e=>{ rrLevel = e.target.value; renderRoundReport(); });
+  document.getElementById("rr-untagged").addEventListener("change", e=>{ rrUntagged = e.target.checked; renderRoundReport(); });
+  document.getElementById("rr-since").addEventListener("change", e=>{ rrSince = e.target.value; renderRoundReport(); });
+  document.getElementById("rr-tag")?.addEventListener("click", async e=>{
+    if(!(await confirmDialog(`Tag ${untaggedIn.length} untagged question(s) as "${rrRound}"? Their content doesn't change.`))) return;
+    e.target.disabled = true;
+    try{
+      for(let i=0;i<untaggedIn.length;i+=400){ const b = writeBatch(db); untaggedIn.slice(i,i+400).forEach(q=>b.update(doc(db,"questions",q.id), {round:rrRound})); await b.commit(); }
+      logActivity("round_tagged", `Tagged ${untaggedIn.length} untagged question(s) as "${rrRound}"`, null);
+      toast(`Tagged ${untaggedIn.length} question(s)`);
+    }catch(err){ console.error(err); toast("Couldn't tag ("+(err.code||err.message)+")"); e.target.disabled = false; }
+  });
+  box.querySelectorAll("[data-rr]").forEach(b=>b.addEventListener("click", ()=>{
+    const [who, what] = b.dataset.rr.split("|");
+    let list = what==="reviews" ? qs.filter(q=>q.peerReview?.submittedAt && q.peerReview.reviewerEmail===who) : qs.filter(q=>(q.authorEmail||"")===who);
+    if(what.startsWith("cat:")) list = list.filter(q=>(q.level||[]).includes(what.slice(4)));
+    else if(what==="locked") list = list.filter(q=>q.status==="finalized"||q.status==="uploaded");
+    else if(!["all","reviews"].includes(what)) list = list.filter(q=>questionBucket(q)===what);
+    const root = document.getElementById("modal-root");
+    root.innerHTML = `<div class="overlay" id="ov"><div class="drawer wide"><div class="drawer-head"><h2 style="margin:0; font-size:16px;">${escapeHtml(name(who))} — ${list.length} question(s)</h2><button class="btn small ghost" id="rr-close">Close</button></div>
+      <div class="table-wrap"><table class="data cd-table"><thead><tr><th>Question</th><th>Category</th><th>Chapter</th><th>Status</th><th>Round tag</th><th>Reviewer</th><th>Made</th></tr></thead><tbody>
+      ${list.map(q=>`<tr data-rr-q="${escapeHtml(q.id)}" style="cursor:pointer;"><td>${escapeHtml(String(q.titleEn||q.promptEn||"").slice(0,70))}</td><td>${escapeHtml((q.level||[]).join(", "))}</td><td>${escapeHtml(q.unit||"")}</td><td>${escapeHtml(questionStatusInfo(q).l)}</td><td>${q.round?escapeHtml(q.round):`<span class="hint">none</span>`}</td><td>${escapeHtml(q.peerReview ? name(q.peerReview.reviewerEmail)+(q.peerReview.submittedAt?" ✓":"") : "")}</td><td class="mono">${fmtDate(q.createdAt)}</td></tr>`).join("")}
+      </tbody></table></div></div></div>`;
+    document.getElementById("rr-close").addEventListener("click", closeModal);
+    root.querySelectorAll("[data-rr-q]").forEach(tr=>tr.addEventListener("click", ()=>{ closeModal(); openQuestion(tr.dataset.rrQ); }));
+  }));
 }
 function roundSummaryRows(){
   const buckets = {};
@@ -8663,10 +8751,25 @@ async function logContactCall(c, outcome, note, extra){
 // Shared detail panel: coordinator (phone) and managers. getC() returns the
 // latest copy of the doc; onChange() redraws whatever list is behind it.
 let ctOpen = null;
+// Several numbers on record (Dec 2026, real request: "sometimes the number
+// replies 'I am a teacher, contact their parent'; let the pre-contest team add
+// another number for the candidate"): ask which one to send to.
+function pickContactNumber(c){
+  const nums = [{number: c.whatsapp||c.phone, label:"Number on the list"}, ...(c.altPhones||[])].filter(x=>phoneDigits(x.number));
+  if(nums.length<=1) return Promise.resolve(nums[0]?.number || c.phone || "");
+  return new Promise(resolve=>{
+    const root = document.getElementById("confirm-root");
+    root.innerHTML = `<div class="overlay" style="z-index:235;"><div class="gate-card" style="width:min(420px,94vw); text-align:left;"><h2 style="margin-top:0; font-size:16px;">Send to which number?</h2>
+      <div style="display:flex; flex-direction:column; gap:6px;">${nums.map((n,i)=>`<button class="btn ct-big" data-pn="${i}" style="justify-content:flex-start;">${escapeHtml(n.label||"")} · <span class="mono">${escapeHtml(n.number)}</span></button>`).join("")}</div>
+      <div style="margin-top:10px;"><button class="btn ghost" id="pn-cancel">Cancel</button></div></div></div>`;
+    document.getElementById("pn-cancel").addEventListener("click", ()=>{ root.innerHTML = ""; resolve(null); });
+    root.querySelectorAll("[data-pn]").forEach(b=>b.addEventListener("click", ()=>{ root.innerHTML = ""; resolve(nums[+b.dataset.pn].number); }));
+  });
+}
 function openContactPanel(getC, onChange){
   const root = document.getElementById("modal-root");
   ctOpen = getC().id;
-  let outcome = "", ctMsg = null, customOpen = false;
+  let outcome = "", ctMsg = null, customOpen = false, altOpen = false;
   const draw = ()=>{
     const c = getC(); if(!c){ closeModal(); return; }
     const tel = phoneDigits(c.phone), wa = waLink(c.whatsapp || c.phone);
@@ -8690,6 +8793,12 @@ function openContactPanel(getC, onChange){
       <div class="ct-contact">
         ${tel ? `<a class="btn primary ct-big" href="tel:${escapeHtml(tel)}">📞 Call ${escapeHtml(c.phone)}</a>` : `<span class="hint">No phone number on record.</span>`}
         ${wa ? `<button class="btn ct-big" id="ct-wa">💬 WhatsApp chat</button>` : ""}
+      </div>
+      <div class="ct-alt">
+        ${(c.altPhones||[]).map((a,ai)=>`<div class="ct-alt-row"><span><b>${escapeHtml(a.label||"Other number")}</b> <span class="mono">${escapeHtml(a.number)}</span> <span class="hint">· added by ${escapeHtml(a.byName||a.by||"")}</span></span>
+          <a class="btn small" href="tel:${escapeHtml(phoneDigits(a.number))}">📞 Call</a><button class="btn small" data-ct-alt-wa="${ai}">💬 WhatsApp</button><button class="btn small ghost" data-ct-alt-del="${ai}" title="Remove this number">✕</button></div>`).join("")}
+        <details class="ct-alt-add" ${altOpen?"open":""}><summary class="hint" style="cursor:pointer;">+ Add another number (parent, guardian…)</summary>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;"><input id="ct-alt-num" inputmode="tel" placeholder="03xx xxxxxxx" style="flex:1; min-width:140px;" /><input id="ct-alt-label" placeholder="Whose number? e.g. Father" style="flex:1; min-width:140px;" /><button class="btn small primary" id="ct-alt-save">Add</button></div></details>
       </div>
       ${wa ? `<div class="ct-msg">
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -8763,10 +8872,26 @@ function openContactPanel(getC, onChange){
       await updateDoc(doc(db,"contactList",c.id), {notify:null}); c.notify = null;
     }));
     document.getElementById("ct-wa")?.addEventListener("click", ()=>sendViaWhatsApp(c.whatsapp||c.phone, "", "WhatsApp chat"));
+    root.querySelectorAll("[data-ct-alt-wa]").forEach(b=>b.addEventListener("click", ()=>{ const a = (c.altPhones||[])[+b.dataset.ctAltWa]; if(a) sendViaWhatsApp(a.number, "", `WhatsApp — ${a.label||"other number"}`); }));
+    root.querySelectorAll("[data-ct-alt-del]").forEach(b=>b.addEventListener("click", ()=>run(b, async ()=>{
+      const a = (c.altPhones||[])[+b.dataset.ctAltDel]; if(!a) return;
+      if(!(await confirmDialog(`Remove ${a.label||"this number"} ${a.number}?`))) return;
+      await saveContactChange(c, {altPhones:(c.altPhones||[]).filter((_,k)=>k!==+b.dataset.ctAltDel)}, `Removed number: ${a.label||""} ${a.number}`);
+    })));
+    root.querySelector(".ct-alt-add")?.addEventListener("toggle", e=>{ altOpen = e.target.open; });
+    document.getElementById("ct-alt-save")?.addEventListener("click", e=>run(e.target, async ()=>{
+      const number = document.getElementById("ct-alt-num").value.trim(), label = document.getElementById("ct-alt-label").value.trim();
+      if(phoneDigits(number).length<10){ toast("Enter a full phone number"); return; }
+      if(phoneDigits(number)===phoneDigits(c.phone) || (c.altPhones||[]).some(a=>phoneDigits(a.number)===phoneDigits(number))){ toast("That number is already there"); return; }
+      const entry = {number, label: label||"Other number", by:currentUser.email, byName:currentUser.displayName||currentUser.email, at:new Date().toISOString()};
+      await saveContactChange(c, {altPhones:[...(c.altPhones||[]), entry]}, `Added number: ${entry.label} ${number}`);
+      altOpen = false; toast("Number added");
+    }));
     document.getElementById("ct-wa-change")?.addEventListener("click", ev=>{ ev.preventDefault(); setWaPref(""); toast("It will ask which WhatsApp next time"); draw(); });
     document.getElementById("ct-official")?.addEventListener("click", async e=>{
       const o = officialMessageFor(ctMsg, c); if(!o) return;
-      const opened = await sendViaWhatsApp(c.whatsapp||c.phone, o.text, "Send the official message");
+      const to = await pickContactNumber(c); if(!to) return;
+      const opened = await sendViaWhatsApp(to, o.text, "Send the official message");
       if(!opened) return;
       run(e.target, async ()=>{
         const now = new Date().toISOString();
@@ -8778,7 +8903,8 @@ function openContactPanel(getC, onChange){
     document.getElementById("ct-custom-send")?.addEventListener("click", async e=>{
       const text = document.getElementById("ct-custom").value.trim();
       if(!text){ toast("Type a message first"); return; }
-      const opened = await sendViaWhatsApp(c.whatsapp||c.phone, text);
+      const to = await pickContactNumber(c); if(!to) return;
+      const opened = await sendViaWhatsApp(to, text);
       if(!opened) return;
       document.getElementById("ct-custom").value = ""; customOpen = false;
       run(e.target, async ()=>{ await logContactCall(c, "message", text.slice(0,200)); toast("Recorded: message sent"); });
@@ -9145,7 +9271,7 @@ function renderCoord(){
           <div class="hint">${escapeHtml([c.category, c.district||c.city].filter(Boolean).join(" · "))}${c.lastContactAt?` · last call ${fmtDate(c.lastContactAt)}`:""}</div>
           ${dayCentreText(c) ? `<div class="co-when">${escapeHtml(dayCentreText(c))}</div>` : ""}
           ${scope==="all" ? `<div class="hint">👤 ${escapeHtml(coordName(c.coordinatorEmail))}</div>` : ""}
-          <div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">${attPill(c)}${c.status==="confirmed"&&c.accommodation&&c.accommodation!=="none"?`<span class="pill">🛏 ${accomText(c)}</span>`:""}${guestPill(c)}${c.officialSentAt?`<span class="pill">📨 Message sent</span>`:""}</div>
+          <div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">${attPill(c)}${c.status==="confirmed"&&c.accommodation&&c.accommodation!=="none"?`<span class="pill">🛏 ${accomText(c)}</span>`:""}${guestPill(c)}${c.officialSentAt?`<span class="pill">📨 Message sent</span>`:""}${(c.altPhones||[]).length?`<span class="pill">☎ +${c.altPhones.length} number${c.altPhones.length>1?"s":""}</span>`:""}</div>
           ${notified(c) ? `<div class="co-notify">🔔 ${escapeHtml(c.notify.byName||c.notify.by)}: ${escapeHtml(c.notify.change||"")} · ${fmtDate(c.notify.at)}</div>` : ""}
           ${c.reason?`<div class="hint co-reason">${escapeHtml(c.reason)}</div>`:""}</div>
         ${tel ? `<a class="btn co-call" href="tel:${escapeHtml(tel)}" data-co-call title="Call">📞</a>` : ""}
@@ -9726,9 +9852,9 @@ async function exportRoundStudentsExcel(){
 function hotelListRows(contacts){
   const stay = contacts.filter(c=>c.status==="confirmed" && (c.accommodation==="1" || c.accommodation==="2"))
     .sort((a,b)=>String(a.center||a.testCity||"").localeCompare(String(b.center||b.testCity||"")) || String(a.testDay||"").localeCompare(String(b.testDay||"")) || String(a.name||"").localeCompare(String(b.name||"")));
-  const rows = stay.map((c,i)=>[i+1, c.center||c.testCity||"", c.testDay||"", +c.accommodation, c.name||"", c.fatherName||"", c.formB||"", c.rollNo??"", c.category||"", c.district||c.city||"", c.school||"", c.phone||"", c.whatsapp||"", guestsOf(c), 1+guestsOf(c), (1+guestsOf(c))*(+c.accommodation), c.reason||""]);
+  const rows = stay.map((c,i)=>[i+1, c.center||c.testCity||"", c.testDay||"", +c.accommodation, c.name||"", c.fatherName||"", c.formB||"", c.rollNo??"", c.category||"", c.district||c.city||"", c.school||"", c.phone||"", [c.whatsapp, ...(c.altPhones||[]).map(a=>`${a.label||""} ${a.number}`.trim())].filter(Boolean).join("; "), guestsOf(c), 1+guestsOf(c), (1+guestsOf(c))*(+c.accommodation), c.reason||""]);
   const tot = rows.reduce((t,r)=>({g:t.g+r[13], p:t.p+r[14], n:t.n+r[15]}), {g:0,p:0,n:0});
-  return [["#","Centre","Test day","Nights","Student name","Father name","Form B","Roll no","Category","District","School","Phone","WhatsApp","Guests","People (student + guests)","Person-nights","Comment"], ...rows, [], ["","","","","TOTAL: "+rows.length+" students","","","","","","","","",tot.g,tot.p,tot.n,""]];
+  return [["#","Centre","Test day","Nights","Student name","Father name","Form B","Roll no","Category","District","School","Phone","WhatsApp / other numbers","Guests","People (student + guests)","Person-nights","Comment"], ...rows, [], ["","","","","TOTAL: "+rows.length+" students","","","","","","","","",tot.g,tot.p,tot.n,""]];
 }
 function centreDistrictRows(contacts){
   const one = (label, arr)=>{ const k = contactCounts(arr); return [label, k.total, k.confirmed, k.declined, k.pending, k.acc1, k.acc2, k.accStudents, k.accGuests, k.accPeople, k.personNights, k.guests, k.confirmed+k.guests]; };
@@ -9745,8 +9871,8 @@ function centreDistrictRows(contacts){
 async function exportCallsWorkbook(contacts, round, label){
   const XLSX = await loadSheetJS();
   const coordName = e=>allTeachers.find(t=>t.email===e)?.name || contacts.find(c=>c.coordinatorEmail===e)?.coordinatorName || e || "Not assigned";
-  const head = ["Form B","Roll no","Name","Father name","Category","Test day","Test centre","District","City","School","Phone","WhatsApp","Coordinator","Attendance","Accommodation","Guests","Comment","Official message sent","Calls","Last call"];
-  const rowOf = c=>[c.formB, c.rollNo??"", c.name||"", c.fatherName||"", c.category||"", c.testDay||"", c.center||c.testCity||"", c.district||"", c.city||"", c.school||"", c.phone||"", c.whatsapp||"", coordName(c.coordinatorEmail), c.status?attLabel(c.status):(c.callCount?"Called, no status":"Not called yet"), accomText(c), c.status==="confirmed"?guestsOf(c):"", c.reason||"", c.officialSentAt?"Yes":"", c.callCount||0, c.lastContactAt||""];
+  const head = ["Form B","Roll no","Name","Father name","Category","Test day","Test centre","District","City","School","Phone","Other numbers","WhatsApp","Coordinator","Attendance","Accommodation","Guests","Comment","Official message sent","Calls","Last call"];
+  const rowOf = c=>[c.formB, c.rollNo??"", c.name||"", c.fatherName||"", c.category||"", c.testDay||"", c.center||c.testCity||"", c.district||"", c.city||"", c.school||"", c.phone||"", (c.altPhones||[]).map(a=>`${a.label||""} ${a.number}`.trim()).join("; "), c.whatsapp||"", coordName(c.coordinatorEmail), c.status?attLabel(c.status):(c.callCount?"Called, no status":"Not called yet"), accomText(c), c.status==="confirmed"?guestsOf(c):"", c.reason||"", c.officialSentAt?"Yes":"", c.callCount||0, c.lastContactAt||""];
   const sort = (a,b)=>String(a.center||a.testCity||"").localeCompare(String(b.center||b.testCity||"")) || String(a.district||"").localeCompare(String(b.district||"")) || String(a.name||"").localeCompare(String(b.name||""));
   const all = contacts.slice().sort(sort);
   const wb = XLSX.utils.book_new();
@@ -15805,8 +15931,9 @@ function openAutoBuilder(){
         <label style="display:flex; gap:5px; align-items:center; font-weight:400;"><input type="checkbox" id="ab-compact" ${st.compact?"checked":""} /> Compact print layout (saves paper)</label>
         <label style="display:flex; gap:5px; align-items:center; font-weight:400;"><input type="checkbox" id="ab-test" ${st.test?"checked":""} /> <b>Test paper</b> (for trying the system; removed later in one click)</label>
       </div>
-      <div class="table-wrap"><table class="data cd-table"><thead><tr><th>Category</th><th>MCQs available</th><th>Number entry available</th><th>IQ</th><th>Topics</th></tr></thead><tbody>
+      <div class="table-wrap"><table class="data cd-table"><thead><tr><th>Category</th><th title="Two or three categories can sit the same paper, e.g. PMC-7 and VSS Sem 0">Paper</th><th>MCQs available</th><th>Number entry available</th><th>IQ</th><th>Topics</th></tr></thead><tbody>
         ${rows.map(r=>`<tr><td><b>${escapeHtml(r.cat)}</b></td>
+          <td><select data-ab-same="${escapeHtml(r.cat)}"><option value="">Its own paper</option>${st.cats.filter(o=>o!==r.cat && !st.sameAs?.[o]).map(o=>`<option value="${escapeHtml(o)}" ${st.sameAs?.[r.cat]===o?"selected":""}>Same paper as ${escapeHtml(o)}</option>`).join("")}</select></td>
           <td class="mono ${r.mcq<st.nMcq?"cd-bad":""}">${r.mcq} / ${st.nMcq}${st.preferRound&&st.round?` <span class="hint">(${r.mcqRound} this round)</span>`:""}</td>
           <td class="mono ${r.num<st.nNum?"cd-bad":""}">${r.num} / ${st.nNum}${st.preferRound&&st.round?` <span class="hint">(${r.numRound} this round)</span>`:""}</td>
           <td class="mono">${st.iqSource==="generate" ? `new: levels ${r.plan.join("")}` : `<span class="${r.iqBank<st.nIq?"cd-bad":""}">${r.iqBank} / ${st.nIq} in bank</span>`}</td>
@@ -15818,6 +15945,7 @@ function openAutoBuilder(){
           const exM = (st.topics[st.openCat]?.mcq||[]).includes(ch.code), exN = (st.topics[st.openCat]?.num||[]).includes(ch.code);
           return `<tr><td>${escapeHtml(chapterLabel(ch.code))}</td><td><label style="font-weight:400;"><input type="checkbox" data-ab-top="mcq|${escapeHtml(ch.code)}" ${exM?"":"checked"} /> ${m}</label></td><td><label style="font-weight:400;"><input type="checkbox" data-ab-top="num|${escapeHtml(ch.code)}" ${exN?"":"checked"} /> ${n}</label></td></tr>`; }).join("")}
         </tbody></table></div></div>` : ""}
+      ${Object.keys(st.sameAs||{}).length ? `<div class="callout" style="margin:6px 0;">Shared papers: ${Object.entries(Object.entries(st.sameAs).reduce((m,[f,l])=>{ (m[l]=m[l]||[]).push(f); return m; }, {})).map(([l,fs])=>`<b>${escapeHtml([l,...fs].join(" + "))}</b> sit the same questions (picked for ${escapeHtml(l)})`).join("; ")}. Each category still gets its own paper record for entries and results.</div>` : ""}
       <p class="hint">IQ difficulty rises with the category (older students get more level 4–5 puzzles). Within each section questions run from easier to harder. ${st.iqSource==="generate" ? "Generated IQ questions are saved to the bank as locked questions by you, with a step-by-step solution, and can be edited like any other." : ""}</p>
       <div style="display:flex; gap:8px; margin-top:8px;"><span style="flex:1;"></span><button class="btn primary" id="ab-go" ${st.cats.length && st.round.trim()?"":"disabled"}>Build ${st.cats.length} paper(s)</button></div>
     </div></div>`;
@@ -15827,6 +15955,10 @@ function openAutoBuilder(){
       st.diffMode = document.getElementById("ab-diff").value; st.iqSource = document.getElementById("ab-iqsrc").value; st.iqMix = document.getElementById("ab-iqmix")?.value || st.iqMix; st.iqOpts = +(document.getElementById("ab-iqopts")?.value||st.iqOpts);
       st.preferRound = document.getElementById("ab-prefer").checked; st.skipUsed = document.getElementById("ab-skip").checked; st.physical = document.getElementById("ab-phys").checked; st.compact = document.getElementById("ab-compact").checked; st.test = document.getElementById("ab-test").checked;
       st.cats = [...root.querySelectorAll("[data-ab-cat]:checked")].map(x=>x.dataset.abCat);
+      // Shared papers (Dec 2026, real request: "build the same paper for PMC-7 and Sem 0 -- an option to build the same paper for any two or three papers").
+      st.sameAs = st.sameAs || {};
+      root.querySelectorAll("[data-ab-same]").forEach(s=>{ if(s.value) st.sameAs[s.dataset.abSame] = s.value; else delete st.sameAs[s.dataset.abSame]; });
+      Object.keys(st.sameAs).forEach(f=>{ const l = st.sameAs[f]; if(!st.cats.includes(f) || !st.cats.includes(l) || st.sameAs[l] || l===f) delete st.sameAs[f]; });
     };
     document.getElementById("ab-close").addEventListener("click", closeModal);
     root.querySelectorAll("input,select").forEach(el=>{ if(el.dataset.abTop) return; el.addEventListener("change", ()=>{ sync(); draw(); }); });
@@ -15838,8 +15970,9 @@ function openAutoBuilder(){
   draw();
 }
 async function runAutoBuild(st){
-  const plans = st.cats.map(cat=>({cat, name:abPaperName(st, cat), mcq:abChoose(abPool(st, cat, "mcq"), st.nMcq, st), num:abChoose(abPool(st, cat, "num"), st.nNum, st)}));
-  const clash = plans.filter(p=>activeContests().some(c=>c.name===p.name));
+  const same = st.sameAs || {};
+  const plans = st.cats.filter(cat=>!same[cat]).map(cat=>({cat, name:abPaperName(st, cat), followers: st.cats.filter(f=>same[f]===cat), mcq:abChoose(abPool(st, cat, "mcq"), st.nMcq, st), num:abChoose(abPool(st, cat, "num"), st.nNum, st)}));
+  const clash = plans.flatMap(p=>[p.name, ...p.followers.map(f=>abPaperName(st, f))]).filter(n=>activeContests().some(c=>c.name===n)).map(name=>({name}));
   if(clash.length && !(await confirmDialog(`A paper named "${clash[0].name}" already exists${clash.length>1?` (and ${clash.length-1} more)`:""}. Build another one with the same name anyway?`))) return;
   const short = plans.filter(p=>p.mcq.length<st.nMcq || p.num.length<st.nNum);
   if(short.length && !(await confirmDialog(`Not enough questions for: ${short.map(p=>`${p.cat} (${p.mcq.length}/${st.nMcq} MCQ, ${p.num.length}/${st.nNum} number)`).join("; ")}. Build these papers with fewer questions?`))) return;
@@ -15887,6 +16020,14 @@ async function runAutoBuild(st){
       if(!st.test) await Promise.all(qids.map(id=>updateDoc(doc(db,"questions",id), {usedIn: arrayUnion(p.name)}).catch(()=>{})));
       logActivity("contest_created", `Auto-built ${st.test?"test ":""}paper "${p.name}" (${p.mcq.length} MCQ, ${p.num.length} number, ${iqIds.length} IQ)`, ref.id);
       built.push({...p, id:ref.id, iq:iqIds.length});
+      for(const f of p.followers){
+        const fname = abPaperName(st, f);
+        const fbody = {...body, name:fname, headerText:fname.replace(/\s+—\s+Day \d+, Slot \d+$/,""), contestLevel:f, copiedFrom:ref.id, sharedWith:p.cat, sections:SECTION_PRESET.map(s=>({...s}))};
+        const fref = await addDoc(collection(db,"contests"), fbody);
+        if(!st.test) await Promise.all(qids.map(id=>updateDoc(doc(db,"questions",id), {usedIn: arrayUnion(fname)}).catch(()=>{})));
+        logActivity("contest_created", `Auto-built ${st.test?"test ":""}paper "${fname}" — same questions as ${p.cat}`, fref.id);
+        built.push({...p, cat:f, name:fname, id:fref.id, iq:iqIds.length, shared:p.cat});
+      }
     }
     root.innerHTML = `<div class="overlay"><div class="gate-card" style="width:min(520px,94vw); text-align:left;"><h2 style="margin-top:0; font-size:16px;">Papers built</h2>
       ${built.map(b=>`<div style="display:flex; gap:8px; align-items:center; padding:6px 0; border-bottom:1px solid var(--border);"><div style="flex:1;"><b>${escapeHtml(b.name)}</b><div class="hint">${b.mcq.length} MCQ · ${b.num.length} number entry · ${b.iq} IQ</div></div><button class="btn small" data-ab-print="${b.id}">Print view</button></div>`).join("")}
@@ -19180,6 +19321,8 @@ function renderAdmin(){
       </tbody>
     </table></div>`;
     })()}
+    <div class="section-label">Round report — who made what, and reviews</div>
+    <div id="round-report"></div>
     <div class="section-label">Team comparison</div>
     <p class="desc">How much each teacher is actually producing — created vs. locked, against their assigned target where one exists. Scoped to each teacher's CURRENT round only (an older, already-superseded round's progress is never added on top) — this is what to check against "is this round done," not the whole-bank tiles above.</p>
     ${teamRows.length===0 ? emptyState("No teacher activity yet.") : `
@@ -19456,6 +19599,7 @@ function renderAdmin(){
   document.getElementById("fix-self-assigned")?.addEventListener("click", fixSelfAssignedReviews);
   document.getElementById("fix-ineligible-assigned")?.addEventListener("click", fixIneligibleAssignedReviews);
   document.getElementById("fix-locked-pending")?.addEventListener("click", fixLockedWithPendingReview);
+  renderRoundReport();
   document.querySelectorAll("[data-round-drill]").forEach(b=>b.addEventListener("click", ()=>{
     // Split on the LAST "|", not the first -- a round name is free text
     // an admin typed, so it could in principle contain a "|" itself; the
