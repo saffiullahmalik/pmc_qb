@@ -722,6 +722,13 @@
   .pb-k.good b{ color:var(--accent); } .pb-k.warn b{ color:var(--gold); } .pb-k.bad b{ color:var(--red); }
   .pb-k.stay{ background:var(--accent-soft); } .pb-k.direct{ background:var(--surface-2, #f3f1ea); }
   .pb-day{ margin-bottom:10px; }
+  .pb-table td, .pb-table th{ text-align:right; white-space:nowrap; }
+  .pb-table td:nth-child(1), .pb-table td:nth-child(2), .pb-table th:nth-child(1), .pb-table th:nth-child(2){ text-align:left; }
+  .pb-bar{ display:block; width:70px; height:4px; margin:3px 0 0 auto; }
+  .pb-c-stay{ background:var(--accent-soft); } .pb-c-bad{ color:var(--red); }
+  .pb-table tr.pb-sub td{ background:var(--surface-2, #f6f5f0); font-weight:600; border-bottom:2px solid var(--border); }
+  .pb-table tfoot tr td{ font-weight:600; background:var(--surface-2, #f6f5f0); }
+  .pb-table tfoot tr.pb-grand td{ font-weight:800; border-top:2px solid var(--ink-dim); }
   .pb-total .pb-cent{ border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset; }
   .pb-day-h{ font-weight:700; font-size:14px; margin:4px 0 6px; } .pb-day-h span{ font-weight:400; font-size:12px; color:var(--ink-dim); margin-left:6px; }
   .pb-cents{ display:grid; grid-template-columns:repeat(auto-fill, minmax(250px,1fr)); gap:8px; }
@@ -9230,14 +9237,29 @@ function pcBoardHtml(roster, contacts){
       ${tile(T.decl, "not coming", T.decl?"bad":"")}
     </div>
     ${(()=>{
-      // One section per test day; first, when there are several days, every
-      // centre's total over all days (Dec 2026: "cumulative both-day tile for each city").
-      const section = (title, dl, cls)=>{ const D = pcSplit(dl), cents = Array.from(new Set(dl.map(cOf))).sort();
-        return `<div class="pb-day ${cls||""}"><div class="pb-day-h">${title} <span>${D.n} student${D.n===1?"":"s"} · ${D.conf} confirmed · expected ${D.conf+D.stayG+D.directG} people</span></div>
-        <div class="pb-cents">${cents.map(ce=>{ const cl = dl.filter(c=>cOf(c)===ce), C = pcSplit(cl), pct = C.n ? Math.round(C.conf/C.n*100) : 0;
-          return `<div class="pb-cent"><div class="pb-cent-h"><b>📍 ${escapeHtml(ce)}</b><span><b>${C.conf}</b> / ${C.n} confirmed</span></div><div class="cd-bar"><span style="width:${pct}%"></span></div>${nums(C)}</div>`; }).join("")}</div></div>`; };
-      const real = days.filter(d=>d!=="(no day)");
-      return (real.length>1 ? section(`🗓 Both days — total per centre`, recs, "pb-total") : "") + days.map(d=>section(`📅 ${escapeHtml(d)}`, recs.filter(c=>dOf(c)===d))).join("");
+      // One table (Dec 2026, real request: "minimal, clear table, easy to
+      // understand"): a row per centre and day, a bold total per centre, and
+      // a grand total.
+      const realDays = days.filter(d=>d!=="(no day)");
+      const cents = Array.from(new Set(recs.map(cOf))).sort();
+      const cell = (n, g)=>`${n}${g?` <span class="hint">+${g}</span>`:""}`;
+      const row = (label, day, list, cls)=>{ const r = pcSplit(list), pct = r.n ? Math.round(r.conf/r.n*100) : 0;
+        return `<tr class="${cls||""}"><td>${label}</td><td>${day}</td><td class="mono">${r.n}</td>
+          <td class="mono"><b>${r.conf}</b> <span class="hint">${pct}%</span><div class="cd-bar pb-bar"><span style="width:${pct}%"></span></div></td>
+          <td class="mono pb-c-stay">${cell(r.stay, r.stayG)}</td><td class="mono">${cell(r.direct, r.directG)}</td>
+          <td class="mono ${r.pend?"cd-warn":""}">${r.pend}</td><td class="mono ${r.notc?"cd-warn":""}">${r.notc}</td><td class="mono ${r.decl?"pb-c-bad":""}">${r.decl}</td>
+          <td class="mono"><b>${r.conf+r.stayG+r.directG}</b></td></tr>`; };
+      const body = cents.map(ce=>{
+        const cl = recs.filter(c=>cOf(c)===ce);
+        const ds = days.filter(d=>cl.some(c=>dOf(c)===d));
+        const dayRows = ds.map((d,k)=>row(k===0 ? `<b>📍 ${escapeHtml(ce)}</b>` : "", escapeHtml(d), cl.filter(c=>dOf(c)===d)));
+        return dayRows.join("") + (ds.length>1 ? row("", "<b>Both days</b>", cl, "pb-sub") : "");
+      }).join("");
+      return `<div class="table-wrap pb-tablewrap"><table class="data cd-table pb-table">
+        <thead><tr><th>Centre</th><th>Test day</th><th>Enrolled</th><th>Confirmed</th><th>🛏 Staying <span class="hint">+guests</span></th><th>🚌 On the day <span class="hint">+guests</span></th><th>Pending</th><th>Not contacted</th><th>Not coming</th><th title="Confirmed students + their guests">Expected</th></tr></thead>
+        <tbody>${body}</tbody>
+        <tfoot>${realDays.length>1 ? realDays.map(d=>row("All centres", escapeHtml(d), recs.filter(c=>dOf(c)===d), "pb-daytot")).join("") : ""}${row("<b>Total</b>", realDays.length>1?"<b>Both days</b>":"", recs, "pb-grand")}</tfoot>
+      </table></div>`;
     })()}
   </div>`;
 }
