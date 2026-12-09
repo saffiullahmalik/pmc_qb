@@ -10216,6 +10216,7 @@ function renderContestDashboard(){
         ${canManageContests ? `<button class="btn small" id="cd-new-event">+ New event</button>${eventFor(cdGroup)?`<button class="btn small" id="cd-edit-event" title="Edit this event">✎ Event</button>`:""}` : ""}
         <button class="btn small" id="cd-add-student" ${cdGroup?"":"disabled"}>+ Add student</button>
         ${canManageContests ? `<button class="btn small" id="cd-package" ${cdGroup?"":"disabled"} title="Admit slips, hall attendance, chair labels and QR response sheets for one centre">📦 Centre package</button>` : ""}
+        ${canManageContests ? `<button class="btn small" id="cd-printcounts" ${cdGroup?"":"disabled"} title="How many question papers to print for each category at each centre">🖨 Print counts</button>` : ""}
         <button class="btn small primary" id="cd-xlsx" ${cdGroup?"":"disabled"}>⬇ Download${cdLevel?` — ${escapeHtml(cdLevel)}`:""}</button>
       </div>
     </div>
@@ -10233,6 +10234,7 @@ function renderContestDashboard(){
   document.getElementById("cd-xlsx").addEventListener("click", openDashDownloads);
   document.getElementById("cd-add-student").addEventListener("click", ()=>openRoundStudentEditor(cdGroup, null));
   document.getElementById("cd-package")?.addEventListener("click", ()=>openCentrePackage(cdGroup));
+  document.getElementById("cd-printcounts")?.addEventListener("click", ()=>openPrintCounts(cdGroup));
   document.getElementById("cd-new-event")?.addEventListener("click", ()=>openEventDialog(null));
   document.getElementById("cd-edit-event")?.addEventListener("click", ()=>openEventDialog(eventFor(cdGroup)));
   if(cdGroup) loadAndRenderDashboard();
@@ -11819,6 +11821,105 @@ function pkCoverPage(group, centre, day, n, of, sub, cats, inc, packPageCount){
         <tr><td>Seal opened by (witness)</td><td></td><td>Time</td><td></td></tr>
       </tbody></table>
     </div>`;
+}
+/* Print counts (Dec 2026, real request: "how would I know how many question
+   papers to print for each category for each centre ... add print count total
+   and centre-wise each category"). One table: a row per centre and test day
+   (plus "Both days" per centre and grand totals), a column per category, each
+   cell = papers to print = students counted + spares. Counted = everyone on
+   the round's list, everyone except "not coming", or confirmed only. Spares
+   are added per category for every centre-day that has students of it (each
+   day is a sealed pack). Categories sitting the same paper (same questions)
+   are also totalled together per paper. Read-only; Excel for the printer. */
+async function openPrintCounts(group){
+  if(!canManageContests){ toast("Only admins and contest managers see print counts"); return; }
+  const root = document.getElementById("modal-root");
+  root.innerHTML = `<div class="overlay" id="pcn-ov"><div class="drawer wide" style="width:min(1100px,97vw);">${loadingState("Loading the student list and calls…")}</div></div>`;
+  let all = [], contacts = [];
+  try{
+    all = await loadStudents(group);
+    const roster = roundSlug(group);
+    if(cdContactsFor===roster && cdContactsReady) contacts = [...cdContacts.values()];
+    else { const snap = await getDocs(query(collection(db,"contactList"), where("roster","==",roster))); contacts = snap.docs.map(d=>({id:d.id, ...d.data()})); }
+  }catch(err){ console.error(err); toast("Couldn't load ("+(err.code||err.message)+")"); root.innerHTML = ""; return; }
+  const statusOf = new Map(contacts.map(c=>[c.formB, c.status||""]));
+  const st = {basis:"all", spare:10};
+  const cOf = s=>s.center||s.testCity||"(no centre)", dOf = s=>s.testDay||"(no day)";
+  const cats = levelsInRound(group).filter(l=>all.some(s=>s.category===l));
+  const noCat = all.filter(s=>!s.category).length;
+  // Categories sitting one paper: same set of questions.
+  const paperKey = {};
+  cats.forEach(l=>{ const pp = roundPaperFor(group, {category:l}); paperKey[l] = pp.length ? [...(pp[0].questionIds||[])].sort().join(",") || ("id:"+pp[0].id) : ""; });
+  const shared = []; const seen = new Set();
+  cats.forEach(l=>{ if(seen.has(l) || !paperKey[l]) return; const g = cats.filter(x=>paperKey[x]===paperKey[l]); g.forEach(x=>seen.add(x)); if(g.length>1) shared.push(g); });
+  const counted = s=>{ const k = statusOf.get(s.formB)||""; return st.basis==="all" ? true : st.basis==="notdeclined" ? k!=="declined" : k==="confirmed"; };
+  const BASIS = {all:"everyone on the list", notdeclined:"everyone except “not coming”", confirmed:"confirmed only"};
+  // cell(list of students, category) for one pack (centre + day) -> numbers
+  const cellOf = (list, l)=>{ const of = list.filter(s=>s.category===l); const n = of.filter(counted).length; return {list:of.length, conf:of.filter(s=>statusOf.get(s.formB)==="confirmed").length, n, spare: of.length ? st.spare : 0}; };
+  const add = (a,b)=>({list:a.list+b.list, conf:a.conf+b.conf, n:a.n+b.n, spare:a.spare+b.spare});
+  const Z = {list:0, conf:0, n:0, spare:0};
+  const centres = Array.from(new Set(all.map(cOf))).sort();
+  const daysAll = Array.from(new Set(all.map(dOf))).sort((a,b)=>(a==="(no day)")-(b==="(no day)") || a.localeCompare(b));
+  // packs: [{centre, day, cells:{cat:cell}}]
+  const build = ()=>{
+    const packs = [];
+    centres.forEach(ce=>daysAll.forEach(d=>{ const list = all.filter(s=>cOf(s)===ce && dOf(s)===d); if(!list.length) return; const cells = {}; cats.forEach(l=>cells[l] = cellOf(list, l)); packs.push({centre:ce, day:d, cells}); }));
+    return packs;
+  };
+  const sumPacks = (ps)=>{ const cells = {}; cats.forEach(l=>cells[l] = ps.reduce((a,p)=>add(a, p.cells[l]), Z)); return cells; };
+  const tot = c=>c.n+c.spare;
+  const draw = ()=>{
+    const packs = build();
+    const td = (c)=> c.list ? `<td class="mono" title="${c.list} on the list · ${c.conf} confirmed · ${c.n} counted + ${c.spare} spare"><b>${tot(c)}</b><div class="hint" style="font-size:10.5px;">${c.n}${c.spare?` + ${c.spare}`:""}</div></td>` : `<td class="mono hint">–</td>`;
+    const rowHtml = (a, b, cells, cls)=>{ const t = cats.reduce((x,l)=>add(x, cells[l]), Z); return `<tr class="${cls||""}"><td>${a}</td><td>${b}</td>${cats.map(l=>td(cells[l])).join("")}<td class="mono"><b>${tot(t)}</b><div class="hint" style="font-size:10.5px;">${t.n}${t.spare?` + ${t.spare}`:""}</div></td></tr>`; };
+    const body = centres.map(ce=>{
+      const ps = packs.filter(p=>p.centre===ce);
+      return ps.map((p,k)=>rowHtml(k===0?`<b>📍 ${escapeHtml(ce)}</b>`:"", escapeHtml(p.day), p.cells)).join("") + (ps.length>1 ? rowHtml("", "<b>Both days</b>", sumPacks(ps), "pb-sub") : "");
+    }).join("");
+    const realDays = daysAll.filter(d=>packs.some(p=>p.day===d));
+    const foot = (realDays.length>1 ? realDays.map(d=>rowHtml("All centres", escapeHtml(d), sumPacks(packs.filter(p=>p.day===d)), "pb-daytot")).join("") : "") + rowHtml("<b>Total to print</b>", realDays.length>1?"<b>All days</b>":"", sumPacks(packs), "pb-grand");
+    const G = sumPacks(packs);
+    const sharedHtml = shared.length ? `<div class="callout" style="margin-top:10px;"><b>Same paper for several categories</b> — print these together:<br>${shared.map(g=>`${g.map(escapeHtml).join(" + ")}: <b>${g.reduce((a,l)=>a+tot(G[l]),0)}</b> copies in all (${g.map(l=>`${escapeHtml(l)} ${tot(G[l])}`).join(", ")})`).join("<br>")}<div class="hint">Per centre and day, add those categories' columns together.</div></div>` : "";
+    const noPaper = cats.filter(l=>!paperKey[l]);
+    root.querySelector(".drawer").innerHTML = `
+      <div class="drawer-head"><h2 style="margin:0; font-size:16px;">🖨 Print counts — ${escapeHtml(group)}</h2><div style="display:flex; gap:6px;"><button class="btn small" id="pcn-xlsx">⬇ Excel</button><button class="btn small ghost" id="pcn-close">Close</button></div></div>
+      <div style="padding:14px 18px;">
+        <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:flex-end;">
+          <div class="field" style="margin:0;"><label>Count</label><select id="pcn-basis">${Object.entries(BASIS).map(([k,v])=>`<option value="${k}" ${st.basis===k?"selected":""}>${v[0].toUpperCase()+v.slice(1)}</option>`).join("")}</select></div>
+          <div class="field" style="margin:0;"><label>Spare papers per category in each pack</label><input type="number" id="pcn-spare" min="0" max="100" value="${st.spare}" style="width:90px;" /></div>
+        </div>
+        <p class="hint" style="margin:8px 0;">Each cell is the number of <b>question papers to print</b> for that category at that centre on that day: <b>counted students + spares</b> (the small line shows both). A pack is one centre on one test day. Counting ${BASIS[st.basis]}. Hover a cell for on-the-list and confirmed numbers.</p>
+        ${noCat ? `<div class="callout warn">${noCat} student(s) have no category and aren't counted — fix them in the Students tab.</div>` : ""}
+        ${noPaper.length ? `<div class="callout warn">No paper built yet for ${noPaper.map(escapeHtml).join(", ")} — the numbers are still right, but there's nothing to print until the paper exists.</div>` : ""}
+        <div class="table-wrap"><table class="data cd-table pb-table" id="pcn-table">
+          <thead><tr><th>Centre</th><th>Test day</th>${cats.map(l=>`<th>${escapeHtml(l)}</th>`).join("")}<th>All categories</th></tr></thead>
+          <tbody>${body || `<tr><td colspan="${cats.length+3}" class="hint">No students on this round's list yet.</td></tr>`}</tbody>
+          <tfoot>${foot}</tfoot>
+        </table></div>
+        ${sharedHtml}
+      </div>`;
+    root.querySelector("#pcn-close").addEventListener("click", ()=>{ root.innerHTML = ""; });
+    root.querySelector("#pcn-basis").addEventListener("change", e=>{ st.basis = e.target.value; draw(); });
+    root.querySelector("#pcn-spare").addEventListener("change", e=>{ st.spare = Math.max(0, Math.min(100, parseInt(e.target.value,10)||0)); draw(); });
+    root.querySelector("#pcn-xlsx").addEventListener("click", async ()=>{
+      const XLSX = await loadSheetJS();
+      const matrix = [["Round", group], ["Counting", BASIS[st.basis]], ["Spares per category per pack", st.spare], ["Downloaded", new Date().toLocaleString()], [],
+        ["Centre","Test day", ...cats, "All categories"]];
+      const mrow = (a,b,cells)=>[a, b, ...cats.map(l=>cells[l].list ? tot(cells[l]) : 0), cats.reduce((x,l)=>x+tot(cells[l]),0)];
+      centres.forEach(ce=>{ const ps = packs.filter(p=>p.centre===ce); ps.forEach(p=>matrix.push(mrow(ce, p.day, p.cells))); if(ps.length>1) matrix.push(mrow(ce, "Both days", sumPacks(ps))); });
+      realDays.length>1 && realDays.forEach(d=>matrix.push(mrow("All centres", d, sumPacks(packs.filter(p=>p.day===d)))));
+      matrix.push(mrow("TOTAL TO PRINT", realDays.length>1?"All days":"", G));
+      if(shared.length){ matrix.push([], ["Same paper for several categories"]); shared.forEach(g=>matrix.push([g.join(" + "), "", g.reduce((a,l)=>a+tot(G[l]),0)])); }
+      const detail = [["Centre","Test day","Category","On the list","Confirmed","Not coming","Counted","Spares","Papers to print"]];
+      packs.forEach(p=>cats.forEach(l=>{ const c = p.cells[l]; if(!c.list) return; const decl = all.filter(s=>cOf(s)===p.centre && dOf(s)===p.day && s.category===l && statusOf.get(s.formB)==="declined").length; detail.push([p.centre, p.day, l, c.list, c.conf, decl, c.n, c.spare, tot(c)]); }));
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(matrix), "Print counts");
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(detail), "Detail");
+      XLSX.writeFile(wb, `${roundSlug(group)}_print_counts.xlsx`);
+      logActivity("print_counts_downloaded", `Downloaded print counts — ${group}`, roundSlug(group));
+    });
+  };
+  draw();
 }
 async function openCentrePackage(group){
   if(!canManageContests){ toast("Only admins and contest managers print the centre package"); return; }
