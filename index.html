@@ -4569,10 +4569,21 @@ function paperZipBase(c){
 // categories: its session's name (or, for a hand-built paper, its header
 // text) with any trailing " — PMC-N" stripped, so "PMC Fall 2026 R2 —
 // PMC-4" and "... — PMC-7" fall under one "PMC Fall 2026 R2".
+function roundOfText(raw){
+  return String(raw||"").replace(/\s*[—–-]\s*Day\s*\d+\s*,?\s*Slot\s*\d+\s*$/i, "").replace(LEVEL_SUFFIX_RE, "").replace(/\s*[—–-]\s*PMC-\d+\s*$/i, "").trim();
+}
 function paperRoundGroup(c){
   const s = c.sessionId ? contestSessions.find(x=>x.id===c.sessionId) : null;
   const raw = s?.name || c.headerText || c.name || "Other";
-  return raw.replace(LEVEL_SUFFIX_RE, "").replace(/\s*[—–-]\s*PMC-\d+\s*$/i, "").trim() || "Other";
+  const g = roundOfText(raw) || "Other";
+  // A paper whose NAME names an event joins that event even if its printed
+  // header says something else (Dec 2026, so a hand-built paper with its own
+  // header text can't silently miss the round).
+  if(!s && c.name && !contestEvents.some(e=>e.name===g)){
+    const byName = roundOfText(c.name);
+    if(byName && contestEvents.some(e=>e.name===byName)) return byName;
+  }
+  return g;
 }
 // One answer-key image per paper: Q-number → correct letter, covering the
 // WHOLE paper (an uploader needs every answer to set in Quilgo, even if
