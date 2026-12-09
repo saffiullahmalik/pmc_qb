@@ -327,7 +327,7 @@ service cloud.firestore {
       // locked question; admins / contest managers may assign reviews.
       function isTextReviewByMe() {
         return resource.data.get("textReview", {}).get("reviewerEmail", "") == request.auth.token.email.lower() &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["promptEn", "promptUr", "textReview", "updatedAt", "editHistory"]);
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["promptEn", "promptUr", "textReview", "updatedAt", "editHistory", "optionsLayout", "optionImageWidth", "graphicImageWidth", "fontSizeEn", "fontSizeUr", "workingSpace"]);
       }
       function isTextReviewAssign() {
         return request.resource.data.diff(resource.data).affectedKeys().hasOnly(["textReview", "updatedAt"]);

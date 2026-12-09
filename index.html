@@ -106,7 +106,9 @@
   .hbar-value{ flex:0 0 auto; font-size:11px; color:var(--ink-dim); font-family:'IBM Plex Mono', monospace; min-width:44px; text-align:right; }
   .hbar-chevron{ flex:0 0 auto; font-size:10px; color:var(--ink-dim); width:10px; }
   @media (max-width:1400px){
-    .content-row{ flex-direction:column; }
+    /* stretch, not flex-start: otherwise the main column grows to its widest
+       table and the whole page scrolls sideways on phones (audit, Dec 2026) */
+    .content-row{ flex-direction:column; align-items:stretch; }
     .insights-rail{ width:100%; flex:0 0 auto; padding:0 32px 18px; flex-direction:row; flex-wrap:wrap; }
     .insights-rail .dash-chart-card{ flex:1 1 230px; }
   }
@@ -190,6 +192,10 @@
   .tr-dot.edited{ background:var(--blue-soft); color:var(--blue); }
   .tr-grid{ display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:14px; align-items:start; }
   .tr-grid textarea{ width:100%; box-sizing:border-box; font:inherit; padding:8px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--ink); }
+  .fmt-preview{ padding:10px !important; margin:0 !important; box-shadow:none !important; max-height:none !important; }
+  .fmt-card{ margin-top:8px; padding:8px 10px; }
+  .fmt-row{ display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:4px 0; font-size:13px; }
+  .fmt-row > span:first-child{ width:110px; color:var(--ink-dim); }
   .tr-preview{ border:1px solid var(--border); border-radius:8px; padding:8px; background:#fff; color:#161b19; max-height:70vh; overflow:auto; }
   @media (max-width:800px){ .tr-grid{ grid-template-columns:1fr; } }
   .duty-cell{ font-size:12px; max-width:260px; }
@@ -559,7 +565,10 @@
   .print-options-grid.cols-1{ grid-template-columns:1fr; }
   .print-options-grid.cols-3{ grid-template-columns:repeat(3,1fr); }
   .print-options-grid.cols-4{ grid-template-columns:repeat(4,1fr); }
-  .print-opt-item{ display:flex; align-items:center; gap:7px; font-size:13.5px; padding:3px 0; }
+  .print-opt-item{ display:flex; align-items:center; gap:7px; font-size:13.5px; padding:3px 0; min-width:0; }
+  .print-options-grid.img-opts{ justify-items:center; align-items:center; }
+  .print-opt-item.has-img{ justify-content:center; }
+  .print-opt-item.has-img img{ margin-right:0 !important; }
   .answer-area{ font-size:14px; }
   .answer-instr{ display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; font-weight:600; margin-bottom:10px; }
   .answer-instr .urdu-instr{ font-family:'Noto Nastaliq Urdu',serif; font-weight:400; }
@@ -581,9 +590,18 @@
   .re-opt.re-blank.sel{ background:var(--surface-2); color:var(--ink); border-color:var(--ink-dim); }
   .re-flag{ font-size:11.5px; color:var(--gold); font-weight:600; }
   /* Contest Dashboard, minimal (Dec 2026) */
-  .cd-head{ display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px; }
+  .cd-head{ display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px; flex-wrap:wrap; }
+  /* Audit (Dec 2026): header button rows wrap instead of pushing the page
+     wider than the screen; pickers and drop-downs never exceed their box. */
+  .pagehead > div{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; max-width:100%; }
+  .re-head-row{ flex-wrap:wrap; }
+  .re-pickers > *, .cd-filters > *{ min-width:0; max-width:100%; }
+  select{ max-width:100%; }
+  .field, .row2 > *, .re-tabs > *{ min-width:0; }
+  .field select, .field input, .field textarea{ max-width:100%; box-sizing:border-box; }
+  .admin-grid > *{ min-width:0; }
   .cd-head h1{ margin:0; font-size:20px; }
-  .cd-actions{ display:flex; gap:6px; }
+  .cd-actions{ display:flex; gap:6px; flex-wrap:wrap; }
   .cd-filters{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px; }
   .cd-filters select{ min-height:38px; }
   .cd-chips{ display:flex; gap:4px; flex-wrap:wrap; }
@@ -1647,9 +1665,9 @@ function optionsLayoutClass(n){ return n===1?"cols-1":n===3?"cols-3":n===4?"cols
 // the Contests print view) builds an option's <img> tag from, so they can
 // never drift out of sync on sizing again.
 const DEFAULT_OPTION_IMAGE_WIDTH = 90;
-function optionImgTag(o, label){
+function optionImgTag(o, label, q){
   if(!o.image) return "";
-  return `<img src="${o.image}" alt="${label}" style="width:${o.imageWidth||DEFAULT_OPTION_IMAGE_WIDTH}px; max-width:100%; height:auto; border-radius:3px; vertical-align:middle; margin-right:6px;" />`;
+  return `<img src="${o.image}" alt="${label}" style="width:${q?.optionImageWidth||o.imageWidth||DEFAULT_OPTION_IMAGE_WIDTH}px; max-width:100%; height:auto; border-radius:3px; vertical-align:middle; margin-right:6px;" />`;
 }
 const ICON_EMPTY = `<svg width="38" height="38" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4h13l6 6v26a2 2 0 0 1-2 2H11a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M24 4v6h6"/><path d="M14 22h12M14 27h8"/></svg>`;
 const ICON_LOADING = `<svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="16" cy="16" r="12" opacity="0.25"/><path d="M28 16a12 12 0 0 0-12-12"/></svg>`;
@@ -4294,7 +4312,7 @@ function questionPreviewHtml(q, config={}){
     ${includeOptions ? (isMcq(q) ? `
     <div class="question-container">
       <div class="print-options-grid ${optionsLayoutClass(q.optionsLayout)}">
-        ${opts.map((o,i)=>`<div class="print-opt-item"><span class="k">${String.fromCharCode(65+i)}${(revealAnswer && o.id===correctId)?" ✓":""}</span> ${optionImgTag(o, "Option image")}${renderRichText(escapeHtml(o.text))}</div>`).join("")}
+        ${opts.map((o,i)=>`<div class="print-opt-item"><span class="k">${String.fromCharCode(65+i)}${(revealAnswer && o.id===correctId)?" ✓":""}</span> ${optionImgTag(o, "Option image", q)}${renderRichText(escapeHtml(o.text))}</div>`).join("")}
       </div>
     </div>` : `
     <div class="question-container">${answerAreaHtml(q, config.noUrdu)}</div>`) : ""}
@@ -4895,6 +4913,12 @@ function textReviewProgress(c){
   const who = Array.from(new Set(assigned.map(q=>q.textReview.reviewerName||q.textReview.reviewerEmail)));
   return {total:qs.length, assigned:assigned.length, done:assigned.filter(q=>q.textReview.status==="done").length, changed:assigned.filter(q=>q.textReview.changed).length, who};
 }
+function openFormatReview(contestId){
+  const c = contests.find(x=>x.id===contestId);
+  if(!c){ toast("Paper not found"); return; }
+  if(!paperQuestions(c).length){ toast("This paper has no questions"); return; }
+  openTextReviewPanel(null, c);
+}
 function openIqTextReviewAssign(){
   const papers = activeContests().filter(c=>paperIqQuestions(c).length).sort((a,b)=>paperRoundGroup(a).localeCompare(paperRoundGroup(b)) || LEVELS.indexOf(a.contestLevel)-LEVELS.indexOf(b.contestLevel));
   const teachers = allTeachers.filter(t=>isAuthorRole(t)).sort((a,b)=>String(a.name||a.email).localeCompare(String(b.name||b.email)));
@@ -4949,60 +4973,104 @@ function openIqTextReviewAssign(){
   draw();
 }
 // Teacher side: the questions given to me, one at a time.
-function openTextReviewPanel(startId){
+// Print format a reviewer may change (Dec 2026, real request: "IQ options are
+// not well aligned ... review before finally formatting; change option columns
+// / rows for good printing, each question individually").
+const FMT_KEYS = ["optionsLayout","optionImageWidth","graphicImageWidth","fontSizeEn","fontSizeUr","workingSpace"];
+function fmtOf(q){ const f = {}; FMT_KEYS.forEach(k=>{ f[k] = q[k] ?? null; }); return f; }
+// paper: when given (admin "Format review" of a paper), every question of
+// that paper (or only its IQ questions) instead of the teacher's assigned list.
+function openTextReviewPanel(startId, paper){
   const root = document.getElementById("modal-root");
   const email = currentUser.email;
-  const list = ()=>textReviewsFor(email).sort((a,b)=>String(a.textReview.contestName).localeCompare(String(b.textReview.contestName)) || String(a.textReview.assignedAt).localeCompare(String(b.textReview.assignedAt)) || String(a.id).localeCompare(String(b.id)));
-  let curId = startId || (list().find(q=>q.textReview.status!=="done") || list()[0])?.id;
+  let iqOnly = !!paper && paperQuestions(paper).some(q=>q.qType==="iq_puzzle");
+  const list = paper
+    ? ()=>paperQuestions(paper).filter(q=>!iqOnly || q.qType==="iq_puzzle")
+    : ()=>textReviewsFor(email).sort((a,b)=>String(a.textReview.contestName).localeCompare(String(b.textReview.contestName)) || String(a.textReview.assignedAt).localeCompare(String(b.textReview.assignedAt)) || String(a.id).localeCompare(String(b.id)));
+  const rv = q=>q.textReview || {};
+  let fmt = null, fmtFor = null;
+  const isDone = x=>paper ? !!x.formatReviewedAt : rv(x).status==="done";
+  let curId = startId || (list().find(q=>!isDone(q)) || list()[0])?.id;
   const draw = ()=>{
     const all = list(), idx = all.findIndex(q=>q.id===curId), q = all[idx];
     if(!q){ root.innerHTML = ""; toast("Nothing to review"); return; }
-    const done = all.filter(x=>x.textReview.status==="done").length;
+    if(fmtFor!==q.id){ fmt = fmtOf(q); fmtFor = q.id; }
+    const done = all.filter(isDone).length;
+    const nOpt = getQuestionOptions(q).length, hasOptImg = getQuestionOptions(q).some(o=>o.image);
+    const curImgW = fmt.optionImageWidth || getQuestionOptions(q).find(o=>o.image)?.imageWidth || DEFAULT_OPTION_IMAGE_WIDTH;
+    const fmtChanged = FMT_KEYS.some(k=>(fmt[k]??null)!==(q[k]??null));
+    const posInPaper = paper ? orderedQuestionIds(paper).indexOf(q.id) : -1;
     root.innerHTML = `<div class="overlay" id="ov"><div class="drawer wide">
-      <div class="drawer-head"><div><h2 style="margin:0; font-size:16px;">IQ text review — ${escapeHtml(q.textReview.contestName||"")}</h2><div class="hint">Question ${idx+1} of ${all.length} · ${done} done</div></div><button class="btn small ghost" id="tr-close">Close</button></div>
-      <div class="tr-nav">${all.map((x,i)=>`<button class="tr-dot ${x.id===q.id?"cur":""} ${x.textReview.status==="done"?(x.textReview.changed?"edited":"ok"):""}" data-tr-go="${x.id}" title="Question ${i+1}">${i+1}</button>`).join("")}</div>
+      <div class="drawer-head"><div><h2 style="margin:0; font-size:16px;">${paper ? `Format review — ${escapeHtml(paperDisplayName(paper))}` : `IQ review (text and print format) — ${escapeHtml(rv(q).contestName||"")}`}</h2><div class="hint">Question ${idx+1} of ${all.length} · ${done} done</div></div><button class="btn small ghost" id="tr-close">Close</button></div>
+      ${paper && paperQuestions(paper).some(x=>x.qType==="iq_puzzle") ? `<label style="display:flex; gap:6px; align-items:center; font-size:13px; font-weight:400; margin-bottom:6px;"><input type="checkbox" id="tr-iqonly" ${iqOnly?"checked":""} /> IQ questions only</label>` : ""}
+      <div class="tr-nav">${all.map((x,i)=>`<button class="tr-dot ${x.id===q.id?"cur":""} ${isDone(x)?((rv(x).changed||x.formatChanged)?"edited":"ok"):""}" data-tr-go="${x.id}" title="Question ${i+1}">${i+1}</button>`).join("")}</div>
       <div class="tr-grid">
-        <div><div class="ct-label">How it looks</div><div id="tr-preview" class="tr-preview">${questionPreviewHtml(q, {includeAnswer:true})}</div></div>
+        <div><div class="ct-label">As it prints</div><div id="tr-preview" class="tr-preview print-page fmt-preview"></div>
+          <div class="cd-card fmt-card"><div class="ct-label">Print format</div>
+            ${isMcq(q) ? `<div class="fmt-row"><span>Option columns</span>${[["","Auto"],[1,"1"],[2,"2"],[3,"3"],[4,"4"]].map(([v,l])=>`<button class="btn small ${String(fmt.optionsLayout??"")===String(v)?"primary":""}" data-fmt-cols="${v}">${l}</button>`).join("")}<span class="hint">${nOpt} options</span></div>` : ""}
+            ${hasOptImg ? `<div class="fmt-row"><span>Option pictures</span><button class="btn small" data-fmt="optimg" data-d="-10">−</button><b class="mono">${curImgW}px</b><button class="btn small" data-fmt="optimg" data-d="10">+</button></div>` : ""}
+            ${q.graphicImage ? `<div class="fmt-row"><span>Figure</span><button class="btn small" data-fmt="fig" data-d="-30">−</button><b class="mono">${fmt.graphicImageWidth||400}px</b><button class="btn small" data-fmt="fig" data-d="30">+</button></div>` : ""}
+            <div class="fmt-row"><span>Text size</span><button class="btn small" data-fmt="font" data-d="-1">−</button><b class="mono">${fmt.fontSizeEn||15}px</b><button class="btn small" data-fmt="font" data-d="1">+</button></div>
+            <div class="fmt-row"><span>Working space</span>${WORKING_SPACE.map(w=>`<button class="btn small ${(fmt.workingSpace||"none")===w.v?"primary":""}" data-fmt-ws="${w.v}">${escapeHtml(w.l.split(" ")[0])}</button>`).join("")}</div>
+            ${fmtChanged ? `<div class="hint" style="color:var(--gold);">Format changed — saved with the buttons on the right.</div>` : ""}
+          </div>
+        </div>
         <div>
           <div class="ct-label">English question text</div>
           <textarea id="tr-en" rows="5">${escapeHtml(q.promptEn||"")}</textarea>
           <div class="ct-label" style="margin-top:8px;">Urdu question text</div>
           <textarea id="tr-ur" rows="5" dir="rtl" style="font-family:'Noto Nastaliq Urdu',serif; line-height:2;">${escapeHtml(q.promptUr||"")}</textarea>
           <div class="ct-label" style="margin-top:8px;">Note for the admin (optional)</div>
-          <input id="tr-note" value="${escapeHtml(q.textReview.note||"")}" placeholder="e.g. option C is also correct; figure unclear" style="width:100%;" />
-          <p class="hint">You can change the English and Urdu wording only. If the figure, options or answer are wrong, say so in the note.</p>
-          ${q.textReview.status==="done" ? `<div class="callout" style="margin:6px 0;">Reviewed ${fmtDate(q.textReview.doneAt)}${q.textReview.changed?" — text was edited":" — no change needed"}.</div>` : ""}
+          <input id="tr-note" value="${escapeHtml(rv(q).note||"")}" placeholder="e.g. option C is also correct; figure unclear" style="width:100%;" />
+          <p class="hint">You can change the English and Urdu wording and the print format (left). If the figure, options or answer are wrong, say so in the note.</p>
+          ${isDone(q) ? `<div class="callout" style="margin:6px 0;">Reviewed ${fmtDate(paper ? q.formatReviewedAt : rv(q).doneAt)}${(rv(q).changed||q.formatChanged)?" — changes were made":" — no change needed"}.</div>` : ""}
           <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
-            <button class="btn" id="tr-ok">✓ Fine as it is</button>
-            <button class="btn primary" id="tr-save">Save text changes</button>
+            <button class="btn" id="tr-ok">✓ ${fmtChanged ? "Save format, text fine" : "Fine as it is"}</button>
+            <button class="btn primary" id="tr-save">Save changes</button>
             <span style="flex:1;"></span>
             <button class="btn ghost" id="tr-prev" ${idx>0?"":"disabled"}>←</button><button class="btn ghost" id="tr-next" ${idx<all.length-1?"":"disabled"}>→</button>
           </div>
         </div>
       </div>
     </div></div>`;
-    document.getElementById("tr-close").addEventListener("click", ()=>{ closeModal(); renderInsightsRail(); });
+    document.getElementById("tr-close").addEventListener("click", ()=>{ closeModal(); if(!paper) renderInsightsRail(); });
+    document.getElementById("tr-iqonly")?.addEventListener("change", e=>{ iqOnly = e.target.checked; curId = list()[0]?.id; draw(); });
+    root.querySelectorAll("[data-fmt-cols]").forEach(b=>b.addEventListener("click", ()=>{ fmt.optionsLayout = b.dataset.fmtCols ? +b.dataset.fmtCols : null; draw(); }));
+    root.querySelectorAll("[data-fmt-ws]").forEach(b=>b.addEventListener("click", ()=>{ fmt.workingSpace = b.dataset.fmtWs; draw(); }));
+    root.querySelectorAll("[data-fmt]").forEach(b=>b.addEventListener("click", ()=>{
+      const d = +b.dataset.d;
+      if(b.dataset.fmt==="optimg") fmt.optionImageWidth = Math.max(40, Math.min(260, curImgW+d));
+      if(b.dataset.fmt==="fig") fmt.graphicImageWidth = Math.max(150, Math.min(700, (fmt.graphicImageWidth||400)+d));
+      if(b.dataset.fmt==="font"){ fmt.fontSizeEn = Math.max(11, Math.min(22, (fmt.fontSizeEn||15)+d)); fmt.fontSizeUr = Math.max(10, Math.min(22, (fmt.fontSizeUr||14)+d)); }
+      draw();
+    }));
     root.querySelectorAll("[data-tr-go]").forEach(b=>b.addEventListener("click", ()=>{ curId = b.dataset.trGo; draw(); }));
     document.getElementById("tr-prev").addEventListener("click", ()=>{ curId = all[idx-1].id; draw(); });
     document.getElementById("tr-next").addEventListener("click", ()=>{ curId = all[idx+1].id; draw(); });
     const en = document.getElementById("tr-en"), ur = document.getElementById("tr-ur");
-    const preview = ()=>{ const box = document.getElementById("tr-preview"); box.innerHTML = questionPreviewHtml({...q, promptEn:en.value, promptUr:ur.value}, {includeAnswer:true}); if(window.MathJax?.typesetPromise) MathJax.typesetPromise([box]).catch(()=>{}); };
-    en.addEventListener("input", preview); ur.addEventListener("input", preview);
+    const preview = ()=>{ const box = document.getElementById("tr-preview"); box.innerHTML = printQuestionHtml({...q, ...fmt, promptEn:en.value, promptUr:ur.value}, posInPaper>=0 ? posInPaper : idx, {}); if(window.MathJax?.typesetPromise) MathJax.typesetPromise([box]).catch(()=>{}); };
+    en.addEventListener("input", preview); ur.addEventListener("input", preview); preview();
     const save = async (btn, keepText)=>{
       const newEn = keepText ? (q.promptEn||"") : en.value.trim(), newUr = keepText ? (q.promptUr||"") : ur.value.trim();
       if(!newEn){ toast("The English text can't be empty"); return; }
       const changed = newEn!==(q.promptEn||"") || newUr!==(q.promptUr||"");
-      if(!keepText && !changed){ toast("No change — use “Fine as it is”"); return; }
+      const fChanged = FMT_KEYS.filter(k=>(fmt[k]??null)!==(q[k]??null));
+      if(!keepText && !changed && !fChanged.length){ toast("No change — use “Fine as it is”"); return; }
       btn.disabled = true;
       const now = new Date().toISOString(), note = document.getElementById("tr-note").value.trim();
-      const patch = {textReview:{...q.textReview, status:"done", doneAt:now, changed: changed || !!q.textReview.changed, note}, updatedAt:now};
-      if(changed){ patch.promptEn = newEn; patch.promptUr = newUr; patch.editHistory = arrayUnion({ts:now, by:currentUser.displayName||currentUser.email, note:`IQ text review: ${[newEn!==(q.promptEn||"")?"English":"", newUr!==(q.promptUr||"")?"Urdu":""].filter(Boolean).join(" and ")} text edited`}); }
+      const patch = {updatedAt:now};
+      if(!paper || q.textReview) patch.textReview = {...rv(q), status:"done", doneAt:now, changed: changed || fChanged.length>0 || !!rv(q).changed, note};
+      if(paper){ patch.formatReviewedAt = now; patch.formatReviewedBy = currentUser.email; patch.formatChanged = fChanged.length>0 || !!q.formatChanged; }
+      fChanged.forEach(k=>{ patch[k] = fmt[k]; });
+      if(changed){ patch.promptEn = newEn; patch.promptUr = newUr; }
+      if(changed || fChanged.length) patch.editHistory = arrayUnion({ts:now, by:currentUser.displayName||currentUser.email, note:`${paper?"Format review":"IQ review"}: ${[newEn!==(q.promptEn||"")?"English text":"", newUr!==(q.promptUr||"")?"Urdu text":"", fChanged.length?"print format ("+fChanged.join(", ")+")":""].filter(Boolean).join(", ")} changed`});
       try{
         await updateDoc(doc(db,"questions",q.id), patch);
         Object.assign(q, patch, changed ? {editHistory:[...(q.editHistory||[]), {ts:now, by:currentUser.displayName||currentUser.email, note:"IQ text review"}]} : {});
         if(note) addDoc(collection(db,"questions",q.id,"comments"), {authorName:currentUser.displayName||currentUser.email, authorEmail:currentUser.email, text:`IQ text review note: ${note}`, createdAt:now}).catch(()=>{});
-        const next = list().find(x=>x.textReview.status!=="done");
-        toast(changed ? "Text saved" : "Marked fine");
+        fmtFor = null;
+        const next = list().find(x=>!isDone(x));
+        toast(changed || fChanged.length ? "Saved" : "Marked fine");
         curId = next ? next.id : q.id; draw();
       }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); btn.disabled = false; }
     };
@@ -6382,7 +6450,7 @@ function renderContests(){
           <td style="white-space:nowrap;">
             <button class="btn small" data-edit-contest="${c.id}">Edit</button>
             <button class="btn small" data-sections-contest="${c.id}" title="Split this paper into sections">§ Sections</button>
-            <button class="btn small" data-print="${c.id}">Print / Export PDF</button>
+            <button class="btn small" data-print="${c.id}">Print / Export PDF</button>${isAdminUser ? `<button class="btn small" data-format-review="${c.id}" title="Check every question as it prints and fix columns, picture and text size">✎ Format review</button>` : ""}
             ${canManageContests ? `<button class="btn small" data-copy-contest="${c.id}" title="Use this same paper for another category (e.g. PMC-6 → VSS Sem 0) as a separate contest">⧉ Copy to category</button>` : ""}
             ${canManageContests && !c.sessionId ? `<button class="btn small" data-physical-contest="${c.id}" title="Held on paper: prints options unshuffled and opens it in Response Entry">${c.physical?"Unmark physical":"🏫 Mark physical"}</button>` : ""}
             ${canManageContests && !c.sessionId ? `<button class="btn small" data-archive-contest="${c.id}" title="Hide this paper from Contests and Upload. Papers built by a session are archived with their session instead.">Archive</button>` : ""}
@@ -6475,6 +6543,7 @@ function renderContests(){
     if(c) openContestForm(c);
   }));
   main.querySelectorAll("[data-print]").forEach(b=>b.addEventListener("click", ()=>renderPrintView(b.dataset.print)));
+  main.querySelectorAll("[data-format-review]").forEach(b=>b.addEventListener("click", ()=>openFormatReview(b.dataset.formatReview)));
   main.querySelectorAll("[data-mark-complete]").forEach(b=>b.addEventListener("click", async ()=>{
     try{
       await updateDoc(doc(db,"contests",b.dataset.markComplete), {quilgoComplete:true});
@@ -15469,6 +15538,35 @@ function printWithTitle(title){
   window.print();
   setTimeout(restore, 4000);
 }
+// One printed question (Dec 2026): used by the print view and by the format
+// review screen, so what a reviewer sees is exactly what prints.
+// Options are centred in their columns, pictures sized by the question's
+// optionImageWidth when a reviewer set one.
+function printQuestionHtml(q, i, o){
+  o = o||{};
+  const fsK = o.fsK||1, showUrdu = o.showUrdu!==false, wsFor = o.wsFor || (x=>x);
+  const opts = o.options || getQuestionOptions(q);
+  const hasImg = opts.some(x=>x.image);
+  return `
+        <div class="question-container">
+          <div class="q-text-row">
+            <div class="q-lang-box english" style="font-size:${Math.round((q.fontSizeEn||15)*fsK)}px; line-height:${q.lineHeightEn||1.5}; font-family:${q.fontFamilyEn||FONT_LIBRARY.en[0].v}; text-align:${q.textAlignEn||"left"};">
+              <span class="box-label">Question ${i+1}</span>
+              <p>${renderRichText(escapeHtml(q.promptEn||""))}</p>
+            </div>
+            ${showUrdu && hasUrdu(q) ? `<div class="q-lang-box urdu" style="font-size:${Math.round((q.fontSizeUr||14)*fsK)}px; line-height:${q.lineHeightUr||1.5}; font-family:${q.fontFamilyUr||FONT_LIBRARY.ur[0].v}; text-align:${q.textAlignUr||"right"};">
+              <span class="box-label">سوال ${i+1}</span>
+              <p>${renderRichText(escapeHtml(q.promptUr||""))}</p>
+            </div>` : ""}
+          </div>
+          ${commonEquationHtml(q.commonEquation)}
+          ${q.graphicImage ? `<div class="print-graphic" style="text-align:${q.graphicPosition||"center"};"><img src="${q.graphicImage}" alt="Question figure" style="width:${q.graphicImageWidth||400}px; max-width:100%; border-radius:6px;" />${(q.graphicCaption||q.graphicNote)?`<div class="hint" style="margin-top:4px;">${escapeHtml(q.graphicCaption||q.graphicNote)}</div>`:""}</div>` : ""}
+          ${isMcq(q) ? `<div class="print-options-grid ${optionsLayoutClass(q.optionsLayout)} ${hasImg?"img-opts":""}">
+            ${opts.map((op,oi)=>`<div class="print-opt-item ${op.image?"has-img":""}"><span class="k">${String.fromCharCode(65+oi)}</span> ${optionImgTag(op, "Option image", q)}${renderRichText(escapeHtml(op.text))}</div>`).join("")}
+          </div>` : answerAreaHtml(q, !showUrdu)}
+          ${o.showWorking!==false ? workingSpaceHtml(wsFor(q)) : ""}
+        </div>`;
+}
 function renderPrintView(contestId, opts){
   const c = contests.find(x=>x.id===contestId);
   if(!c){ toast("Contest not found"); return; }
@@ -15522,25 +15620,7 @@ function renderPrintView(contestId, opts){
           </div>
           ${metaBits.length ? `<div class="ph-meta">${metaBits.map(b=>`<div>${escapeHtml(b)}</div>`).join("")}</div>` : ""}
         </div>`;
-  const questionHtml = (q,i)=>`
-        <div class="question-container">
-          <div class="q-text-row">
-            <div class="q-lang-box english" style="font-size:${Math.round((q.fontSizeEn||15)*fsK)}px; line-height:${q.lineHeightEn||1.5}; font-family:${q.fontFamilyEn||FONT_LIBRARY.en[0].v}; text-align:${q.textAlignEn||"left"};">
-              <span class="box-label">Question ${i+1}</span>
-              <p>${renderRichText(escapeHtml(q.promptEn||""))}</p>
-            </div>
-            ${showUrdu && hasUrdu(q) ? `<div class="q-lang-box urdu" style="font-size:${Math.round((q.fontSizeUr||14)*fsK)}px; line-height:${q.lineHeightUr||1.5}; font-family:${q.fontFamilyUr||FONT_LIBRARY.ur[0].v}; text-align:${q.textAlignUr||"right"};">
-              <span class="box-label">سوال ${i+1}</span>
-              <p>${renderRichText(escapeHtml(q.promptUr||""))}</p>
-            </div>` : ""}
-          </div>
-          ${commonEquationHtml(q.commonEquation)}
-          ${q.graphicImage ? `<div class="print-graphic" style="text-align:${q.graphicPosition||"center"};"><img src="${q.graphicImage}" alt="Question figure" style="width:${q.graphicImageWidth||400}px; max-width:100%; border-radius:6px;" />${(q.graphicCaption||q.graphicNote)?`<div class="hint" style="margin-top:4px;">${escapeHtml(q.graphicCaption||q.graphicNote)}</div>`:""}</div>` : ""}
-          ${isMcq(q) ? `<div class="print-options-grid ${optionsLayoutClass(q.optionsLayout)}">
-            ${printOptions[i].map((o,oi)=>`<div class="print-opt-item"><span class="k">${String.fromCharCode(65+oi)}</span> ${optionImgTag(o, "Option image")}${renderRichText(escapeHtml(o.text))}</div>`).join("")}
-          </div>` : answerAreaHtml(q, !showUrdu)}
-          ${showWorking ? workingSpaceHtml(wsFor(q)) : ""}
-        </div>`;
+  const questionHtml = (q,i)=>printQuestionHtml(q, i, {fsK, showUrdu, showWorking, wsFor, options: printOptions[i]});
   const headFor = i=>{ const h = sectionHeads.find(x=>x.start===i); return h ? `<div class="paper-section-head"><div>${escapeHtml(sectionHeadingText(h))}</div>${h.note?`<div class="psh-note">${escapeHtml(h.note)}</div>`:""}</div>` : ""; };
   // A section heading is kept on the same page as its first question (in
   // one column), so a heading is never left alone at the foot of a page.

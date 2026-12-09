@@ -266,3 +266,8 @@ This whole app is one file, `index.html`, with no build step — anyone with rep
 
 - Every student gets a **live photo** at the desk before they can be verified. The camera shows an oval, tells the photo taker what to fix (closer, centre, head straight, more light) and takes the photo by itself; the taker checks it and presses Save.
 - Each desk device picks a **station** at the top: All steps, 📷 Photo (only photos), ✓ Verify (documents and roll number), 🎫 Slip (prints admit slips, one or 8 per page).
+
+## Print format review (Dec 2026)
+
+- Contests tab -> **✎ Format review** on any paper (admins): see every question exactly as it prints and change option columns, option picture size, figure size, text size and working space; mark each one done.
+- The teacher you assign a paper to in **📝 IQ text review** can now fix the print format as well as the wording.
