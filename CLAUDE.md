@@ -1685,6 +1685,8 @@ The harder part of this bug: an already-affected session was saved with `status:
 
 **VSS Sem 2 books (Dec 2026, real request with the contents pages)**: two more built-in books in `CURRICULUM`, both `levels:["VSS Sem 2"]`: `ia` "Introduction to Algebra (Art of Problem Solving)", chapters IA-C1…IA-C22 (95 topics from the contents PDF, star marks and Summary sections left out), and `cp` "Introduction to Counting & Probability (Art of Problem Solving)", chapters CP-C1…CP-C15 (45 topics from the CSV template, its generic Introduction and Summary sections left out; the three problem-set chapters keep a single "Problems" topic). Same pattern as the Prealgebra book for VSS Sem 1; categories a built-in book serves can still be changed in Admin -> Curriculum.
 
+**Test centre filter in Calls & Attendance (Dec 2026, real request with a phone screenshot: "need a test center filter here for pre contest manager")**: `renderCoord()` shows centre chips ("All centres", "📍 Lahore (n)" …) above the search when the list spans more than one centre (`coCenter`, by `center||testCity`). It applies after the coordinator filter and before everything else, so the KPIs, the dashboard tables, the day chips, the status chips and the list all follow the chosen centre. Works in both My students and Everyone. e2e 147/147.
+
 ## Files in this repo
 
 - `index.html` — the entire app (UI + Firebase config + all logic). Real Firebase config values are already filled in (project `pmc-qb`) — not placeholders.
