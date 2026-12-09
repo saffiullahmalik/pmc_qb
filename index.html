@@ -1641,7 +1641,7 @@ function newOptionId(){ return "o"+Date.now()+"-"+Math.floor(Math.random()*10000
    instruction, the "Answer: ____" lines in images/print, and answer keys. */
 const ANSWER_TYPES = [
   {v:"mcq", l:"Multiple choice", instrEn:"", instrUr:""},
-  {v:"numeric", l:"Single number", instrEn:"Write your answer as a single number.", instrUr:"اپنا جواب ایک عدد کی صورت میں لکھیں۔"},
+  {v:"numeric", l:"Single number", instrEn:"Write your answer as a single number (a whole number, fraction or decimal).", instrUr:"اپنا جواب ایک عدد (مکمل عدد، کسر یا اعشاریہ) کی صورت میں لکھیں۔"},
   {v:"numeric_multi", l:"Several numbers", instrEn:"Write one number on each answer line.", instrUr:"ہر جواب کی لائن پر ایک عدد لکھیں۔"},
   {v:"expression", l:"Expression", instrEn:"Write your answer as an expression, for example 2x + 3.", instrUr:"اپنا جواب ایک الجبری اظہار کی صورت میں لکھیں، مثلاً 2x + 3"},
 ];
@@ -1675,23 +1675,81 @@ function answerKeyFull(q){
     return `${p.label?p.label+" = ":""}${acc[0] ?? "?"}${acc.length>1?` (also accept: ${acc.slice(1).join(", ")})`:""}`;
   }).join("; ");
 }
-// Spaces and letter case never matter; numbers also compare by value, so
-// "3.50" = "3.5" and "1/2" = "0.5".
-function normalizeAnswer(s){ return String(s??"").replace(/[−–]/g,"-").replace(/\s+/g,"").toLowerCase(); }
-function answerNumberValue(s){
-  const t = normalizeAnswer(s).replace(/,/g,"");
-  if(/^-?\d+(\.\d+)?$/.test(t) || /^-?\.\d+$/.test(t)) return Number(t);
-  const f = t.match(/^(-?\d+)\/(\d+)$/);
-  if(f && Number(f[2])!==0) return Number(f[1])/Number(f[2]);
+// Typed answers (Dec 2026 rewrite, real request: "answers in fractions --
+// 1/2 can be entered in many ways, with spaces, as a decimal ...").
+// Spaces and letter case never matter, and number answers compare by VALUE:
+// 1/2 = 0.5 = .5 = 0.50 = 2/4 = 1 / 2 = (1/2) = ½ = ۱/۲ = 1÷2 = 0,5;
+// mixed numbers 1 1/2 = 1½ = 3/2 = 1.5; 1,000 = 1000; −3 = -3 = +3 is 3.
+// A question can require fractions in lowest terms (q.answerSimplest): then
+// 2/4 is wrong while 1/2 and 0.5 are right. Values compare exactly (up to
+// rounding error), so 0.33 is NOT 1/3.
+const VULGAR_FRACTIONS = {"½":"1/2","⅓":"1/3","⅔":"2/3","¼":"1/4","¾":"3/4","⅕":"1/5","⅖":"2/5","⅗":"3/5","⅘":"4/5","⅙":"1/6","⅚":"5/6","⅐":"1/7","⅛":"1/8","⅜":"3/8","⅝":"5/8","⅞":"7/8","⅑":"1/9","⅒":"1/10"};
+// Same characters a student or the OCR might produce, in plain ASCII.
+function cleanAnswerText(s){
+  let t = String(s??"");
+  t = t.replace(/(\d?)\s*([½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒])/g, (m,d,f)=>(d ? d+" " : "")+VULGAR_FRACTIONS[f]);
+  t = t.replace(/[٠-٩]/g, d=>String(d.charCodeAt(0)-0x660)).replace(/[۰-۹]/g, d=>String(d.charCodeAt(0)-0x6F0));
+  t = t.replace(/٫/g, ".").replace(/٬/g, ",");
+  t = t.normalize("NFKC");
+  t = t.replace(/[−–—‐‑﹣－]/g, "-").replace(/[÷⁄∕／]/g, "/").replace(/[​-‏‪-‮⁦-⁩]/g, "");
+  return t;
+}
+function normalizeAnswer(s){ return cleanAnswerText(s).replace(/\s+/g,"").toLowerCase(); }
+// "1,234,567" -> "1234567"; "0,5" / "2,75" (not groups of three) -> decimal comma.
+function answerDecimalPart(t){
+  if(/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) return t.replace(/,/g,"");
+  if(/^\d*,\d+$/.test(t)) return t.replace(",", ".");
+  return t;
+}
+const ANSWER_DEC = /^(\d+\.?\d*|\.\d+)$/;
+// Returns {value, num, den} (num/den only for a fraction written with
+// whole numbers), or null when the text isn't a number.
+function parseAnswerNumber(s){
+  let t = cleanAnswerText(s).trim();
+  if(!t) return null;
+  while(/^\(.*\)$/.test(t)) t = t.slice(1,-1).trim();
+  t = t.replace(/^[a-z]\s*=\s*/i, "");   // "x = 5" -> "5"
+  let sign = 1;
+  if(/^[+-]/.test(t)){ if(t[0]==="-") sign = -1; t = t.slice(1).trim(); }
+  while(/^\(.*\)$/.test(t)) t = t.slice(1,-1).trim();
+  // Mixed number: whole, space, fraction ("1 1/2"); never "11/2".
+  const mx = t.match(/^(\d+)\s+(\d+)\s*\/\s*(\d+)$/);
+  if(mx){
+    const w = +mx[1], n = +mx[2], d = +mx[3];
+    if(!d) return null;
+    return {value: sign*(w + n/d), num: sign*(w*d+n), den: d, mixed:true};
+  }
+  t = t.replace(/\s+/g, "");
+  const fr = t.match(/^\(?([+-]?[\d.,]+)\)?\/\(?([+-]?[\d.,]+)\)?$/);
+  if(fr){
+    const sgn = s=>s.startsWith("-") ? -1 : 1, strip = s=>s.replace(/^[+-]/,"");
+    const a = answerDecimalPart(strip(fr[1])), b = answerDecimalPart(strip(fr[2]));
+    if(!ANSWER_DEC.test(a) || !ANSWER_DEC.test(b)) return null;
+    const nv = Number(a), dv = Number(b);
+    if(!dv) return null;
+    const sg = sign*sgn(fr[1])*sgn(fr[2]);
+    const whole = /^\d+$/.test(a) && /^\d+$/.test(b);
+    return {value: sg*nv/dv, num: whole ? sg*nv : null, den: whole ? dv : null};
+  }
+  const dec = answerDecimalPart(t);
+  if(ANSWER_DEC.test(dec)) return {value: sign*Number(dec)};
   return null;
 }
-function answerMatchesPart(part, given){
-  const g = normalizeAnswer(given), gv = answerNumberValue(given);
+function answerNumberValue(s){ const p = parseAnswerNumber(s); return p ? p.value : null; }
+function answerGcd(a,b){ a = Math.abs(a); b = Math.abs(b); while(b){ [a,b] = [b, a%b]; } return a; }
+function answerSameValue(a, b){ return Math.abs(a-b) <= 1e-12*Math.max(1, Math.abs(a), Math.abs(b)); }
+// opts.simplest: a fraction must be in lowest terms (and not over 1, like 4/1).
+function answerMatchesPart(part, given, opts){
+  const g = normalizeAnswer(given);
   if(!g) return false;
+  const gp = parseAnswerNumber(given);
+  if(gp && opts?.simplest && gp.den!=null && !gp.mixed && (answerGcd(gp.num, gp.den)!==1 || gp.den===1)) return false;
   return (part.accepted||[]).some(a=>{
-    if(normalizeAnswer(a)===g) return true;
-    const av = answerNumberValue(a);
-    return av!==null && gv!==null && Math.abs(av-gv)<1e-9;
+    const ap = parseAnswerNumber(a);
+    // Two numbers compare by value only (so "1 1/2" never equals "11/2");
+    // anything else compares as text.
+    if(ap && gp) return answerSameValue(ap.value, gp.value);
+    return normalizeAnswer(a)===g;
   });
 }
 // Optional rough-work box printed under a question on PAPER only (the
@@ -3146,6 +3204,7 @@ function openForm(existing){
               <div class="hint" id="typed-answer-help" style="margin-bottom:6px;"></div>
               <div id="answer-parts-wrap"></div>
               <button type="button" class="btn small" id="part-add" style="margin-top:6px;">+ Add answer line</button>
+              <label style="display:flex; gap:6px; align-items:flex-start; font-weight:400; font-size:13px; margin-top:8px;"><input type="checkbox" name="answerSimplest" id="answer-simplest" ${existing?.answerSimplest?"checked":""} style="margin-top:2px;" /> <span>Fractions must be in lowest terms — 2/4 or 4/2 is marked wrong; 1/2, 0.5 and 2 are right. <span class="hint">(Leave unticked to accept any equal form.)</span></span></label>
               <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px;">
                 <div class="field" style="margin:0;"><label>Instruction for students <span class="hint">(English — leave blank for the default)</span></label><input type="text" name="answerInstruction" id="answer-instr-en" value="${escapeHtml(existing?.answerInstruction||"")}" /></div>
                 <div class="field" style="margin:0;"><label>Instruction for students <span class="hint">(اردو — leave blank for the default)</span></label><input type="text" name="answerInstructionUr" id="answer-instr-ur" dir="rtl" style="text-align:right;" value="${escapeHtml(existing?.answerInstructionUr||"")}" /></div>
@@ -3338,7 +3397,7 @@ function openForm(existing){
   // only), main answer, and alternative accepted forms separated by ";"
   // (not "," so "1,000" stays one answer).
   const TYPED_HELP = {
-    numeric: "Type the number exactly as the answer, e.g. 42, -3.5 or 3/4. Under \"Also accept\", add other forms that should count as correct (e.g. 0.75), separated by ;. Spaces don't matter, and 3.50 = 3.5.",
+    numeric: "Type the answer, e.g. 42, -3.5, 3/4 or 1 1/2. Equal numbers are always accepted in any form: 1/2 = 0.5 = .5 = 2/4 = ½; 1 1/2 = 3/2 = 1.5; 1,000 = 1000 — no need to list them. Use \"Also accept\" (separated by ;) only for answers that are not equal numbers. Tick \"lowest terms\" below if 2/4 should be marked wrong.",
     numeric_multi: "One line per number the student must give. Give each line a short label students will see (e.g. x, y, or \"Length in cm\").",
     expression: "Type the expression the way a student would write it, e.g. 2x+3, x^2-1 or (a+b)/2. List other correct forms under \"Also accept\" (e.g. 3+2x), separated by ;. Spaces and capital letters don't matter.",
   };
@@ -3713,6 +3772,7 @@ function openForm(existing){
       answerType: answerTypeState,
       answerParts: cleanAnswerParts(),
       answerInstruction: document.getElementById("answer-instr-en")?.value.trim()||"",
+      answerSimplest: !!document.getElementById("answer-simplest")?.checked,
       answerInstructionUr: document.getElementById("answer-instr-ur")?.value.trim()||"",
     };
   }
@@ -3820,6 +3880,7 @@ function openForm(existing){
       answerType: answerTypeState,
       answerParts: answerTypeState==="mcq" ? [] : cleanAnswerParts(),
       answerInstruction: answerTypeState==="mcq" ? "" : (fd.get("answerInstruction")||"").trim(),
+      answerSimplest: answerTypeState!=="mcq" && fd.get("answerSimplest")==="on",
       answerInstructionUr: answerTypeState==="mcq" ? "" : (fd.get("answerInstructionUr")||"").trim(),
       graphicImage: graphicImageState||null, graphicImageWidth: graphicImageState?graphicImageWidthState:null,
       graphicPosition: graphicImageState?graphicPositionState:null, optionsLayout: optionsLayoutState,
@@ -4640,7 +4701,7 @@ function openReviewForm(q){
     const myOpt = opts.find(o=>o.id===chosenOptionId);
     const correctIdx = opts.findIndex(o=>o.id===correctId);
     const parts = answerPartsOf(q);
-    const typedMatch = typedAnswers ? typedAnswers.every((a,i)=>answerMatchesPart(parts[i]||{}, a)) : false;
+    const typedMatch = typedAnswers ? typedAnswers.every((a,i)=>answerMatchesPart(parts[i]||{}, a, {simplest: !!q.answerSimplest})) : false;
     document.getElementById("review-answer-reveal").innerHTML = `
       <div class="question-container answer-box">
         ${isMcq(q)
@@ -6722,7 +6783,7 @@ function gradeResponse(q, value){
   const parts = answerPartsOf(q);
   const vals = Array.isArray(value) ? value : [value];
   if(vals.every(v=>!String(v??"").trim())) return {chosenLabel:"", result:"", score:0};
-  const ok = parts.every((p,i)=>answerMatchesPart(p, vals[i]??""));
+  const ok = parts.every((p,i)=>answerMatchesPart(p, vals[i]??"", {simplest: !!q.answerSimplest}));
   return {chosenLabel: vals.map(v=>String(v??"").trim()).join(" | "), result: ok?"Correct":"Incorrect", score: ok?1:0};
 }
 
@@ -7194,6 +7255,7 @@ function openReReview(c){
         <p style="margin:10px 0 4px;">Answered <b>${qs.length-blanks.length}</b> of ${qs.length}${canManageContests?` · Score <b>${score} / ${qs.length}</b>`:""}</p>
         ${blanks.length ? `<p class="hint" style="margin:0;">Left blank: Q${blanks.join(", Q")}</p>` : ""}
         ${flagged.length ? `<div class="callout warn" style="margin-top:8px;">Still marked to check from the scan: ${escapeHtml(flagged.join(", "))}</div>` : ""}
+        ${reStudent.adHoc || reStudent.registration?.status!=="verified" ? `<div class="callout" style="margin-top:8px;">${reStudent.adHoc ? "This student is not on the student list." : reStudent.registration ? "This student was marked “not verified” at the registration desk." : "This student has not been registered at the desk."} You can still save — it is recorded as <b>entered without registration</b>.</div>` : ""}
         <label style="display:flex; gap:8px; align-items:flex-start; font-weight:400; margin-top:10px;"><input type="checkbox" id="rr-confirm" /> I have compared these answers with the student's paper and they are correct.</label>
         <div style="display:flex; gap:8px; margin-top:14px;">
           <button class="btn ghost" id="rr-back" style="flex:1; justify-content:center;">Go back and fix</button>
@@ -7252,6 +7314,11 @@ async function saveReEntry(c, graded, force){
     const result = await runTransaction(db, async tx=>{
       const snap = await tx.get(ref);
       const existing = snap.exists() ? snap.data() : null;
+      // Registration at the desk, read fresh (the phone's copy of the list
+      // may be older). Entry is never blocked by it -- only recorded.
+      let reg = null;
+      if(!s.adHoc){ try{ const st = await tx.get(doc(db,"students",studentDocId(rosterOf(c), s.formB))); reg = st.exists() ? (st.data().registration||null) : null; }catch(e){ reg = s.registration||null; } }
+      const regStatus = s.adHoc ? "not_on_list" : reg?.status==="verified" ? "verified" : reg ? "not_verified" : "not_registered";
       if(!force && (existing?.updatedAt||null)!==reLoadedVersion) return {conflict: existing || {updatedByName:"Someone", updatedAt:null}};
       const hasScan = proofSaved || !!existing?.hasScan;
       const body = {
@@ -7270,7 +7337,8 @@ async function saveReEntry(c, graded, force){
         enteredBy: existing?.enteredBy || by, enteredByName: existing?.enteredByName || byName, enteredAt: existing?.enteredAt || now,
         updatedBy: by, updatedByName: byName, updatedAt: now,
         importedAt: existing?.importedAt || now, importedBy: existing?.importedBy || by,
-        entryHistory: [...(existing?.entryHistory||[]).slice(-9), {by, byName, at:now, score}],
+        entryHistory: [...(existing?.entryHistory||[]).slice(-9), {by, byName, at:now, score, ...(regStatus!=="verified"?{regStatus}:{})}],
+        regStatus, enteredWithoutRegistration: regStatus!=="verified",
         hasScan, scanAt: proofSaved ? now : (existing?.scanAt || null),
         qrMatched: reScan ? !!reScan.qrMatched : (existing?.qrMatched || false),
         verifyStatus: hasScan ? "pending" : "no_scan", verifyNote: "", verifiedBy: null, verifiedByName: null, verifiedAt: null,
@@ -8148,7 +8216,7 @@ function openContactPanel(getC, onChange){
     const noteDraft = document.getElementById("ct-note")?.value || "";
     root.innerHTML = `<div class="overlay" id="ct-ov"><div class="drawer ct-drawer">
       <div class="drawer-head"><div><h2 style="margin:0; font-size:17px;">${escapeHtml(c.name||c.formB)}</h2>
-        <div class="hint">${escapeHtml([c.category, c.city||c.district, c.school].filter(Boolean).join(" · "))}${c.fatherName?` · Father: ${escapeHtml(c.fatherName)}`:""}</div>
+        <div class="hint">${escapeHtml([c.category, c.district ? "District: "+c.district : "", c.city && c.city!==c.district ? "City: "+c.city : "", c.school].filter(Boolean).join(" · "))}${c.fatherName?` · Father: ${escapeHtml(c.fatherName)}`:""}</div>
         ${dayCentreText(c) ? `<div class="ct-when">${escapeHtml(dayCentreText(c))}</div>` : `<div class="hint" style="color:var(--gold);">Test day / centre not on the list — ask the admin</div>`}
         ${!isAssignee ? `<div class="hint">Coordinator: <b>${escapeHtml(c.coordinatorEmail ? (c.coordinatorName||c.coordinatorEmail) : "Not assigned")}</b></div>` : ""}</div>
         <button class="btn small ghost" id="ct-close">Close</button></div>
@@ -8590,7 +8658,7 @@ function renderCoord(){
     <div class="co-list">${list.length===0 ? `<p class="hint" style="padding:12px;">Nobody here.</p>` : list.slice(0,showMax).map(c=>{ const tel = phoneDigits(c.phone); return `
       <div class="co-card ${notified(c)?"co-card-notify":""}" data-co-open="${escapeHtml(c.id)}">
         <div class="co-main"><div class="co-name">${escapeHtml(c.name||c.formB)}</div>
-          <div class="hint">${escapeHtml([c.category, c.city||c.district].filter(Boolean).join(" · "))}${c.lastContactAt?` · last call ${fmtDate(c.lastContactAt)}`:""}</div>
+          <div class="hint">${escapeHtml([c.category, c.district||c.city].filter(Boolean).join(" · "))}${c.lastContactAt?` · last call ${fmtDate(c.lastContactAt)}`:""}</div>
           ${dayCentreText(c) ? `<div class="co-when">${escapeHtml(dayCentreText(c))}</div>` : ""}
           ${scope==="all" ? `<div class="hint">👤 ${escapeHtml(coordName(c.coordinatorEmail))}</div>` : ""}
           <div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">${attPill(c)}${c.status==="confirmed"&&c.accommodation&&c.accommodation!=="none"?`<span class="pill">🛏 ${accomText(c)}</span>`:""}${guestPill(c)}${c.officialSentAt?`<span class="pill">📨 Message sent</span>`:""}</div>
@@ -8654,12 +8722,12 @@ function renderDashPrecontest(body){
   if(pcDay && !pcDays.includes(pcDay)) pcDay = "";
   const byDayCentre = {}; contacts.forEach(c=>{ const k = `${c.testDay||"(no day)"}|${c.center||c.testCity||"(no centre)"}`; (byDayCentre[k] = byDayCentre[k] || []).push(c); });
   const list = contacts.filter(c=>(STAT[pcStatus]||STAT[""])(c) && (!pcCoord || c.coordinatorEmail===pcCoord) && (!pcDay || c.testDay===pcDay)
-      && (!qv || String(c.name||"").toLowerCase().includes(qv) || String(c.city||"").toLowerCase().includes(qv) || (qd.length>=4 && (String(c.formB).includes(qd) || phoneDigits(c.phone).includes(qd)))))
+      && (!qv || String(c.name||"").toLowerCase().includes(qv) || String(c.city||"").toLowerCase().includes(qv) || String(c.district||"").toLowerCase().includes(qv) || (qd.length>=4 && (String(c.formB).includes(qd) || phoneDigits(c.phone).includes(qd)))))
     .sort((a,b)=>String(a.name||"").localeCompare(String(b.name||"")));
   // Students on the round list with no calling record yet: a manager can
   // open one and record a status directly (e.g. a parent who called the admin).
   const unList = pcStatus==="unassigned" ? roster.filter(s=>!assignedSet.has(s.formB) && (!pcDay || s.testDay===pcDay) && (!qv || String(s.name||"").toLowerCase().includes(qv) || String(s.city||"").toLowerCase().includes(qv) || (qd.length>=4 && (String(s.formB).includes(qd) || phoneDigits(s.phone).includes(qd))))).sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""))) : [];
-  const unRows = unList.slice(0,pcShow).map(s=>`<tr data-pc-new="${escapeHtml(s.formB)}" style="cursor:pointer;"><td><b>${escapeHtml(s.name||s.formB)}</b></td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.testDay||"")}</td><td>${escapeHtml(s.center||s.testCity||"")}</td><td>${escapeHtml(s.city||s.district||"")}</td><td class="mono">${escapeHtml(s.phone||"")}</td><td>Not assigned</td><td><span class="pill">Not on the calling list</span></td><td></td><td></td><td class="mono">0</td><td class="hint">Click to update</td></tr>`).join("");
+  const unRows = unList.slice(0,pcShow).map(s=>`<tr data-pc-new="${escapeHtml(s.formB)}" style="cursor:pointer;"><td><b>${escapeHtml(s.name||s.formB)}</b></td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.testDay||"")}</td><td>${escapeHtml(s.center||s.testCity||"")}</td><td>${escapeHtml(s.district||s.city||"")}</td><td class="mono">${escapeHtml(s.phone||"")}</td><td>Not assigned</td><td><span class="pill">Not on the calling list</span></td><td></td><td></td><td class="mono">0</td><td class="hint">Click to update</td></tr>`).join("");
   const coordRow = (email, arr)=>{ const k = contactCounts(arr), pct = k.total ? Math.round(k.contacted/k.total*100) : 0;
     return `<tr><td>${escapeHtml(coordName(email))}</td><td class="mono">${k.total}</td><td class="mono">${k.contacted}</td><td><div class="cd-bar"><span style="width:${pct}%"></span></div><span class="hint mono">${pct}%</span></td><td class="mono">${k.confirmed}</td><td class="mono">${k.declined}</td><td class="mono">${k.noResponse}</td><td class="mono ${k.notCalled?"cd-warn":""}">${k.notCalled}</td><td class="mono">${k.calls}</td><td class="mono">${k.callsToday}</td><td class="mono hint">${k.last?fmtDate(k.last):"—"}</td></tr>`; };
   body.innerHTML = `
@@ -8694,8 +8762,8 @@ function renderDashPrecontest(body){
       <select id="pc-coord"><option value="">All coordinators</option>${Object.keys(byCoord).map(e=>`<option value="${escapeHtml(e)}" ${pcCoord===e?"selected":""}>${escapeHtml(coordName(e))}</option>`).join("")}</select>
       <span class="hint">${pcStatus==="unassigned"?unList.length:list.length} shown</span></div>
     <div class="cd-card" style="padding:0;"><div class="table-wrap"><table class="data cd-table">
-      <thead><tr><th>Name</th><th>Category</th><th>Test day</th><th>Centre</th><th>City</th><th>Phone</th><th>Coordinator</th><th>Status</th><th>Stay</th><th>Guest</th><th>Calls</th><th>Comment</th></tr></thead>
-      <tbody>${unRows}${(pcStatus==="unassigned"?[]:list).slice(0,pcShow).map(c=>`<tr data-pc-open="${escapeHtml(c.id)}" style="cursor:pointer;"><td><b>${escapeHtml(c.name||c.formB)}</b></td><td>${escapeHtml(c.category||"")}</td><td>${escapeHtml(c.testDay||"")}</td><td>${escapeHtml(c.center||c.testCity||"")}</td><td>${escapeHtml(c.city||c.district||"")}</td><td class="mono">${escapeHtml(c.phone||"")}</td><td>${escapeHtml(coordName(c.coordinatorEmail))}</td><td>${attPill(c)}</td><td>${escapeHtml(accomText(c))}</td><td class="mono">${c.status==="confirmed"?guestsOf(c):""}</td><td class="mono">${c.callCount||0}</td><td class="hint">${escapeHtml(String(c.reason||"").slice(0,80))}</td></tr>`).join("")}</tbody>
+      <thead><tr><th>Name</th><th>Category</th><th>Test day</th><th>Centre</th><th>District</th><th>Phone</th><th>Coordinator</th><th>Status</th><th>Stay</th><th>Guest</th><th>Calls</th><th>Comment</th></tr></thead>
+      <tbody>${unRows}${(pcStatus==="unassigned"?[]:list).slice(0,pcShow).map(c=>`<tr data-pc-open="${escapeHtml(c.id)}" style="cursor:pointer;"><td><b>${escapeHtml(c.name||c.formB)}</b></td><td>${escapeHtml(c.category||"")}</td><td>${escapeHtml(c.testDay||"")}</td><td>${escapeHtml(c.center||c.testCity||"")}</td><td>${escapeHtml(c.district||c.city||"")}</td><td class="mono">${escapeHtml(c.phone||"")}</td><td>${escapeHtml(coordName(c.coordinatorEmail))}</td><td>${attPill(c)}</td><td>${escapeHtml(accomText(c))}</td><td class="mono">${c.status==="confirmed"?guestsOf(c):""}</td><td class="mono">${c.callCount||0}</td><td class="hint">${escapeHtml(String(c.reason||"").slice(0,80))}</td></tr>`).join("")}</tbody>
     </table></div></div>
     ${(pcStatus==="unassigned"?unList:list).length>pcShow ? `<button class="btn small" id="pc-more" style="margin-top:6px;">Show more (${(pcStatus==="unassigned"?unList:list).length-pcShow})</button>` : ""}` : emptyState(roster.length ? "Nobody is on the calling list yet. Click “Assign to coordinators”." : "No student list for this round yet — upload it in the Students tab.")}`;
   document.getElementById("pc-assign").addEventListener("click", openCoordAssignDialog);
@@ -8981,8 +9049,27 @@ async function openRoundStudentEditor(group, formB){
         : `<div class="field" style="margin:0;"><label>${f.l}</label><input name="${f.k}" value="${escapeHtml(cur[f.k]??"")}" ${f.k==="formB"&&formB?"readonly":""} ${f.k==="formB"||f.k==="rollNo"?'inputmode="numeric"':""} /></div>`).join("")}
     </form>
     <p class="hint">Saved to this round's list and the student's profile${cdContacts.size?", and to the calling list if they're on it":""}. Every change is recorded in the student's history.</p>
-    <div style="display:flex; gap:8px; margin-top:8px;">${formB && canManageContests && profiles.has(formB) ? `<button class="btn" id="rse-profile">Open full profile (photo, history)</button>` : ""}<span style="flex:1;"></span><button class="btn primary" id="rse-save">${formB?"Save changes":"Add student"}</button></div>`;
+    ${enr ? (()=>{ const ps = roundPaperFor(group, enr); return `<div class="callout" style="margin-top:6px;">Paper: ${!enr.category ? "<b>none</b> — choose a category above" : ps.length ? ps.map(c=>`<b>${escapeHtml(paperDisplayName(c))}</b>${isContestPhysical(c)?"":" <span class=\"hint\">(not yet marked as held on paper)</span>"}`).join(", ") : `<b>no ${escapeHtml(enr.category)} paper in this round yet</b> — build or copy one in the Contests tab`}. <span class="hint">A student sits their category's paper; change the category to change the paper.</span></div>`; })() : ""}
+    <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">${formB && canManageContests && profiles.has(formB) ? `<button class="btn" id="rse-profile">Open full profile (photo, history)</button>` : ""}${enr ? `<button class="btn" id="rse-sheet">🖨 Print response sheet</button><button class="btn ghost" id="rse-remove" style="color:var(--red);">Remove from this round</button>` : ""}<span style="flex:1;"></span><button class="btn primary" id="rse-save">${formB?"Save changes":"Add student"}</button></div>`;
   document.getElementById("rse-profile")?.addEventListener("click", ()=>openProfile(formB));
+  document.getElementById("rse-sheet")?.addEventListener("click", ()=>printStudentSheet(group, enr));
+  document.getElementById("rse-remove")?.addEventListener("click", async e=>{
+    const btn = e.target; btn.disabled = true;
+    try{
+      // A result already entered stays (it's real exam data); say so.
+      const papers = cdPapers(group).filter(c=>!isContestArchived(c));
+      const res = [];
+      for(const c of papers){ const d = await getDoc(doc(db,"examSubmissions",`${c.id}_${enr.formB}`)); if(d.exists()) res.push(c); }
+      const msg = `Remove ${enr.name||enr.formB} from "${group}"? They come off the student list${cdContacts.get(studentDocId(roster, enr.formB))?" and the calling list":""}. Their profile is kept.${res.length?` Their result on ${res.map(paperDisplayName).join(", ")} is NOT deleted — delete it from the Responses tab if it shouldn't count.`:""}`;
+      if(!(await confirmDialog(msg, {danger:true}))){ btn.disabled = false; return; }
+      await deleteDoc(doc(db,"students",studentDocId(roster, enr.formB)));
+      if(cdContacts.get(studentDocId(roster, enr.formB))){ await deleteDoc(doc(db,"contactList",studentDocId(roster, enr.formB))); cdContacts.delete(studentDocId(roster, enr.formB)); }
+      auditStudent({kind:"unenrol", formB:enr.formB, roster, round:group, summary:`Removed from "${group}"`});
+      if(studentsCacheFor===roster) studentsCache = (studentsCache||[]).filter(s=>s.formB!==enr.formB);
+      await writeStudentSummary(group).catch(()=>{});
+      toast("Removed from this round"); closeModal(); renderDashboardBody();
+    }catch(err){ console.error(err); toast("Couldn't remove ("+(err.code||err.message)+")"); btn.disabled = false; }
+  });
   const formEl = document.getElementById("rse-form");
   if(!formB){
     formEl.querySelector('[name="formB"]').addEventListener("change", e=>{
@@ -9092,6 +9179,7 @@ async function exportRegistrationExcel(){
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Registration");
   XLSX.writeFile(wb, xlsxName("registration_status"));
 }
+const REG_STATUS_TEXT = {verified:"Verified", not_verified:"Entered — desk marked not verified", not_registered:"Entered without registration", not_on_list:"Entered — not on the student list"};
 async function exportResponsesExcel(){
   const XLSX = await loadSheetJS();
   const wb = XLSX.utils.book_new();
@@ -9100,9 +9188,9 @@ async function exportResponsesExcel(){
   levels.forEach(l=>cdPapers(cdGroup, l).forEach(c=>{
     const qs = paperQuestions(c);
     const subs = (cdSubs||[]).filter(s=>s.contestId===c.id).sort((a,b)=>(+(byF.get(a.formB)?.rollNo)||1e9)-(+(byF.get(b.formB)?.rollNo)||1e9));
-    const head = ["Roll No","Form B","Name","Centre","Entered by","Entered at","Method","Scanned","Check","Check note","Score",...qs.map((q,i)=>`Q${i+1}`)];
+    const head = ["Roll No","Form B","Name","Centre","Entered by","Entered at","Method","Scanned","Check","Check note","Registration at the desk","Score",...qs.map((q,i)=>`Q${i+1}`)];
     const rows = subs.map(s=>{ const ans = new Map((s.answers||[]).map(a=>[a.questionId, a])); const st = byF.get(s.formB);
-      return [st?.rollNo??s.rollNo??"", s.formB, s.name||st?.name||"", s.center||st?.center||"", s.updatedByName||s.enteredByName||(s.source==="manual_entry"?"":"Quilgo import"), s.updatedAt||s.importedAt||"", s.entryMethod||s.source||"", s.hasScan?"Yes":"", s.verifyStatus==="ok"?"Verified":s.verifyStatus==="issue"?"Needs fixing":s.verifyStatus==="pending"?"Waiting":"", s.verifyNote||"", s.score??"",
+      return [st?.rollNo??s.rollNo??"", s.formB, s.name||st?.name||"", s.center||st?.center||"", s.updatedByName||s.enteredByName||(s.source==="manual_entry"?"":"Quilgo import"), s.updatedAt||s.importedAt||"", s.entryMethod||s.source||"", s.hasScan?"Yes":"", s.verifyStatus==="ok"?"Verified":s.verifyStatus==="issue"?"Needs fixing":s.verifyStatus==="pending"?"Waiting":"", s.verifyNote||"", REG_STATUS_TEXT[s.regStatus]||"", s.score??"",
         ...qs.map(q=>ans.get(q.id)?.chosenLabel||"")]; });
     const name = (cdPapers(cdGroup, l).length>1 ? `${l} D${c.day}S${c.slot}` : l).replace(/[\\/?*[\]:]/g,"").slice(0,31);
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...rows]), name);
@@ -9479,6 +9567,63 @@ function renderDashboardBodyInner(body){
 }
 // Students on the selected round's list, editable (managers, any stage).
 let rsQuery = "", rsShow = 150;
+/* Papers of a round (Dec 2026, real report: "a lot of confusion assigning
+   papers ... I want to give a student the PMC-4 paper and test his response
+   sheet but can't get that sheet"). One rule, no exceptions: a student sits
+   the paper of THEIR CATEGORY in this round. To give a student another paper,
+   change their category; to take them out, remove them from the round. The
+   Students tab shows each category's paper, what is missing, and prints one
+   student's QR sheet in one click. */
+function roundPaperFor(group, s){ return s?.category ? cdPapers(group, s.category).filter(c=>!isContestArchived(c)) : []; }
+async function markPaperPhysical(c){
+  const coll = c.sessionId ? "contestSessions" : "contests", id = c.sessionId || c.id;
+  await updateDoc(doc(db, coll, id), {physical:true});
+  if(c.sessionId){ const se = contestSessions.find(x=>x.id===c.sessionId); if(se) se.physical = true; } else { const x = contests.find(y=>y.id===c.id); if(x) x.physical = true; }
+  logActivity("paper_physical", `Marked "${c.name}" as held on paper`, c.id);
+}
+function choosePaperDialog(papers, title){
+  return new Promise(resolve=>{
+    const root = document.getElementById("confirm-root");
+    root.innerHTML = `<div class="overlay" style="z-index:240;"><div class="gate-card" style="width:min(460px,94vw); text-align:left;"><h2 style="margin-top:0; font-size:16px;">${escapeHtml(title)}</h2>
+      <div style="display:flex; flex-direction:column; gap:6px;">${papers.map((c,i)=>`<button class="btn" data-cp="${i}" style="justify-content:flex-start;">${escapeHtml(contestPaperLabel(c))}</button>`).join("")}</div>
+      <div style="margin-top:10px;"><button class="btn ghost" id="cp-cancel">Cancel</button></div></div></div>`;
+    document.getElementById("cp-cancel").addEventListener("click", ()=>{ root.innerHTML = ""; resolve(null); });
+    root.querySelectorAll("[data-cp]").forEach(b=>b.addEventListener("click", ()=>{ root.innerHTML = ""; resolve(papers[+b.dataset.cp]); }));
+  });
+}
+// Print one student's personal QR response sheet (e.g. to test scanning).
+async function printStudentSheet(group, s){
+  if(!canManageContests){ toast("Only admins and contest managers print sheets"); return; }
+  if(!s?.category){ toast("Give the student a category first — they sit that category's paper"); return; }
+  const papers = roundPaperFor(group, s);
+  if(!papers.length){ await confirmDialog(`There is no ${s.category} paper in "${group}" yet, so there is no response sheet to print. Build or copy a ${s.category} paper in the Contests tab and name it "${group} — ${s.category}" so it joins this round.`); return; }
+  let c = papers.length===1 ? papers[0] : await choosePaperDialog(papers, `Which ${s.category} paper?`);
+  if(!c) return;
+  if(!isContestPhysical(c)){
+    if(!(await confirmDialog(`"${paperDisplayName(c)}" is not marked as held on paper yet. Response sheets, QR scanning and response entry need that. Mark it now?`))) return;
+    try{ await markPaperPhysical(c); }catch(err){ console.error(err); toast("Couldn't mark it ("+(err.code||err.message)+")"); return; }
+  }
+  try{ await loadQrGen(); }catch(err){ toast("Couldn't load the QR code maker — check the internet"); return; }
+  renderResponseSheetPrint(c, [{student:s}]);
+  logActivity("sheets_printed", `Printed the response sheet of ${s.name||s.formB} for "${c.name}"`, c.id);
+}
+function renderRoundPapersHtml(group){
+  const studs = studentsCacheFor===roundSlug(group) ? (studentsCache||[]) : [];
+  const cats = levelsInRound(group);
+  const noCat = studs.filter(s=>!s.category).length;
+  const rows = cats.map(cat=>{
+    const n = studs.filter(s=>s.category===cat).length;
+    const ps = cdPapers(group, cat).filter(c=>!isContestArchived(c));
+    const paperCell = ps.length ? ps.map(c=>`<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:2px 0;"><span>${escapeHtml(paperDisplayName(c))}</span><span class="hint">${(c.questionIds||[]).length} Q</span>
+        ${isContestPhysical(c) ? `<span class="pill status-uploaded">🏫 Held on paper</span>${canManageContests?`<button class="btn small" data-rp-sheets="${escapeHtml(c.id)}">🖨 Sheets</button>`:""}` : `<span class="pill" style="background:var(--gold-soft); color:var(--gold);">Not marked as held on paper</span>${canManageContests?`<button class="btn small" data-rp-phys="${escapeHtml(c.id)}">🏫 Mark held on paper</button>`:""}`}</div>`).join("")
+      : `<span style="color:var(--red);">⚠ No paper yet</span> <span class="hint">— build or copy one in the Contests tab, named "${escapeHtml(group)} — ${escapeHtml(cat)}"</span>`;
+    return `<tr><td><b>${escapeHtml(cat)}</b></td><td class="mono">${n}</td><td>${paperCell}</td></tr>`;
+  }).join("");
+  return `<div class="cd-card"><div class="cd-card-title">Papers of this round</div>
+    <p class="hint" style="margin-top:0;">Each student sits the paper of <b>their category</b>. To give a student another paper, click the student and change the category. To take a student out, click them → “Remove from this round”. Click 🖨 on a student to print just their sheet (e.g. to test scanning).</p>
+    ${cats.length ? `<div class="table-wrap"><table class="data cd-table"><thead><tr><th>Category</th><th>Students</th><th>Paper</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="hint">No categories yet — upload the student list or add the categories to the event.</p>`}
+    ${noCat ? `<div class="callout warn" style="margin-top:6px;">${noCat} student(s) have no category, so no paper — click them and choose one.</div>` : ""}</div>`;
+}
 function renderRoundStudentTable(){
   const box = document.getElementById("cd-round-students"); if(!box) return;
   ensureCdStudentsLive(cdGroup);
@@ -9486,15 +9631,23 @@ function renderRoundStudentTable(){
   const qv = rsQuery.trim().toLowerCase(), qd = qv.replace(/\D/g,"");
   const list = all.filter(s=>!qv || [s.name,s.fatherName,s.school,s.city,s.district,s.center].some(v=>String(v||"").toLowerCase().includes(qv)) || (qd && (String(s.formB).includes(qd) || String(s.rollNo||"")===qd)))
     .sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name||"").localeCompare(String(b.name||"")));
-  box.innerHTML = `<div class="cd-card-title" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">Students on this list${cdLevel?` — ${escapeHtml(cdLevel)}`:""} (${all.length}) <span style="flex:1;"></span><input type="search" id="rs-q" placeholder="Search" value="${escapeHtml(rsQuery)}" /><button class="btn small" id="rs-add">+ Add student</button></div>
-    ${list.length===0 ? `<p class="hint">${all.length?"Nobody matches.":"No students on this round's list yet."}</p>` : `<div class="table-wrap"><table class="data cd-table"><thead><tr><th>Roll</th><th>Form B</th><th>Name</th><th>Father</th><th>Category</th><th>School</th><th>City</th><th>Phone</th><th>Centre</th></tr></thead><tbody>
-      ${list.slice(0,rsShow).map(s=>`<tr data-cd-edit="${escapeHtml(s.formB)}" style="cursor:pointer;" title="Click to edit"><td class="mono">${s.rollNo??""}</td><td class="mono">${escapeHtml(s.formB)}</td><td><b>${escapeHtml(s.name||"")}</b></td><td>${escapeHtml(s.fatherName||"")}</td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.school||"")}</td><td>${escapeHtml(s.city||s.district||"")}</td><td class="mono">${escapeHtml(s.phone||"")}</td><td>${escapeHtml(s.center||"")}</td></tr>`).join("")}
+  const paperOf = s=>{ const ps = roundPaperFor(cdGroup, s); return ps.length ? `<span title="${escapeHtml(ps.map(paperDisplayName).join(", "))}">✓ ${escapeHtml(s.category)}${ps.length>1?` (${ps.length})`:""}</span>` : `<span style="color:var(--red);">⚠ none</span>`; };
+  box.innerHTML = renderRoundPapersHtml(cdGroup) + `<div class="cd-card-title" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">Students on this list${cdLevel?` — ${escapeHtml(cdLevel)}`:""} (${all.length}) <span style="flex:1;"></span><input type="search" id="rs-q" placeholder="Search" value="${escapeHtml(rsQuery)}" /><button class="btn small" id="rs-add">+ Add student</button></div>
+    ${list.length===0 ? `<p class="hint">${all.length?"Nobody matches.":"No students on this round's list yet."}</p>` : `<div class="table-wrap"><table class="data cd-table"><thead><tr><th>Roll</th><th>Form B</th><th>Name</th><th>Father</th><th>Category</th><th>School</th><th>City</th><th>Phone</th><th>Centre</th><th>Paper</th><th></th></tr></thead><tbody>
+      ${list.slice(0,rsShow).map(s=>`<tr data-cd-edit="${escapeHtml(s.formB)}" style="cursor:pointer;" title="Click to edit"><td class="mono">${s.rollNo??""}</td><td class="mono">${escapeHtml(s.formB)}</td><td><b>${escapeHtml(s.name||"")}</b></td><td>${escapeHtml(s.fatherName||"")}</td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.school||"")}</td><td>${escapeHtml(s.city||s.district||"")}</td><td class="mono">${escapeHtml(s.phone||"")}</td><td>${escapeHtml(s.center||"")}</td><td>${paperOf(s)}</td><td>${canManageContests?`<button class="btn small" data-rs-sheet="${escapeHtml(s.formB)}" title="Print this student's QR response sheet">🖨</button>`:""}</td></tr>`).join("")}
     </tbody></table></div>${list.length>rsShow?`<button class="btn small" id="rs-more" style="margin-top:6px;">Show more (${list.length-rsShow})</button>`:""}`}`;
   const q = document.getElementById("rs-q");
   q.addEventListener("input", ()=>{ rsQuery = q.value; rsShow = 150; renderRoundStudentTable(); const q2 = document.getElementById("rs-q"); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); });
   document.getElementById("rs-add").addEventListener("click", ()=>openRoundStudentEditor(cdGroup, null));
   document.getElementById("rs-more")?.addEventListener("click", ()=>{ rsShow += 300; renderRoundStudentTable(); });
   box.querySelectorAll("[data-cd-edit]").forEach(tr=>tr.addEventListener("click", ()=>openRoundStudentEditor(cdGroup, tr.dataset.cdEdit)));
+  box.querySelectorAll("[data-rs-sheet]").forEach(b=>b.addEventListener("click", e=>{ e.stopPropagation(); const s = (studentsCache||[]).find(x=>x.formB===b.dataset.rsSheet); if(s) printStudentSheet(cdGroup, s); }));
+  box.querySelectorAll("[data-rp-sheets]").forEach(b=>b.addEventListener("click", ()=>openSheetPrintDialog(contests.find(c=>c.id===b.dataset.rpSheets))));
+  box.querySelectorAll("[data-rp-phys]").forEach(b=>b.addEventListener("click", async ()=>{
+    const c = contests.find(x=>x.id===b.dataset.rpPhys); if(!c) return;
+    b.disabled = true;
+    try{ await markPaperPhysical(c); toast("Marked as held on paper"); renderRoundStudentTable(); }catch(err){ console.error(err); toast("Couldn't mark it ("+(err.code||err.message)+")"); b.disabled = false; }
+  }));
 }
 function renderDashOverview(body){
   const P = dashProgress(cdGroup, cdLevel);
@@ -9505,6 +9658,7 @@ function renderDashOverview(body){
       ${cdKpi(t.expected, "On the student list")}
       ${(()=>{ const reg = (studentsCache||[]).filter(s=>s.registration?.status==="verified" && (!cdLevel || s.category===cdLevel)).length; return reg ? cdKpi(reg, "Verified at the desk", "good") : ""; })()}
       ${cdKpi(t.entered, "Results in", "good")}
+      ${(()=>{ const ids = new Set(P.papers.map(c=>c.id)); const n = (cdSubs||[]).filter(s=>ids.has(s.contestId) && s.enteredWithoutRegistration).length; return n ? cdKpi(n, "Entered without registration", "warn") : ""; })()}
       ${cdKpi(pend, "Pending entry", pend?"warn":"")}
       ${physical ? cdKpi(t.scanned, "Scanned sheets") : ""}
       ${physical ? cdKpi(t.toCheck, "Waiting for a check", t.toCheck?"warn":"") : ""}
@@ -10884,7 +11038,7 @@ async function ocrBox(canvas, kind){
   g.fillStyle = "#fff"; g.fillRect(0,0,big.width,big.height);
   g.imageSmoothingEnabled = true; g.drawImage(canvas, 20, 20, canvas.width*2, canvas.height*2);
   await worker.setParameters({
-    tessedit_char_whitelist: kind==="expression" ? "0123456789+-*/^()=.xyzabcnmkpqrt " : "0123456789-./",
+    tessedit_char_whitelist: kind==="expression" ? "0123456789+-*/^()=.xyzabcnmkpqrt " : "0123456789-./, ",
     tessedit_pageseg_mode: "7",
   });
   const {data} = await withTimeout(worker.recognize(big), 12000);

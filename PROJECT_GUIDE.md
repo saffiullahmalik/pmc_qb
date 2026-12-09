@@ -247,3 +247,11 @@ This whole app is one file, `index.html`, with no build step — anyone with rep
 - **Which WhatsApp**: on Android the portal asks WhatsApp or WhatsApp Business before sending (can be remembered on that phone).
 - **Guests**: up to 5; more than 1 is marked as an exception.
 - **Unassigned students**: in Pre-contest choose the status "Not assigned to a coordinator" and click a student to confirm them yourself.
+
+## Fractions, response entry without registration, papers per student (Dec 2026)
+
+- **Number answers**: equal numbers are accepted in any form -- 1/2, 0.5, .5, 2/4, ½, 1 / 2; mixed numbers like 1 1/2 = 3/2 = 1.5; 1,000 = 1000. A teacher can tick "Fractions must be in lowest terms" on a question to mark 2/4 wrong.
+- **Response entry** never refuses a student who did not confirm or register. Their result is saved and marked "entered without registration" (shown on the dashboard and in the Responses download).
+- **Which paper a student sits**: the paper of their category in that round. To give a student another paper, change their category; to take them out, open them and click "Remove from this round".
+- **Contest Dashboard -> Students** shows each category's paper (or that one is missing) and has a 🖨 button on every student to print just their QR response sheet (handy to test scanning).
+- **Coordinators** now see the student's district on each card instead of the city.
