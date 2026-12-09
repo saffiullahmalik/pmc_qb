@@ -15965,7 +15965,8 @@ function openAutoBuilder(){
       const rk = roundNameKey(st.round||"");
       const inRound = l=>rk ? l.filter(q=>roundNameKey(effectiveRound(q)||"")===rk).length : 0;
       const iqBank = st.iqSource==="bank" ? abIqBankPool(cat, st).length : null;
-      return {cat, mcq:mcq.length, mcqRound:inRound(mcq), num:num.length, numRound:inRound(num), iqBank, plan: iqLevelPlanFor(cat, st.nIq)};
+      const lead = st.sameAs?.[cat] || cat;
+      return {cat, lead, nM:abN(st, lead, "mcq"), nN:abN(st, lead, "num"), nI:abN(st, lead, "iq"), mcq:mcq.length, mcqRound:inRound(mcq), num:num.length, numRound:inRound(num), iqBank, plan: iqLevelPlanFor(cat, abN(st, lead, "iq"))};
     });
     const chapters = st.openCat ? chaptersForLevel(st.openCat) : [];
     root.innerHTML = `<div class="overlay" id="ov"><div class="drawer wide">
@@ -15991,12 +15992,14 @@ function openAutoBuilder(){
         <label style="display:flex; gap:5px; align-items:center; font-weight:400;"><input type="checkbox" id="ab-compact" ${st.compact?"checked":""} /> Compact print layout (saves paper)</label>
         <label style="display:flex; gap:5px; align-items:center; font-weight:400;"><input type="checkbox" id="ab-test" ${st.test?"checked":""} /> <b>Test paper</b> (for trying the system; removed later in one click)</label>
       </div>
-      <div class="table-wrap"><table class="data cd-table"><thead><tr><th>Category</th><th title="Two or three categories can sit the same paper, e.g. PMC-7 and VSS Sem 0">Paper</th><th>MCQs available</th><th>Number entry available</th><th>IQ</th><th>Topics</th></tr></thead><tbody>
+      <p class="hint" style="margin:4px 0;">The three numbers above are the default for every paper; change any paper's own numbers in the table below.</p>
+      <div class="table-wrap"><table class="data cd-table"><thead><tr><th>Category</th><th title="Two or three categories can sit the same paper, e.g. PMC-7 and VSS Sem 0">Paper</th><th>MCQs</th><th>Number entry</th><th>IQ</th><th>Total</th><th>Topics</th></tr></thead><tbody>
         ${rows.map(r=>`<tr><td><b>${escapeHtml(r.cat)}</b></td>
           <td><select data-ab-same="${escapeHtml(r.cat)}"><option value="">Its own paper</option>${st.cats.filter(o=>o!==r.cat && !st.sameAs?.[o]).map(o=>`<option value="${escapeHtml(o)}" ${st.sameAs?.[r.cat]===o?"selected":""}>Same paper as ${escapeHtml(o)}</option>`).join("")}</select></td>
-          <td class="mono ${r.mcq<st.nMcq?"cd-bad":""}">${r.mcq} / ${st.nMcq}${st.preferRound&&st.round?` <span class="hint">(${r.mcqRound} this round)</span>`:""}</td>
-          <td class="mono ${r.num<st.nNum?"cd-bad":""}">${r.num} / ${st.nNum}${st.preferRound&&st.round?` <span class="hint">(${r.numRound} this round)</span>`:""}</td>
-          <td class="mono">${st.iqSource==="generate" ? `new: levels ${r.plan.join("")}` : `<span class="${r.iqBank<st.nIq?"cd-bad":""}">${r.iqBank} / ${st.nIq} in bank</span>`}</td>
+          <td>${abCountInput(st, r, "mcq", r.nM)}<div class="mono hint ${r.mcq<r.nM?"cd-bad":""}">${r.mcq} available${st.preferRound&&st.round?` (${r.mcqRound} this round)`:""}</div></td>
+          <td>${abCountInput(st, r, "num", r.nN)}<div class="mono hint ${r.num<r.nN?"cd-bad":""}">${r.num} available${st.preferRound&&st.round?` (${r.numRound} this round)`:""}</div></td>
+          <td>${abCountInput(st, r, "iq", r.nI)}<div class="mono hint">${st.iqSource==="generate" ? `new: levels ${r.plan.join("")}` : `<span class="${r.iqBank<r.nI?"cd-bad":""}">${r.iqBank} in bank</span>`}</div></td>
+          <td class="mono"><b>${r.nM+r.nN+r.nI}</b>${Object.keys(st.counts?.[r.lead]||{}).length && r.lead===r.cat ? `<div><button class="btn ghost small" data-ab-reset="${escapeHtml(r.cat)}" title="Use the numbers above the table">↺ default</button></div>` : ""}</td>
           <td><button class="btn small" data-ab-topics="${escapeHtml(r.cat)}">${st.openCat===r.cat?"Hide":"Choose"}</button>${(st.topics[r.cat]?.mcq?.length||st.topics[r.cat]?.num?.length)?` <span class="hint">custom</span>`:""}</td></tr>`).join("")}
       </tbody></table></div>
       ${st.openCat ? `<div class="cd-card" style="margin-top:8px;"><div class="cd-card-title">Topics for ${escapeHtml(st.openCat)} — untick to leave a chapter out</div>
@@ -16015,27 +16018,44 @@ function openAutoBuilder(){
       st.diffMode = document.getElementById("ab-diff").value; st.iqSource = document.getElementById("ab-iqsrc").value; st.iqMix = document.getElementById("ab-iqmix")?.value || st.iqMix; st.iqOpts = +(document.getElementById("ab-iqopts")?.value||st.iqOpts);
       st.preferRound = document.getElementById("ab-prefer").checked; st.skipUsed = document.getElementById("ab-skip").checked; st.physical = document.getElementById("ab-phys").checked; st.compact = document.getElementById("ab-compact").checked; st.test = document.getElementById("ab-test").checked;
       st.cats = [...root.querySelectorAll("[data-ab-cat]:checked")].map(x=>x.dataset.abCat);
+      st.counts = st.counts || {};
+      root.querySelectorAll("[data-ab-n]").forEach(inp=>{ if(inp.disabled) return; const [cat, k] = inp.dataset.abN.split("|"); const v = Math.max(0, Math.min(k==="iq"?40:60, parseInt(inp.value,10)||0));
+        const def = k==="mcq" ? st.nMcq : k==="num" ? st.nNum : st.nIq;
+        const c = st.counts[cat] = st.counts[cat] || {}; if(v===def && !(k in c)) return; if(v===def) delete c[k]; else c[k] = v; });
       // Shared papers (Dec 2026, real request: "build the same paper for PMC-7 and Sem 0 -- an option to build the same paper for any two or three papers").
       st.sameAs = st.sameAs || {};
       root.querySelectorAll("[data-ab-same]").forEach(s=>{ if(s.value) st.sameAs[s.dataset.abSame] = s.value; else delete st.sameAs[s.dataset.abSame]; });
       Object.keys(st.sameAs).forEach(f=>{ const l = st.sameAs[f]; if(!st.cats.includes(f) || !st.cats.includes(l) || st.sameAs[l] || l===f) delete st.sameAs[f]; });
     };
     document.getElementById("ab-close").addEventListener("click", closeModal);
-    root.querySelectorAll("input,select").forEach(el=>{ if(el.dataset.abTop) return; el.addEventListener("change", ()=>{ sync(); draw(); }); });
+    // Redrawing removes the focused box, which can fire another "change"; ignore those.
+    root.querySelectorAll("input,select").forEach(el=>{ if(el.dataset.abTop) return; el.addEventListener("change", ()=>{ if(st._drawing) return; sync(); st._drawing = true; try{ draw(); } finally{ st._drawing = false; } }); });
     document.getElementById("ab-round").addEventListener("input", ()=>{ st.round = document.getElementById("ab-round").value; document.getElementById("ab-go").disabled = !(st.cats.length && st.round.trim()); });
+    root.querySelectorAll("[data-ab-reset]").forEach(b=>b.addEventListener("click", ()=>{ sync(); delete st.counts[b.dataset.abReset]; draw(); }));
     root.querySelectorAll("[data-ab-topics]").forEach(b=>b.addEventListener("click", ()=>{ sync(); st.openCat = st.openCat===b.dataset.abTopics ? "" : b.dataset.abTopics; draw(); }));
     root.querySelectorAll("[data-ab-top]").forEach(cb=>cb.addEventListener("change", ()=>{ sync(); const [kind, code] = cb.dataset.abTop.split("|"); const t = st.topics[st.openCat] = st.topics[st.openCat] || {mcq:[], num:[]}; t[kind] = cb.checked ? t[kind].filter(c=>c!==code) : [...t[kind], code]; draw(); }));
     document.getElementById("ab-go").addEventListener("click", ()=>{ sync(); runAutoBuild(st); });
   };
   draw();
 }
+// Questions of each kind for one category's paper: its own number if set in
+// the table, else the defaults above the table (Dec 2026, real request:
+// "change the number of MCQs, numerical and IQ manually for each paper").
+function abN(st, cat, k){
+  const v = st.counts?.[cat]?.[k];
+  return Number.isFinite(v) ? v : (k==="mcq" ? st.nMcq : k==="num" ? st.nNum : st.nIq);
+}
+function abCountInput(st, r, k, v){
+  const follower = r.lead!==r.cat, custom = !follower && Number.isFinite(st.counts?.[r.cat]?.[k]);
+  return `<input type="number" min="0" max="${k==="iq"?40:60}" data-ab-n="${escapeHtml(r.cat)}|${k}" value="${v}" ${follower?`disabled title="Same paper as ${escapeHtml(r.lead)}"`:""} style="width:64px; ${custom?"border-color:var(--accent); font-weight:700;":""}" />`;
+}
 async function runAutoBuild(st){
   const same = st.sameAs || {};
-  const plans = st.cats.filter(cat=>!same[cat]).map(cat=>({cat, name:abPaperName(st, cat), followers: st.cats.filter(f=>same[f]===cat), mcq:abChoose(abPool(st, cat, "mcq"), st.nMcq, st), num:abChoose(abPool(st, cat, "num"), st.nNum, st)}));
+  const plans = st.cats.filter(cat=>!same[cat]).map(cat=>({cat, name:abPaperName(st, cat), followers: st.cats.filter(f=>same[f]===cat), mcq:abChoose(abPool(st, cat, "mcq"), abN(st, cat, "mcq"), st), num:abChoose(abPool(st, cat, "num"), abN(st, cat, "num"), st)}));
   const clash = plans.flatMap(p=>[p.name, ...p.followers.map(f=>abPaperName(st, f))]).filter(n=>activeContests().some(c=>c.name===n)).map(name=>({name}));
   if(clash.length && !(await confirmDialog(`A paper named "${clash[0].name}" already exists${clash.length>1?` (and ${clash.length-1} more)`:""}. Build another one with the same name anyway?`))) return;
-  const short = plans.filter(p=>p.mcq.length<st.nMcq || p.num.length<st.nNum);
-  if(short.length && !(await confirmDialog(`Not enough questions for: ${short.map(p=>`${p.cat} (${p.mcq.length}/${st.nMcq} MCQ, ${p.num.length}/${st.nNum} number)`).join("; ")}. Build these papers with fewer questions?`))) return;
+  const short = plans.filter(p=>p.mcq.length<abN(st,p.cat,"mcq") || p.num.length<abN(st,p.cat,"num"));
+  if(short.length && !(await confirmDialog(`Not enough questions for: ${short.map(p=>`${p.cat} (${p.mcq.length}/${abN(st,p.cat,"mcq")} MCQ, ${p.num.length}/${abN(st,p.cat,"num")} number)`).join("; ")}. Build these papers with fewer questions?`))) return;
   const root = document.getElementById("modal-root");
   root.innerHTML = `<div class="overlay"><div class="gate-card" style="width:min(460px,94vw); text-align:left;"><h2 style="margin-top:0; font-size:16px;">Building papers…</h2><p id="ab-msg">Starting…</p><div class="cd-bar"><span id="ab-bar" style="width:0%"></span></div></div></div>`;
   const msg = (t, f)=>{ const m = document.getElementById("ab-msg"); if(m) m.textContent = t; const b = document.getElementById("ab-bar"); if(b && f!=null) b.style.width = Math.round(f*100)+"%"; };
@@ -16044,8 +16064,8 @@ async function runAutoBuild(st){
     for(let pi=0; pi<plans.length; pi++){
       const p = plans[pi], now = new Date().toISOString();
       let iqIds = [];
-      if(st.nIq>0 && st.iqSource==="generate"){
-        const levels = iqLevelPlanFor(p.cat, st.nIq), fams = IQ_MIXES[st.iqMix]?.fams || [st.iqMix];
+      if(abN(st, p.cat, "iq")>0 && st.iqSource==="generate"){
+        const levels = iqLevelPlanFor(p.cat, abN(st, p.cat, "iq")), fams = IQ_MIXES[st.iqMix]?.fams || [st.iqMix];
         let cycle = [];
         for(let k=0;k<levels.length;k++){
           msg(`${p.cat}: IQ question ${k+1} of ${levels.length}…`, (pi + k/levels.length)/plans.length);
@@ -16064,10 +16084,10 @@ async function runAutoBuild(st){
           const ref = await addDoc(collection(db,"questions"), d);
           iqIds.push(ref.id);
         }
-      } else if(st.nIq>0){
-        const plan = iqLevelPlanFor(p.cat, st.nIq).map(l=>IQ_LEVELS[l].diff), pool = iqShuffle(abIqBankPool(p.cat, st)), picked = [];
+      } else if(abN(st, p.cat, "iq")>0){
+        const plan = iqLevelPlanFor(p.cat, abN(st, p.cat, "iq")).map(l=>IQ_LEVELS[l].diff), pool = iqShuffle(abIqBankPool(p.cat, st)), picked = [];
         plan.forEach(df=>{ const i = pool.findIndex(q=>q.difficulty===df); if(i>=0) picked.push(pool.splice(i,1)[0]); });
-        while(picked.length<st.nIq && pool.length) picked.push(pool.pop());
+        while(picked.length<abN(st, p.cat, "iq") && pool.length) picked.push(pool.pop());
         iqIds = picked.sort((a,b)=>(AB_DIFF_ORDER[a.difficulty]??1)-(AB_DIFF_ORDER[b.difficulty]??1)).map(q=>q.id);
       }
       msg(`${p.cat}: saving the paper…`, (pi+1)/plans.length);
