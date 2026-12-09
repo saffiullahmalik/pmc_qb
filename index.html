@@ -703,6 +703,15 @@
   .pk-slip-info span{ display:inline-block; width:15mm; color:#444; font-size:7.5pt; }
   .pk-slip-roll{ font-size:10pt; margin-bottom:0.5mm; } .pk-slip-roll b{ font-size:20pt; }
   .pk-slip-foot{ font-size:7.5pt; border-top:0.3mm solid #999; padding-top:1mm; }
+  .pc-centres{ display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:10px; margin:0 0 12px; }
+  .pc-centre{ border:1px solid var(--border); border-radius:12px; background:var(--surface); padding:10px 12px; box-shadow:var(--shadow); }
+  .pc-centre-name{ font-weight:700; font-size:14px; margin-bottom:6px; }
+  .pc-centre-main{ display:flex; gap:18px; margin-bottom:6px; }
+  .pc-centre-main b{ display:block; font-size:24px; font-family:'IBM Plex Mono', monospace; line-height:1.1; }
+  .pc-centre-main span{ font-size:12px; color:var(--ink-dim); }
+  .pc-centre-main .good b{ color:var(--accent); }
+  .pc-centre .cd-bar{ display:block; width:100%; }
+  .pc-centre-sub{ font-size:12px; color:var(--ink-dim); margin-top:6px; line-height:1.45; }
   .pk-cover-big{ font-size:30pt; font-weight:800; text-align:center; margin:10mm 0 4mm; line-height:1.15; }
   .pk-cover-big span{ font-size:22pt; }
   .pk-contents td:nth-child(2){ width:40mm; } .pk-contents td:nth-child(3){ width:18mm; text-align:center; }
@@ -9096,6 +9105,25 @@ function ensureCdContacts(group){
   }, err=>{ console.error(err); cdContactsReady = true; toast("Couldn't load the calling list ("+err.code+")"); });
 }
 function coordinatorsList(){ return allTeachers.filter(t=>hasRole(t,"event_coordinator")).sort((a,b)=>String(a.name||a.email).localeCompare(String(b.name||b.email))); }
+// One tile per test centre (Dec 2026, real request: "a centre-wise tile: how
+// many are enrolled and how many confirmed at each centre"). Enrolled = on the
+// round list at that centre; confirmed / declined / pending from the calling
+// list; expected = confirmed students + their guests.
+function pcCentreTilesHtml(roster, contacts){
+  const cOf = x=>x.center||x.testCity||"(no centre)";
+  const cents = Array.from(new Set([...roster.map(cOf), ...contacts.map(cOf)])).sort();
+  if(!cents.length) return "";
+  const byC = {}; contacts.forEach(c=>{ (byC[cOf(c)] = byC[cOf(c)] || []).push(c); });
+  return `<div class="pc-centres">${cents.map(ce=>{
+    const enrolled = roster.filter(s=>cOf(s)===ce).length, k = contactCounts(byC[ce]||[]);
+    const pct = enrolled ? Math.round(k.confirmed/enrolled*100) : 0;
+    return `<div class="pc-centre">
+      <div class="pc-centre-name">📍 ${escapeHtml(ce)}</div>
+      <div class="pc-centre-main"><div><b>${enrolled}</b><span>enrolled</span></div><div class="good"><b>${k.confirmed}</b><span>confirmed</span></div></div>
+      <div class="cd-bar"><span style="width:${pct}%"></span></div>
+      <div class="pc-centre-sub">${pct}% confirmed · ${k.declined} not coming · ${k.pending} pending${enrolled>(byC[ce]||[]).length?` · ${enrolled-(byC[ce]||[]).length} not assigned`:""}${!enrolled && (byC[ce]||[]).length ? `<br><span style="color:var(--gold);">⚠ The calling list still has ${(byC[ce]||[]).length} student(s) here but the student list doesn't — click ⟳ Refresh contact details.</span>` : ""}<br>Expected on the day: <b>${k.confirmed+k.guests}</b> (${k.confirmed} + ${k.guests} guests)</div>
+    </div>`; }).join("")}</div>`;
+}
 function renderDashPrecontest(body){
   ensureCdContacts(cdGroup);
   if(!cdContactsReady){ body.innerHTML = loadingState("Loading the calling list…"); return; }
@@ -9136,6 +9164,7 @@ function renderDashPrecontest(body){
       ${cdKpi(K.msgSent, "Official message sent")}
       ${unassigned ? cdKpi(unassigned, "Not assigned to a coordinator", "warn") : ""}
     </div>
+    ${pcCentreTilesHtml(roster, contacts)}
     <p class="hint" style="margin:0 0 8px;">Pending = not yet confirmed or declined (${K.noResponse} no response, ${K.notCalled} not called yet). Accommodation and guests count confirmed students only${K.accAsk?`; ${K.accAsk} confirmed student(s) not yet asked about accommodation`:""}. Expected on the day: <b>${K.confirmed} students + ${K.guests} guests = ${K.confirmed+K.guests}</b>.</p>
     <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
       <button class="btn small primary" id="pc-assign">👥 Assign to coordinators…</button>
