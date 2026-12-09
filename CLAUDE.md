@@ -1683,6 +1683,8 @@ The harder part of this bug: an already-affected session was saved with `status:
   - **District first** on coordinator cards, the contact panel ("District: X · City: Y" when they differ) and the Pre-contest list column (was City, which outside Lahore held the test city); Pre-contest search also matches district.
   - Verified: e2e 146/146 (incl. the above: invigilator saves a not-registered student and it is logged; papers card; one student's QR sheet printed alone; editor names the paper; remove keeps the profile; card shows the district).
 
+**VSS Sem 2 books (Dec 2026, real request with the contents pages)**: two more built-in books in `CURRICULUM`, both `levels:["VSS Sem 2"]`: `ia` "Introduction to Algebra (Art of Problem Solving)", chapters IA-C1…IA-C22 (95 topics from the contents PDF, star marks and Summary sections left out), and `cp` "Introduction to Counting & Probability (Art of Problem Solving)", chapters CP-C1…CP-C15 (45 topics from the CSV template, its generic Introduction and Summary sections left out; the three problem-set chapters keep a single "Problems" topic). Same pattern as the Prealgebra book for VSS Sem 1; categories a built-in book serves can still be changed in Admin -> Curriculum.
+
 ## Files in this repo
 
 - `index.html` — the entire app (UI + Firebase config + all logic). Real Firebase config values are already filled in (project `pmc-qb`) — not placeholders.
