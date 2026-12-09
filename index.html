@@ -16633,70 +16633,127 @@ function openAssignmentForm(existing, opts){
    with the fewest given so far in this run, then the fewest from that
    author, then at random -- so with 4 teachers × 24 questions each one
    reviews 24 (8 from each colleague). Previous rounds play no part. */
-function planReviewDistribution(qs, reviewers){
+function planReviewDistribution(qs, reviewers, startCount){
   // Rotation: author i's k-th question goes to the (k+i)-th of the OTHER
   // reviewers, so with equal counts every pair gets exactly the same share
-  // (4 teachers × 24 → 8 from each colleague). Then, if counts are uneven,
+  // (4 teachers × 24 → 8 from each colleague). Then, if totals are uneven
+  // (startCount = reviews each already has in this scope, e.g. done ones),
   // questions move from the busiest reviewer to the least busy one (never
   // to the question's own author) until totals differ by at most one.
-  const emails = reviewers.map(r=>r.email), count = Object.fromEntries(emails.map(e=>[e, 0])), pair = {};
+  const emails = reviewers.map(r=>r.email), count = Object.fromEntries(emails.map(e=>[e, startCount?.[e]||0])), pair = {};
+  const added = Object.fromEntries(emails.map(e=>[e, 0]));
   const byAuthor = new Map(); qs.forEach(q=>{ if(!byAuthor.has(q.authorEmail)) byAuthor.set(q.authorEmail, []); byAuthor.get(q.authorEmail).push(q); });
   const plan = [], skipped = [];
   [...byAuthor.entries()].forEach(([author, list], ai)=>{
     const others = reviewers.filter(r=>r.email!==author);
     if(!others.length){ skipped.push(...list); return; }
     const offset = Math.max(0, emails.indexOf(author)) + ai;
-    iqShuffle(list).forEach((q,k)=>{ const r = others[(k+offset)%others.length]; plan.push({q, reviewer:r}); count[r.email]++; });
+    iqShuffle(list).forEach((q,k)=>{ const r = others[(k+offset)%others.length]; plan.push({q, reviewer:r}); count[r.email]++; added[r.email]++; });
   });
-  for(let guard=0; guard<qs.length*2; guard++){
+  for(let guard=0; guard<qs.length*3; guard++){
     const hi = emails.reduce((a,b)=>count[b]>count[a]?b:a, emails[0]), lo = emails.reduce((a,b)=>count[b]<count[a]?b:a, emails[0]);
     if(count[hi]-count[lo]<=1) break;
     const i = plan.findIndex(p=>p.reviewer.email===hi && p.q.authorEmail!==lo);
     if(i<0) break;
-    plan[i] = {q:plan[i].q, reviewer:reviewers.find(r=>r.email===lo)}; count[hi]--; count[lo]++;
+    plan[i] = {q:plan[i].q, reviewer:reviewers.find(r=>r.email===lo)}; count[hi]--; count[lo]++; added[hi]--; added[lo]++;
   }
   plan.forEach(({q, reviewer})=>{ const k = reviewer.email+"|"+q.authorEmail; pair[k] = (pair[k]||0)+1; });
-  return {plan, skipped, count, pair};
+  return {plan, skipped, count, added, pair};
 }
+/* Two ways to pick the questions (Dec 2026, real request: "VSS Sem 1 and
+   Sem 2 papers are made by teachers directly, without an assignment; I want
+   to see whom they're assigned to for review and have them reviewed
+   evenly"):
+   - "Active assignment round": as before.
+   - "By category": every not-locked question tagged with the chosen
+     categories, made with or without an assignment, shared evenly among the
+     teachers ticked. The table first shows who reviews what right now
+     (pending / done / not assigned), and reviews already done count toward
+     each person's total so the end result is even. */
+let rdMode = "round", rdCats = null, rdPeople = null;
 function openReviewDistribution(){
-  const reviewers = eligibleReviewerCandidates(null, null);
-  const scope = (inclDrafts, rebalance)=>activeAssignmentQuestions().filter(q=>
-    q.status!=="finalized" && q.status!=="uploaded" && (inclDrafts || q.status==="in_review") &&
-    (!q.peerReview || (rebalance && q.peerReview.outcome==="pending" && !q.peerReview.submittedAt)));
   const root = document.getElementById("modal-root");
+  const name = e=>allTeachers.find(t=>t.email===e)?.name || e || "—";
+  const notLocked = q=>q.status!=="finalized" && q.status!=="uploaded";
+  const assignedSet = ()=>new Set(activeAssignmentQuestions().map(q=>q.id));
+  const catCounts = ()=>{ const m = {}; questions.filter(notLocked).forEach(q=>(q.level||[]).forEach(l=>{ m[l] = (m[l]||0)+1; })); return m; };
+  if(!rdCats){
+    // Default: the categories that have unlocked questions outside any active assignment.
+    const inRound = assignedSet(), m = {};
+    questions.filter(q=>notLocked(q) && !inRound.has(q.id)).forEach(q=>(q.level||[]).forEach(l=>{ m[l] = (m[l]||0)+1; }));
+    rdCats = new Set(Object.keys(m).filter(l=>/^VSS/.test(l)));
+    if(!rdCats.size) rdCats = new Set(Object.keys(m));
+  }
+  const authorsAll = ()=>allTeachers.filter(t=>isAuthorRole(t)).sort((a,b)=>String(a.name||a.email).localeCompare(String(b.name||b.email)));
   let current = null;
   const draw = ()=>{
     const inclDrafts = document.getElementById("rd-incl-drafts")?.checked ?? true, rebalance = document.getElementById("rd-rebalance")?.checked ?? true;
-    const qs = scope(inclDrafts, rebalance);
-    current = planReviewDistribution(qs, reviewers);
-    const name = e=>allTeachers.find(t=>t.email===e)?.name || e;
+    const catMode = rdMode==="category";
+    const inScope = catMode ? (q=>notLocked(q) && (q.level||[]).some(l=>rdCats.has(l))) : null;
+    const scopeAll = catMode ? questions.filter(inScope) : activeAssignmentQuestions().filter(notLocked);
+    if(catMode && !rdPeople){
+      // Default reviewers: everyone who wrote questions in these categories, else every teacher.
+      const writers = new Set(scopeAll.map(q=>q.authorEmail));
+      const w = authorsAll().filter(t=>writers.has(t.email));
+      rdPeople = new Set((w.length>=2 ? w : authorsAll()).map(t=>t.email));
+    }
+    const reviewers = catMode ? authorsAll().filter(t=>rdPeople.has(t.email)) : eligibleReviewerCandidates(null, null);
+    const qs = scopeAll.filter(q=>(inclDrafts || q.status==="in_review") &&
+      (!q.peerReview || (rebalance && q.peerReview.outcome==="pending" && !q.peerReview.submittedAt) || (catMode && q.peerReview && !reviewers.some(r=>r.email===q.peerReview.reviewerEmail) && !q.peerReview.submittedAt)));
+    // Who reviews what right now, in this scope.
+    const now = {}; let unassigned = 0;
+    scopeAll.forEach(q=>{ const pr = q.peerReview; if(!pr){ if(q.status==="in_review") unassigned++; return; } const r = now[pr.reviewerEmail] = now[pr.reviewerEmail] || {pending:0, done:0}; if(pr.submittedAt) r.done++; else r.pending++; });
+    const start = {}; reviewers.forEach(r=>{ start[r.email] = now[r.email]?.done || 0; });
+    // Pending reviews that are NOT being re-planned also stay where they are.
+    const planIds = new Set(qs.map(q=>q.id));
+    scopeAll.forEach(q=>{ const pr = q.peerReview; if(pr && !pr.submittedAt && !planIds.has(q.id) && start[pr.reviewerEmail]!=null) start[pr.reviewerEmail]++; });
+    current = planReviewDistribution(qs, reviewers, start);
     const authors = Array.from(new Set(qs.map(q=>q.authorEmail)));
+    const cc = catCounts();
+    const peopleNow = Object.keys(now).sort((a,b)=>name(a).localeCompare(name(b)));
     root.innerHTML = `<div class="overlay" id="ov"><div class="drawer wide">
-      <div class="drawer-head"><h2 style="margin:0;">Distribute reviews — active round</h2><button class="btn ghost small" id="rdist-close">Close</button></div>
-      <p class="hint">Only questions from each teacher's active assignment, not locked and not reviewed yet. Nobody reviews their own question; loads are kept equal; past rounds are ignored.</p>
+      <div class="drawer-head"><h2 style="margin:0;">Distribute reviews</h2><button class="btn ghost small" id="rdist-close">Close</button></div>
+      <div class="cd-chips" style="margin-bottom:8px;"><button class="${!catMode?"active":""}" data-rd-mode="round">Active assignment round</button><button class="${catMode?"active":""}" data-rd-mode="category">By category (with or without an assignment)</button></div>
+      ${catMode ? `
+        <div class="field"><label>Categories</label><div style="display:flex; gap:10px; flex-wrap:wrap;">${LEVELS.filter(l=>cc[l]).map(l=>`<label style="display:flex; gap:4px; align-items:center; font-weight:400; font-size:13px;"><input type="checkbox" data-rd-cat="${escapeHtml(l)}" ${rdCats.has(l)?"checked":""} /> ${escapeHtml(l)} <span class="hint">(${cc[l]})</span></label>`).join("")}</div></div>
+        <div class="field"><label>Reviewers <span class="hint">(share the reviews evenly; nobody reviews their own question)</span></label><div style="display:flex; gap:10px; flex-wrap:wrap;">${authorsAll().map(t=>`<label style="display:flex; gap:4px; align-items:center; font-weight:400; font-size:13px;"><input type="checkbox" data-rd-person="${escapeHtml(t.email)}" ${rdPeople.has(t.email)?"checked":""} /> ${escapeHtml(t.name||t.email)}</label>`).join("")}</div></div>
+        <div class="cd-card"><div class="cd-card-title">Who reviews these ${scopeAll.length} question(s) now</div>
+          ${peopleNow.length || unassigned ? `<div class="table-wrap"><table class="data cd-table"><thead><tr><th>Reviewer</th><th>To review</th><th>Done</th><th>Total</th></tr></thead><tbody>
+            ${peopleNow.map(e=>`<tr><td>${escapeHtml(name(e))}${rdPeople.has(e)?"":` <span class="hint">(not ticked)</span>`}</td><td class="mono">${now[e].pending}</td><td class="mono">${now[e].done}</td><td class="mono"><b>${now[e].pending+now[e].done}</b></td></tr>`).join("")}
+            ${unassigned ? `<tr><td><i>In review, no reviewer</i></td><td class="mono">${unassigned}</td><td></td><td class="mono">${unassigned}</td></tr>` : ""}
+          </tbody></table></div>` : `<p class="hint">No reviews yet.</p>`}
+          <details class="records-details" style="margin-top:6px;"><summary class="section-label" style="cursor:pointer; display:inline-block;">Question by question</summary>
+            <div class="table-wrap"><table class="data cd-table"><thead><tr><th>Question</th><th>Category</th><th>Author</th><th>Status</th><th>Reviewer</th></tr></thead><tbody>
+            ${scopeAll.slice().sort((a,b)=>name(a.authorEmail).localeCompare(name(b.authorEmail))).map(q=>`<tr data-rd-q="${escapeHtml(q.id)}" style="cursor:pointer;"><td>${escapeHtml(String(q.titleEn||q.promptEn||"").slice(0,60))}</td><td>${escapeHtml((q.level||[]).join(", "))}</td><td>${escapeHtml(name(q.authorEmail))}</td><td>${escapeHtml(questionStatusInfo(q).l)}</td><td>${q.peerReview ? `${escapeHtml(name(q.peerReview.reviewerEmail))}${q.peerReview.submittedAt?" ✓":""}` : `<span class="hint">—</span>`}</td></tr>`).join("")}
+            </tbody></table></div></details>
+        </div>` : `<p class="hint">Only questions from each teacher's active assignment, not locked and not reviewed yet. Nobody reviews their own question; loads are kept equal; past rounds are ignored.</p>`}
       <label style="display:flex; gap:6px; align-items:center; font-weight:400;"><input type="checkbox" id="rd-incl-drafts" ${inclDrafts?"checked":""} /> Include drafts (they move to In Review)</label>
       <label style="display:flex; gap:6px; align-items:center; font-weight:400;"><input type="checkbox" id="rd-rebalance" ${rebalance?"checked":""} /> Re-balance questions that already have a reviewer but haven't been reviewed yet</label>
       <div class="cd-kpis" style="margin-top:8px;">${cdKpi(qs.length,"Questions to assign")}${cdKpi(reviewers.length,"Reviewers")}${cdKpi(current.skipped.length,"No possible reviewer",current.skipped.length?"warn":"")}</div>
-      ${reviewers.length<2 ? `<div class="callout warn">At least two teachers with an active assignment are needed.</div>` : `
-      <div class="table-wrap"><table class="data cd-table"><thead><tr><th>Reviewer</th><th>Total</th>${authors.map(a=>`<th>from ${escapeHtml(name(a))}</th>`).join("")}</tr></thead><tbody>
-        ${reviewers.map(r=>`<tr><td><b>${escapeHtml(r.name||r.email)}</b></td><td class="mono"><b>${current.count[r.email]}</b></td>${authors.map(a=>`<td class="mono">${a===r.email?"—":(current.pair[r.email+"|"+a]||0)}</td>`).join("")}</tr>`).join("")}
+      ${reviewers.length<2 ? `<div class="callout warn">${catMode?"Tick at least two reviewers.":"At least two teachers with an active assignment are needed."}</div>` : `
+      <div class="table-wrap"><table class="data cd-table"><thead><tr><th>Reviewer</th>${catMode?`<th>Already has</th><th>Gets now</th>`:""}<th>Total after</th>${authors.map(a=>`<th>from ${escapeHtml(name(a))}</th>`).join("")}</tr></thead><tbody>
+        ${reviewers.map(r=>`<tr><td><b>${escapeHtml(r.name||r.email)}</b></td>${catMode?`<td class="mono">${start[r.email]||0}</td><td class="mono">${current.added[r.email]||0}</td>`:""}<td class="mono"><b>${current.count[r.email]}</b></td>${authors.map(a=>`<td class="mono">${a===r.email?"—":(current.pair[r.email+"|"+a]||0)}</td>`).join("")}</tr>`).join("")}
       </tbody></table></div>`}
       <div style="display:flex; gap:8px; margin-top:12px;"><button class="btn" id="rdist-reroll">↻ Shuffle again</button><span style="flex:1;"></span><button class="btn primary" id="rdist-go" ${current.plan.length && reviewers.length>=2?"":"disabled"}>Assign ${current.plan.length} review(s)</button></div>
     </div></div>`;
     document.getElementById("rdist-close").addEventListener("click", closeModal);
+    root.querySelectorAll("[data-rd-mode]").forEach(b=>b.addEventListener("click", ()=>{ rdMode = b.dataset.rdMode; draw(); }));
+    root.querySelectorAll("[data-rd-cat]").forEach(x=>x.addEventListener("change", ()=>{ x.checked ? rdCats.add(x.dataset.rdCat) : rdCats.delete(x.dataset.rdCat); rdPeople = null; draw(); }));
+    root.querySelectorAll("[data-rd-person]").forEach(x=>x.addEventListener("change", ()=>{ x.checked ? rdPeople.add(x.dataset.rdPerson) : rdPeople.delete(x.dataset.rdPerson); draw(); }));
+    root.querySelectorAll("[data-rd-q]").forEach(tr=>tr.addEventListener("click", ()=>{ closeModal(); openQuestion(tr.dataset.rdQ); }));
     document.getElementById("rd-incl-drafts").addEventListener("change", draw);
     document.getElementById("rd-rebalance").addEventListener("change", draw);
     document.getElementById("rdist-reroll").addEventListener("click", draw);
     document.getElementById("rdist-go").addEventListener("click", async e=>{
       const btn = e.target; btn.disabled = true; btn.textContent = "Assigning…";
       try{
-        const now = new Date().toISOString();
+        const t = new Date().toISOString();
         for(let i=0;i<current.plan.length;i+=400){
           const batch = writeBatch(db);
-          current.plan.slice(i,i+400).forEach(({q, reviewer})=>batch.update(doc(db,"questions",q.id), {peerReview:freshPeerReview(reviewer), ...(q.status==="draft"?{status:"in_review"}:{}), updatedAt:now}));
+          current.plan.slice(i,i+400).forEach(({q, reviewer})=>batch.update(doc(db,"questions",q.id), {peerReview:freshPeerReview(reviewer), ...(q.status==="draft"?{status:"in_review"}:{}), updatedAt:t}));
           await batch.commit();
         }
-        logActivity("reviews_distributed", `Distributed ${current.plan.length} reviews across ${reviewers.length} teachers (active round)`, null);
+        logActivity("reviews_distributed", `Distributed ${current.plan.length} reviews across ${reviewers.length} teachers (${catMode ? [...rdCats].join(", ") : "active round"})`, null);
         toast(`${current.plan.length} reviews assigned`); closeModal();
       }catch(err){ console.error(err); toast("Couldn't assign ("+(err.code||err.message)+")"); btn.disabled = false; btn.textContent = "Assign"; }
     });
