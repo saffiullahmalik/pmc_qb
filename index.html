@@ -6595,6 +6595,7 @@ function renderContests(){
           <td>${c.quilgoComplete ? `<span class="pill status-uploaded">Complete</span>` : (isAdminUser?`<button class="btn small" data-mark-complete="${c.id}" ${pending>0?`disabled title="${pending} question${pending===1?"":"s"} still pending upload"`:""}>Mark complete</button>`:`<span class="hint">Pending</span>`)}</td>
           <td style="white-space:nowrap;">
             <button class="btn small" data-edit-contest="${c.id}">Edit</button>
+            ${canManageContests ? `<button class="btn small" data-paper-qs="${c.id}" title="Remove, replace or add questions on this paper">✎ Questions</button>` : ""}
             <button class="btn small" data-sections-contest="${c.id}" title="Split this paper into sections">§ Sections</button>
             <button class="btn small" data-print="${c.id}">Print / Export PDF</button>${isAdminUser ? `<button class="btn small" data-format-review="${c.id}" title="Check every question as it prints and fix columns, picture and text size">✎ Format review</button>` : ""}
             ${canManageContests ? `<button class="btn small" data-copy-contest="${c.id}" title="Use this same paper for another category (e.g. PMC-6 → VSS Sem 0) as a separate contest">⧉ Copy to category</button>` : ""}
@@ -6689,6 +6690,7 @@ function renderContests(){
     if(c) openContestForm(c);
   }));
   main.querySelectorAll("[data-print]").forEach(b=>b.addEventListener("click", ()=>renderPrintView(b.dataset.print)));
+  main.querySelectorAll("[data-paper-qs]").forEach(b=>b.addEventListener("click", ()=>openPaperQuestions(b.dataset.paperQs)));
   main.querySelectorAll("[data-format-review]").forEach(b=>b.addEventListener("click", ()=>openFormatReview(b.dataset.formatReview)));
   main.querySelectorAll("[data-mark-complete]").forEach(b=>b.addEventListener("click", async ()=>{
     try{
@@ -10454,7 +10456,7 @@ function renderRoundPapersHtml(group){
     const n = studs.filter(s=>s.category===cat).length;
     const ps = cdPapers(group, cat).filter(c=>!isContestArchived(c));
     const paperCell = ps.length ? ps.map(c=>`<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:2px 0;"><span>${escapeHtml(paperDisplayName(c))}</span><span class="hint">${(c.questionIds||[]).length} Q</span>
-        ${isContestPhysical(c) ? `<span class="pill status-uploaded">🏫 Held on paper</span>${canManageContests?`<button class="btn small" data-rp-sheets="${escapeHtml(c.id)}">🖨 Sheets</button>`:""}` : `<span class="pill" style="background:var(--gold-soft); color:var(--gold);">Not marked as held on paper</span>${canManageContests?`<button class="btn small" data-rp-phys="${escapeHtml(c.id)}">🏫 Mark held on paper</button>`:""}`}${c.test?`<span class="pill" style="background:var(--red-soft); color:var(--red);">TEST</span>`:""}${isAdminUser?`<button class="btn small" data-rp-format="${escapeHtml(c.id)}">✎ Format</button><button class="btn small ghost" style="color:var(--red);" data-rp-del="${escapeHtml(c.id)}">🗑 Delete</button>`:""}</div>`).join("")
+        ${isContestPhysical(c) ? `<span class="pill status-uploaded">🏫 Held on paper</span>${canManageContests?`<button class="btn small" data-rp-sheets="${escapeHtml(c.id)}">🖨 Sheets</button>`:""}` : `<span class="pill" style="background:var(--gold-soft); color:var(--gold);">Not marked as held on paper</span>${canManageContests?`<button class="btn small" data-rp-phys="${escapeHtml(c.id)}">🏫 Mark held on paper</button>`:""}`}${c.test?`<span class="pill" style="background:var(--red-soft); color:var(--red);">TEST</span>`:""}${canManageContests?`<button class="btn small" data-rp-qs="${escapeHtml(c.id)}">✎ Questions</button>`:""}${isAdminUser?`<button class="btn small" data-rp-format="${escapeHtml(c.id)}">✎ Format</button><button class="btn small ghost" style="color:var(--red);" data-rp-del="${escapeHtml(c.id)}">🗑 Delete</button>`:""}</div>`).join("")
       : `<span style="color:var(--red);">⚠ No paper yet</span> ${canManageContests ? `<button class="btn small primary" data-rp-build="${escapeHtml(cat)}">⚡ Build the ${escapeHtml(cat)} paper</button>` : `<span class="hint">— build or copy one in the Contests tab, named "${escapeHtml(group)} — ${escapeHtml(cat)}"</span>`}`;
     return `<tr><td><b>${escapeHtml(cat)}</b></td><td class="mono">${n}</td><td>${paperCell}</td></tr>`;
   }).join("");
@@ -10484,6 +10486,7 @@ function renderRoundStudentTable(){
   box.querySelectorAll("[data-rp-sheets]").forEach(b=>b.addEventListener("click", ()=>openSheetPrintDialog(contests.find(c=>c.id===b.dataset.rpSheets))));
   box.querySelectorAll("[data-rp-del]").forEach(b=>b.addEventListener("click", ()=>deletePaper(contests.find(c=>c.id===b.dataset.rpDel))));
   box.querySelectorAll("[data-rp-format]").forEach(b=>b.addEventListener("click", ()=>openFormatReview(b.dataset.rpFormat)));
+  box.querySelectorAll("[data-rp-qs]").forEach(b=>b.addEventListener("click", ()=>openPaperQuestions(b.dataset.rpQs)));
   box.querySelectorAll("[data-rp-build]").forEach(b=>b.addEventListener("click", ()=>buildPaperFor(cdGroup, b.dataset.rpBuild)));
   box.querySelectorAll("[data-rp-phys]").forEach(b=>b.addEventListener("click", async ()=>{
     const c = contests.find(x=>x.id===b.dataset.rpPhys); if(!c) return;
@@ -15818,6 +15821,172 @@ async function deletePaper(c){
     toast("Paper deleted");
     if(currentTab==="dashboard") renderDashboardBody();
   }catch(err){ console.error(err); toast("Couldn't delete ("+(err.code||err.message)+")"); }
+}
+/* Change a paper's questions (Dec 2026, real request: "how can I delete
+   and add a new question in a contest" -- e.g. swap out one IQ question
+   whose figure didn't print well). Before, a paper's question list could
+   only be changed by deleting and rebuilding the whole paper. Changes are
+   staged (Remove / Replace / Add) and saved together. A replacement takes
+   the old question's place; added questions go at the end (sections still
+   group them by rule). Papers with the same questions in the same round
+   (e.g. PMC-7 and VSS Sem 0 sharing one paper) can be changed together.
+   A session-built paper can remove and replace (its session's placement is
+   updated too) but not add, since the session decides how many it holds.
+   usedIn tags follow; upload marks of removed questions are cleared. */
+function paperTwins(c){
+  const key = [...(c.questionIds||[])].sort().join(",");
+  return contests.filter(x=>x.id!==c.id && !isContestArchived(x) && paperRoundGroup(x)===paperRoundGroup(c) && [...(x.questionIds||[])].sort().join(",")===key && key);
+}
+function qSnippet(q, n){ return String(q?.promptEn || q?.titleEn || "").replace(/\$+|\\[a-z]+|[*_]{1,2}/gi," ").replace(/\s+/g," ").trim().slice(0, n||160); }
+function qKindLabel(q){ return q?.qType==="iq_puzzle" ? "IQ" : isMcq(q) ? "MCQ" : answerTypeLabel(q); }
+async function openPaperQuestions(contestId){
+  const c = contests.find(x=>x.id===contestId);
+  if(!c){ toast("Paper not found"); return; }
+  if(!canManageContests){ toast("Only admins and contest managers change a paper's questions"); return; }
+  const root = document.getElementById("modal-root");
+  root.innerHTML = `<div class="overlay" id="pq-ov"><div class="drawer wide" style="width:min(980px,96vw);">${loadingState("Loading…")}</div></div>`;
+  let subs = 0;
+  try{ subs = (await getDocs(query(collection(db,"examSubmissions"), where("contestId","==",c.id)))).size; }catch(err){ console.warn(err); }
+  const session = c.sessionId ? contestSessions.find(x=>x.id===c.sessionId) : null;
+  const twins = paperTwins(c);
+  const st = {ids:[...(c.questionIds||[])], replaced:new Map(), removed:new Set(), added:[], applyTwins:true, pick:null};
+  const qOf = id=>questions.find(q=>q.id===id);
+  const uploaded = c.uploadStatus || {};
+  const draw = ()=>{
+    const order = orderedQuestionIds({...c, questionIds: st.ids});
+    const changes = st.replaced.size + st.removed.size + st.added.length;
+    const rows = order.map((id, i)=>{
+      const q = qOf(id), si = q ? questionStatusInfo(q) : null;
+      const isNew = st.added.includes(id) || [...st.replaced.values()].includes(id);
+      return `<tr ${isNew?'style="background:var(--accent-soft,#e6f4f1);"':""}>
+        <td class="mono">${i+1}</td>
+        <td>${q?`<span class="pill">${escapeHtml(qKindLabel(q))}</span>`:""}</td>
+        <td>${q ? `<b>${escapeHtml(q.titleEn||"Untitled")}</b>${isNew?' <span class="pill status-uploaded">new</span>':""}<div class="hint">${escapeHtml(qSnippet(q))}</div>` : `<span class="hint">Question ${escapeHtml(id)} no longer exists</span>`}</td>
+        <td>${q ? `${escapeHtml(q.unit||"")}<div class="hint">${escapeHtml(DIFFS.find(d=>d.v===q.difficulty)?.l||q.difficulty||"")}</div>` : ""}</td>
+        <td>${si?`<span class="pill status-${si.v}">${escapeHtml(si.l)}</span>`:""}${uploaded[id]?'<div class="hint">uploaded</div>':""}</td>
+        <td style="white-space:nowrap;"><button class="btn small" data-pq-rep="${escapeHtml(id)}">↔ Replace</button> <button class="btn small ghost" style="color:var(--red);" data-pq-rm="${escapeHtml(id)}">✕ Remove</button></td>
+      </tr>`; }).join("");
+    root.querySelector(".drawer").innerHTML = `
+      <div class="drawer-head"><h2 style="margin:0; font-size:16px;">✎ Questions — ${escapeHtml(paperDisplayName(c))}</h2><button class="btn small ghost" id="pq-close">Close</button></div>
+      <div style="padding:12px 18px;">
+        ${subs ? `<div class="callout warn"><b>${subs} result(s) are already entered on this paper.</b> Those students answered the old questions — changing questions now makes their marks wrong for the changed ones. Only do this before the exam.</div>` : ""}
+        ${Object.keys(uploaded).length ? `<div class="callout warn">Some questions are already marked uploaded to Quilgo. Changing the paper renumbers it; the copy in Quilgo is not changed.</div>` : ""}
+        ${isContestPhysical(c) ? `<div class="callout">Held on paper: after changing questions, print the question paper and the response sheets again (the bubble sheet follows the paper).</div>` : ""}
+        ${session ? `<div class="callout">Built by session “${escapeHtml(session.name)}”: you can remove or replace questions here (the session is updated too), but not add — the session decides how many questions a paper has. A removed question's place is filled again by “Add more now”.</div>` : ""}
+        ${twins.length ? `<label class="pk-opt"><input type="checkbox" id="pq-twins" ${st.applyTwins?"checked":""}/> Also change <b>${twins.map(t=>escapeHtml(t.contestLevel||paperDisplayName(t))).join(", ")}</b> — same paper in this round</label>` : ""}
+        <div class="table-wrap"><table class="data cd-table"><thead><tr><th>#</th><th>Type</th><th>Question</th><th>Chapter</th><th>Status</th><th></th></tr></thead><tbody>${rows || `<tr><td colspan="6" class="hint">No questions.</td></tr>`}</tbody></table></div>
+        <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; align-items:center;">
+          ${session ? "" : `<button class="btn" id="pq-add">+ Add question</button>`}
+          <span class="hint">${st.ids.length} question(s)${changes?` · <b>${changes} change(s) not saved yet</b>`:""}</span>
+          <span style="flex:1;"></span>
+          <button class="btn ghost" id="pq-reset" ${changes?"":"disabled"}>Undo changes</button>
+          <button class="btn primary" id="pq-save" ${changes?"":"disabled"}>Save changes</button>
+        </div>
+        <p class="hint" style="margin-top:8px;">Need a new IQ question? Make one with ⚡ IQ generator on the Question Bank tab, then come back and pick it (tick “Show drafts and unreviewed too” if it isn't reviewed yet).</p>
+      </div>`;
+    root.querySelector("#pq-close").addEventListener("click", ()=>{ if(changes && !confirm("Close without saving your changes?")) return; closeModal(); });
+    root.querySelector("#pq-twins")?.addEventListener("change", e=>{ st.applyTwins = e.target.checked; });
+    root.querySelector("#pq-reset").addEventListener("click", ()=>{ st.ids = [...(c.questionIds||[])]; st.replaced.clear(); st.removed.clear(); st.added = []; draw(); });
+    root.querySelector("#pq-add")?.addEventListener("click", ()=>pick(null));
+    root.querySelectorAll("[data-pq-rep]").forEach(b=>b.addEventListener("click", ()=>pick(b.dataset.pqRep)));
+    root.querySelectorAll("[data-pq-rm]").forEach(b=>b.addEventListener("click", ()=>{
+      const id = b.dataset.pqRm;
+      st.ids = st.ids.filter(x=>x!==id);
+      const ai = st.added.indexOf(id);
+      if(ai>=0) st.added.splice(ai,1);
+      else { const orig = [...st.replaced.entries()].find(([,v])=>v===id)?.[0]; if(orig){ st.replaced.delete(orig); st.removed.add(orig); } else st.removed.add(id); }
+      draw();
+    }));
+    root.querySelector("#pq-save").addEventListener("click", save);
+  };
+  // Picker: contest-ready questions of this category, not already on the paper.
+  const pick = (replaceId)=>{
+    const old = replaceId ? qOf(replaceId) : null;
+    const f = {q:"", kind: old ? (old.qType==="iq_puzzle"?"iq":isMcq(old)?"mcq":"typed") : "", all:false, cat:true, unused:true};
+    const ready = q=>q.status==="finalized"||q.status==="uploaded"||(q.status==="in_review"&&q.peerReview?.outcome==="agree");
+    const list = ()=>questions.filter(q=>!st.ids.includes(q.id)
+      && (f.all || ready(q))
+      && (!f.cat || (q.level||[]).includes(c.contestLevel))
+      && (!f.unused || !(q.usedIn||[]).length)
+      && (!f.kind || (f.kind==="iq" ? q.qType==="iq_puzzle" : q.qType!=="iq_puzzle" && (f.kind==="mcq" ? isMcq(q) : !isMcq(q))))
+      && (!f.q || `${q.titleEn||""} ${q.promptEn||""} ${q.unit||""} ${q.authorName||""}`.toLowerCase().includes(f.q.toLowerCase())));
+    const ov = document.createElement("div");
+    ov.className = "overlay"; ov.style.zIndex = "205";
+    const close = ()=>ov.remove();
+    const body = ()=>{ const L = list();
+      return L.slice(0,150).map(q=>{ const si = questionStatusInfo(q); return `<div class="pq-pick" style="display:flex; gap:10px; padding:8px; border-bottom:1px solid var(--border); align-items:flex-start;">
+        ${q.graphicImage?`<img src="${q.graphicImage}" alt="" style="width:90px; max-height:70px; object-fit:contain; border:1px solid var(--border); border-radius:4px; background:#fff;"/>`:""}
+        <div style="flex:1; min-width:0;"><b>${escapeHtml(q.titleEn||"Untitled")}</b> <span class="pill">${escapeHtml(qKindLabel(q))}</span> <span class="pill status-${si.v}">${escapeHtml(si.l)}</span>
+          <div class="hint">${escapeHtml(q.unit||"")} · ${escapeHtml(DIFFS.find(d=>d.v===q.difficulty)?.l||q.difficulty||"")} · ${escapeHtml((q.level||[]).join(", "))} · ${escapeHtml(q.authorName||"")}${(q.usedIn||[]).length?` · used in ${(q.usedIn||[]).length} paper(s)`:""}</div>
+          <div style="font-size:12.5px;">${escapeHtml(qSnippet(q, 260))}</div></div>
+        <button class="btn small primary" data-pq-choose="${escapeHtml(q.id)}">${replaceId?"Use this":"Add"}</button></div>`; }).join("") + (L.length>150?`<p class="hint" style="padding:8px;">Showing 150 of ${L.length} — search to narrow down.</p>`:"") || `<p class="hint" style="padding:12px;">No questions match. Try “Show drafts and unreviewed too”, untick “Not used in any paper yet”, or another type.</p>`; };
+    ov.innerHTML = `<div class="drawer wide" style="width:min(900px,95vw);">
+      <div class="drawer-head"><h2 style="margin:0; font-size:15px;">${old?`Replace: ${escapeHtml(old.titleEn||"question")}`:`Add a question to ${escapeHtml(paperDisplayName(c))}`}</h2><button class="btn small ghost" data-pq-x>Cancel</button></div>
+      <div style="padding:10px 16px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+        <input type="search" id="pq-q" placeholder="Search title, text, chapter, author" style="flex:1; min-width:200px;" />
+        <select id="pq-kind"><option value="">All types</option><option value="mcq" ${f.kind==="mcq"?"selected":""}>MCQ (not IQ)</option><option value="typed" ${f.kind==="typed"?"selected":""}>Number / expression (not IQ)</option><option value="iq" ${f.kind==="iq"?"selected":""}>IQ</option></select>
+        <label style="font-size:12.5px; font-weight:400;"><input type="checkbox" id="pq-cat" checked/> ${escapeHtml(c.contestLevel||"")} only</label>
+        <label style="font-size:12.5px; font-weight:400;"><input type="checkbox" id="pq-unused" checked/> Not used in any paper yet</label>
+        <label style="font-size:12.5px; font-weight:400;"><input type="checkbox" id="pq-all"/> Show drafts and unreviewed too</label>
+      </div>
+      <div id="pq-list" style="max-height:62vh; overflow:auto; padding:0 16px 12px;">${body()}</div></div>`;
+    document.body.appendChild(ov);
+    const refresh = ()=>{ ov.querySelector("#pq-list").innerHTML = body(); wire(); };
+    const wire = ()=>ov.querySelectorAll("[data-pq-choose]").forEach(b=>b.addEventListener("click", ()=>{
+      const nid = b.dataset.pqChoose;
+      if(replaceId){
+        st.ids = st.ids.map(x=>x===replaceId ? nid : x);
+        const ai = st.added.indexOf(replaceId);
+        if(ai>=0) st.added[ai] = nid;
+        else { const orig = [...st.replaced.entries()].find(([,v])=>v===replaceId)?.[0] || replaceId; if(orig===nid) st.replaced.delete(orig); else st.replaced.set(orig, nid); }
+      } else { st.ids.push(nid); st.added.push(nid); }
+      close(); draw();
+    }));
+    ov.querySelector("[data-pq-x]").addEventListener("click", close);
+    ov.querySelector("#pq-q").addEventListener("input", e=>{ f.q = e.target.value; refresh(); });
+    ov.querySelector("#pq-kind").addEventListener("change", e=>{ f.kind = e.target.value; refresh(); });
+    ov.querySelector("#pq-cat").addEventListener("change", e=>{ f.cat = e.target.checked; refresh(); });
+    ov.querySelector("#pq-unused").addEventListener("change", e=>{ f.unused = e.target.checked; refresh(); });
+    ov.querySelector("#pq-all").addEventListener("change", e=>{ f.all = e.target.checked; refresh(); });
+    wire(); ov.querySelector("#pq-q").focus();
+  };
+  const save = async ()=>{
+    const targets = [c, ...(st.applyTwins ? twins : [])];
+    const desc = [st.replaced.size?`${st.replaced.size} replaced`:"", st.removed.size?`${st.removed.size} removed`:"", st.added.length?`${st.added.length} added`:""].filter(Boolean).join(", ");
+    if(subs && !(await confirmDialog(`${subs} result(s) are already entered on this paper. Change its questions anyway (${desc})?`, {danger:true}))) return;
+    const btn = root.querySelector("#pq-save"); btn.disabled = true; btn.textContent = "Saving…";
+    const now = new Date().toISOString();
+    try{
+      const gone = new Set([...st.removed, ...st.replaced.keys()]);
+      for(const t of targets){
+        let ids = (t.questionIds||[]).map(x=>st.replaced.get(x) || x).filter(x=>!st.removed.has(x));
+        if(!t.sessionId) st.added.forEach(x=>{ if(!ids.includes(x)) ids.push(x); });
+        ids = ids.filter((x,i)=>ids.indexOf(x)===i);
+        const patch = {questionIds: ids, updatedAt: now, updatedBy: currentUser.email};
+        [...gone].forEach(x=>{ if(t.uploadStatus?.[x]) patch[`uploadStatus.${x}`] = deleteField(); });
+        await updateDoc(doc(db,"contests",t.id), patch);
+        if(t.sessionId){
+          const ses = contestSessions.find(x=>x.id===t.sessionId), key = ses && Object.keys(ses.contestIds||{}).find(k=>ses.contestIds[k]===t.id);
+          if(ses && key && ses.placements?.[key]){
+            const pl = JSON.parse(JSON.stringify(ses.placements[key]));
+            Object.values(pl).forEach(byDiff=>Object.keys(byDiff).forEach(d=>{
+              const fix = v=>v==null ? v : (st.replaced.get(v) || (st.removed.has(v) ? null : v));
+              byDiff[d] = Array.isArray(byDiff[d]) ? byDiff[d].map(fix) : fix(byDiff[d]);
+            }));
+            await updateDoc(doc(db,"contestSessions",ses.id), {[`placements.${key}`]: pl});
+          }
+        }
+        // usedIn tags (by paper name): drop where no other paper with that name still has it.
+        const keepTag = qid=>contests.some(x=>x.id!==t.id && x.name===t.name && (x.questionIds||[]).includes(qid));
+        await Promise.all([...gone].filter(x=>!keepTag(x)).map(x=>updateDoc(doc(db,"questions",x), {usedIn: arrayRemove(t.name)}).catch(()=>{})));
+        if(!t.test) await Promise.all([...st.replaced.values(), ...(t.sessionId?[]:st.added)].map(x=>updateDoc(doc(db,"questions",x), {usedIn: arrayUnion(t.name)}).catch(()=>{})));
+      }
+      logActivity("paper_questions_changed", `Changed questions on "${paperDisplayName(c)}"${targets.length>1?` (+${targets.length-1} same paper)`:""}: ${desc}`, c.id);
+      toast(`Saved — ${desc}${targets.length>1?` on ${targets.length} papers`:""}`);
+      closeModal();
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); btn.disabled = false; btn.textContent = "Save changes"; }
+  };
+  draw();
 }
 // Auto-build pre-set for one round and category (from the round's papers card).
 function buildPaperFor(group, cat){
