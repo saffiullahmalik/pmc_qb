@@ -710,6 +710,27 @@
   .pc-centre-main b{ display:block; font-size:24px; font-family:'IBM Plex Mono', monospace; line-height:1.1; }
   .pc-centre-main span{ font-size:12px; color:var(--ink-dim); }
   .pc-centre-main .good b{ color:var(--accent); }
+  .pb{ margin:0 0 10px; }
+  .pb-sum{ display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); gap:6px; margin-bottom:10px; }
+  .pb-k{ border:1px solid var(--border); border-radius:10px; background:var(--surface); padding:7px 9px; min-width:0; }
+  .pb-k b{ display:block; font-size:22px; font-family:'IBM Plex Mono', monospace; line-height:1.1; }
+  .pb-k span{ font-size:11.5px; color:var(--ink-dim); }
+  .pb-k i{ display:block; font-style:normal; font-size:11px; color:var(--ink-dim); }
+  .pb-k.good b{ color:var(--accent); } .pb-k.warn b{ color:var(--gold); } .pb-k.bad b{ color:var(--red); }
+  .pb-k.stay{ background:var(--accent-soft); } .pb-k.direct{ background:var(--surface-2, #f3f1ea); }
+  .pb-day{ margin-bottom:10px; }
+  .pb-day-h{ font-weight:700; font-size:14px; margin:4px 0 6px; } .pb-day-h span{ font-weight:400; font-size:12px; color:var(--ink-dim); margin-left:6px; }
+  .pb-cents{ display:grid; grid-template-columns:repeat(auto-fill, minmax(250px,1fr)); gap:8px; }
+  .pb-cent{ border:1px solid var(--border); border-radius:10px; background:var(--surface); padding:8px 10px; }
+  .pb-cent-h{ display:flex; justify-content:space-between; gap:6px; font-size:13px; margin-bottom:4px; } .pb-cent-h span{ color:var(--ink-dim); } .pb-cent-h span b{ color:var(--accent); }
+  .pb-cent .cd-bar{ display:block; width:100%; margin-bottom:6px; }
+  .pb-nums{ display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:4px; text-align:center; }
+  .pb-nums > div{ border-radius:7px; padding:4px 2px; background:var(--surface-2, #f6f5f0); min-width:0; }
+  .pb-nums b{ display:block; font-size:16px; font-family:'IBM Plex Mono', monospace; }
+  .pb-nums span{ display:block; font-size:10px; color:var(--ink-dim); line-height:1.2; }
+  .pb-nums i{ display:block; font-style:normal; font-size:9.5px; color:var(--ink-dim); }
+  .pb-stay{ background:var(--accent-soft) !important; } .pb-pend b, .pb-notc b{ color:var(--gold); } .pb-decl b{ color:var(--red); }
+  @media (max-width:760px){ .pb-sum{ grid-template-columns:repeat(4, minmax(0,1fr)); } .pb-k b{ font-size:18px; } }
   .pc-stay{ background:var(--accent-soft); }
   .pc-stay .pc-centre-main{ gap:14px; }
   .pc-centre .cd-bar{ display:block; width:100%; }
@@ -9037,8 +9058,8 @@ function renderCoord(){
     ${scoped.length===0 ? emptyState(scope==="all" ? "Nobody is on this round's calling list yet. The contest manager assigns students to coordinators in Contest Dashboard → Pre-contest." : "No students are assigned to you yet. The contest manager will assign them.") : `
     ${scope==="all" ? `<p class="hint" style="margin:0 0 6px;">You can update any student here. When you change a student assigned to someone else, they are told who changed what.</p>
       <div class="cd-filters" style="margin-bottom:6px;"><select id="co-coord"><option value="">All coordinators (${scoped.length})</option>${coords.map(e=>`<option value="${e?escapeHtml(e):"__none__"}" ${(coCoord===(e||"__none__"))?"selected":""}>${escapeHtml(coordName(e))} (${scoped.filter(c=>(c.coordinatorEmail||"")===e).length})</option>`).join("")}</select></div>` : ""}
-    <div class="cd-kpis co-kpis">${cdKpi(K.total, scope==="all"?"Students":"Assigned")}${cdKpi(K.notCalled,"Not called yet",K.notCalled?"warn":"")}${cdKpi(K.msgSent,"Official message sent")}${cdKpi(K.confirmed,"Confirmed","good")}${cdKpi(K.declined,"Not coming",K.declined?"bad":"")}${cdKpi(K.noResponse,"No response",K.noResponse?"warn":"")}${cdKpi(K.acc1+" / "+K.acc2,"Stay 1 day / 2 days")}${cdKpi(K.guests,"Guests")}</div>
-    ${scope==="all" ? `<div class="pc-centres">${pcStayTilesHtml(pool)}</div>
+    ${scope==="all" ? "" : `<div class="cd-kpis co-kpis">${cdKpi(K.total, scope==="all"?"Students":"Assigned")}${cdKpi(K.notCalled,"Not called yet",K.notCalled?"warn":"")}${cdKpi(K.msgSent,"Official message sent")}${cdKpi(K.confirmed,"Confirmed","good")}${cdKpi(K.declined,"Not coming",K.declined?"bad":"")}${cdKpi(K.noResponse,"No response",K.noResponse?"warn":"")}${cdKpi(K.acc1+" / "+K.acc2,"Stay 1 day / 2 days")}${cdKpi(K.guests,"Guests")}</div>`}
+    ${scope==="all" ? `${pcBoardHtml(null, pool)}
       <div style="margin:0 0 8px;"><button class="btn small primary" id="co-xlsx" title="Summary by centre and district, confirmed students, the hotel list and everyone">⬇ Download list (Excel)</button> <span class="hint">${coCenter||coCoord ? "Downloads what is shown (your filters)." : "Downloads every student of the round."}</span></div>
       <details class="records-details co-dash" ${window.innerWidth>900?"open":""}><summary class="section-label" style="cursor:pointer; display:inline-block;">Dashboard — coordinators, days and centres</summary>
       <p class="hint" style="margin:4px 0 8px;">Expected on the day: <b>${K.confirmed} students + ${K.guests} guests = ${K.confirmed+K.guests}</b>${K.guestExceptions?` · ${K.guestExceptions} student(s) with more than one guest (exception)`:""}.</p>
@@ -9101,6 +9122,58 @@ function coordinatorsList(){ return allTeachers.filter(t=>hasRole(t,"event_coord
 // many are enrolled and how many confirmed at each centre"). Enrolled = on the
 // round list at that centre; confirmed / declined / pending from the calling
 // list; expected = confirmed students + their guests.
+/* Pre-contest board (Dec 2026, real request: "day-wise, centre-wise tiles with
+   taking accommodation, coming directly on contest day, pending, not
+   contacted -- well organised in minimum place, easy to understand").
+   One summary row, then one section per test day with a small tile per
+   centre. Each student falls in exactly one of: staying, coming on the day
+   (confirmed), not coming, pending (called, no answer yet), not contacted. */
+function pcSplit(list){
+  const r = {n:list.length, conf:0, stay:0, stayG:0, direct:0, directG:0, pend:0, notc:0, decl:0};
+  list.forEach(c=>{
+    if(c.status==="confirmed"){ r.conf++; const g = guestsOf(c); if(c.accommodation==="1"||c.accommodation==="2"){ r.stay++; r.stayG += g; } else { r.direct++; r.directG += g; } }
+    else if(c.status==="declined") r.decl++;
+    else if(wasContacted(c)) r.pend++;
+    else r.notc++;
+  });
+  return r;
+}
+function pcBoardHtml(roster, contacts){
+  const cOf = x=>x.center||x.testCity||"(no centre)", dOf = x=>x.testDay||"(no day)";
+  const people = roster && roster.length ? roster : contacts;
+  const byF = new Map(contacts.map(c=>[c.formB, c]));
+  // Students on the list with no calling record count as "not contacted".
+  // Day and centre come from the round's student list (the source of truth); status from the calling list.
+  const recs = people.map(s=>{ const c = byF.get(s.formB); return c ? {...c, center: s.center||c.center, testCity: s.testCity||c.testCity, testDay: s.testDay||c.testDay} : {formB:s.formB, center:s.center, testCity:s.testCity, testDay:s.testDay}; });
+  const T = pcSplit(recs);
+  const tile = (n, l, cls, sub)=>`<div class="pb-k ${cls||""}"><b>${n}</b><span>${l}</span>${sub?`<i>${sub}</i>`:""}</div>`;
+  const nums = (r)=>`<div class="pb-nums">
+      <div class="pb-stay"><b>${r.stay}</b><span>🛏 staying</span>${r.stayG?`<i>+${r.stayG} guests</i>`:""}</div>
+      <div class="pb-direct"><b>${r.direct}</b><span>🚌 on the day</span>${r.directG?`<i>+${r.directG} guests</i>`:""}</div>
+      <div class="pb-pend"><b>${r.pend}</b><span>pending</span></div>
+      <div class="pb-notc"><b>${r.notc}</b><span>not contacted</span></div>
+      <div class="pb-decl"><b>${r.decl}</b><span>not coming</span></div>
+    </div>`;
+  const days = Array.from(new Set(recs.map(dOf))).sort((a,b)=>(a==="(no day)")-(b==="(no day)") || a.localeCompare(b));
+  return `<div class="pb">
+    <div class="pb-sum">
+      ${tile(T.n, "enrolled")}
+      ${tile(T.conf, "confirmed", "good", T.n?Math.round(T.conf/T.n*100)+"%":"")}
+      ${tile(T.stay, "🛏 staying", "stay", `${T.stay+T.stayG} people`)}
+      ${tile(T.direct, "🚌 on the day", "direct", T.directG?`+${T.directG} guests`:"")}
+      ${tile(T.pend, "pending", T.pend?"warn":"")}
+      ${tile(T.notc, "not contacted", T.notc?"warn":"")}
+      ${tile(T.decl, "not coming", T.decl?"bad":"")}
+    </div>
+    ${days.map(d=>{
+      const dl = recs.filter(c=>dOf(c)===d), D = pcSplit(dl);
+      const cents = Array.from(new Set(dl.map(cOf))).sort();
+      return `<div class="pb-day"><div class="pb-day-h">📅 ${escapeHtml(d)} <span>${D.n} student${D.n===1?"":"s"} · ${D.conf} confirmed · expected ${D.conf+D.stayG+D.directG} people</span></div>
+        <div class="pb-cents">${cents.map(ce=>{ const cl = dl.filter(c=>cOf(c)===ce), C = pcSplit(cl), pct = C.n ? Math.round(C.conf/C.n*100) : 0;
+          return `<div class="pb-cent"><div class="pb-cent-h"><b>📍 ${escapeHtml(ce)}</b><span><b>${C.conf}</b> / ${C.n} confirmed</span></div><div class="cd-bar"><span style="width:${pct}%"></span></div>${nums(C)}</div>`; }).join("")}</div></div>`;
+    }).join("")}
+  </div>`;
+}
 function pcCentreTilesHtml(roster, contacts){
   const cOf = x=>x.center||x.testCity||"(no centre)";
   const cents = Array.from(new Set([...roster.map(cOf), ...contacts.map(cOf)])).sort();
@@ -9160,21 +9233,8 @@ function renderDashPrecontest(body){
   const coordRow = (email, arr)=>{ const k = contactCounts(arr), pct = k.total ? Math.round(k.contacted/k.total*100) : 0;
     return `<tr><td>${escapeHtml(coordName(email))}</td><td class="mono">${k.total}</td><td class="mono">${k.contacted}</td><td><div class="cd-bar"><span style="width:${pct}%"></span></div><span class="hint mono">${pct}%</span></td><td class="mono">${k.confirmed}</td><td class="mono">${k.declined}</td><td class="mono">${k.noResponse}</td><td class="mono ${k.notCalled?"cd-warn":""}">${k.notCalled}</td><td class="mono">${k.calls}</td><td class="mono">${k.callsToday}</td><td class="mono hint">${k.last?fmtDate(k.last):"—"}</td></tr>`; };
   body.innerHTML = `
-    <div class="cd-kpis">
-      ${cdKpi(roster.length, "On the student list")}
-      ${cdKpi(K.contacted, "Contacted")}
-      ${cdKpi(K.confirmed, "Confirmed", "good")}
-      ${cdKpi(K.declined, "Declined", K.declined?"bad":"")}
-      ${cdKpi(K.pending, "Pending", K.pending?"warn":"")}
-      ${cdKpi(K.acc1, "Stay 1 day")}
-      ${cdKpi(K.acc2, "Stay 2 days")}
-      ${cdKpi(K.guests, "Guests")}
-      ${cdKpi(K.msgSent, "Official message sent")}
-      ${unassigned ? cdKpi(unassigned, "Not assigned to a coordinator", "warn") : ""}
-    </div>
-    ${pcCentreTilesHtml(roster, contacts)}
-    <p class="hint" style="margin:0 0 8px;">Pending = not yet confirmed or declined (${K.noResponse} no response, ${K.notCalled} not called yet). Accommodation and guests count confirmed students only${K.accAsk?`; ${K.accAsk} confirmed student(s) not yet asked about accommodation`:""}. Expected on the day: <b>${K.confirmed} students + ${K.guests} guests = ${K.confirmed+K.guests}</b>.</p>
-    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+    ${pcBoardHtml(roster, contacts)}
+    <p class="hint" style="margin:0 0 8px;">Coming on the day = confirmed, not staying overnight. Pending = called but not confirmed or declined yet. Accommodation and guests count confirmed students only.${K.accAsk?` ${K.accAsk} confirmed student(s) not yet asked about accommodation.`:""} Official message sent: ${K.msgSent}.${unassigned?` <b style="color:var(--gold);">${unassigned} student(s) not assigned to a coordinator.</b>`:""}</p>
       <button class="btn small primary" id="pc-assign">👥 Assign to coordinators…</button>
       ${canManageContests ? `<button class="btn small" id="pc-msg" title="The message coordinators send with one tap, and the WhatsApp group links">✉ Official message…</button>` : ""}
       ${contacts.length ? `<button class="btn small" id="pc-refresh" title="Copy the latest phone, test day, centre etc. from the student list to the calling list (calls and statuses are kept)">⟳ Refresh contact details</button>` : ""}
