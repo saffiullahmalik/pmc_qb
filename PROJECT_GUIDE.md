@@ -258,6 +258,6 @@ This whole app is one file, `index.html`, with no build step — anyone with rep
 
 ## Bubble sheet, camera and the centre package (Dec 2026)
 
-- **Bubble sheets** are darker and roomier (bigger bubbles, more space, black outlines, bigger corner squares). Sheets printed before this change must be printed again.
+- **Bubble sheets** are darker and roomier (bigger bubbles, more space, black outlines, corner squares 12 mm, twice a bubble, so a filled bubble is never taken for a corner). Sheets printed before this change must be printed again.
 - **Camera** captures only when the whole sheet is in view; otherwise it tells you to move back or closer.
 - **Centre package** (Contest Dashboard -> 📦 Centre package): choose a centre (and day) and print, sorted by roll number: admit slips (8 per page), exam hall attendance sheets, chair roll-number labels (24 per page) and the QR response sheets with spares.

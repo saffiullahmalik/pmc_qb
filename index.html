@@ -10640,9 +10640,10 @@ async function exportResultsExcel(levels){
    values fill the normal entry grid, uncertain rows are highlighted, and
    the invigilator must still confirm in the review step. The photo itself
    is never uploaded or stored. */
-// Dec 2026: corner squares 9 mm (were 7) so the camera finds the sheet from
-// further away and never mistakes a QR finder square for a corner.
-const RS = {W:190, H:270, marker:9, top:56, bottom:258};
+// Dec 2026: corner squares 12 mm (were 7), twice a bubble's width, with clear
+// paper around them, so a filled bubble or a QR finder square can never pass
+// for a corner, and the camera finds the sheet from further away.
+const RS = {W:190, H:270, marker:12, top:56, bottom:252};
 const RS_MARKER_CENTERS = [
   {x:RS.marker/2, y:RS.marker/2}, {x:RS.W-RS.marker/2, y:RS.marker/2},
   {x:RS.marker/2, y:RS.H-RS.marker/2}, {x:RS.W-RS.marker/2, y:RS.H-RS.marker/2},
@@ -10711,7 +10712,7 @@ function responseSheetLayout(c){
    sits in the header's top-right (RS_QR, in mm), clear of the corner
    squares' checks and of every answer row, so the scanner reads the sheet
    exactly as before and decodes the QR from that one spot. */
-const RS_QR = {x:150, y:10, s:28};
+const RS_QR = {x:144, y:10, s:28};
 // The QR holds 24 DIGITS only -- "9" + a 6-digit code for the paper + the
 // 13-digit Form B (all zeros on a spare sheet) + a 4-digit roll / spare
 // number -- so it fits the smallest QR size (21×21 squares, 25% error
@@ -10800,15 +10801,15 @@ function responseSheetHtml(c, who){
   return `
     <div class="rs-sheet">
       ${RS_MARKER_CENTERS.map(m=>`<div style="${box(m.x-RS.marker/2, m.y-RS.marker/2, RS.marker, RS.marker, "background:#000;")}"></div>`).join("")}
-      <img src="sundarstem_logo.png" alt="SundarSTEM" style="${box(12, 1.5, 13, 13, "object-fit:contain;")}" />
+      <img src="sundarstem_logo.png" alt="SundarSTEM" style="${box(18.5, 1.5, 11, 11, "object-fit:contain;")}" />
       ${who ? sheetPersonalHeader(c, who, box) : `
-      <div style="${box(28, 2, RS.W-56, 9, "text-align:center; font-weight:700; font-size:13pt; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;")}">Response sheet — ${escapeHtml(c.headerText||paperDisplayName(c))}</div>
-      <div style="${box(28, 10, RS.W-56, 5, "text-align:center; font-size:9pt;")}">${escapeHtml(c.contestLevel ? paperShortLabel(c) : "")} · ${paperQuestions(c).length} questions</div>
+      <div style="${box(31, 2, RS.W-62, 9, "text-align:center; font-weight:700; font-size:13pt; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;")}">Response sheet — ${escapeHtml(c.headerText||paperDisplayName(c))}</div>
+      <div style="${box(31, 10, RS.W-62, 5, "text-align:center; font-size:9pt;")}">${escapeHtml(c.contestLevel ? paperShortLabel(c) : "")} · ${paperQuestions(c).length} questions</div>
       <div style="${box(10, 17, 112, 7, "font-size:10pt; border-bottom:0.3mm solid #000;")}">Name:</div>
-      <div style="${box(126, 17, 54, 7, "font-size:10pt; border-bottom:0.3mm solid #000;")}">Roll no:</div>
+      <div style="${box(126, 17, 46, 7, "font-size:10pt; border-bottom:0.3mm solid #000;")}">Roll no:</div>
       <div style="${box(10, 26, 26, 7, "font-size:10pt;")}">Form B:</div>
       ${Array.from({length:13}, (_,k)=>`<div style="${box(30+k*6.5, 25.5, 5.5, 7, "border:0.3mm solid #000;")}"></div>`).join("")}
-      <div style="${box(118, 26, 62, 7, "font-size:10pt; border-bottom:0.3mm solid #000;")}">School:</div>
+      <div style="${box(118, 26, 54, 7, "font-size:10pt; border-bottom:0.3mm solid #000;")}">School:</div>
       <div style="${box(10, 35, RS.W-20, 18, "font-size:8pt; line-height:1.3; border:0.3mm solid #999; border-radius:1.5mm; padding:1mm 2mm; box-sizing:border-box; overflow:hidden;")}">
         <b>How to answer:</b> fill ONE bubble completely with a dark pen or pencil ( ● not ✓ or ✗ ). For number or expression answers, write clearly inside the box. Don't write near the black corner squares, and don't fold the sheet.
         <div dir="rtl" style="font-family:'Noto Nastaliq Urdu',serif; font-size:7pt; line-height:2.1; margin-top:0.5mm;">ہر سوال کا صرف ایک دائرہ گہرے قلم یا پنسل سے مکمل بھریں۔ عدد یا اظہار والا جواب خانے کے اندر صاف لکھیں۔</div>
@@ -10828,22 +10829,22 @@ function sheetPersonalHeader(c, who, box){
   const field = (x, y, w, label, value, big)=>`<div style="${box(x, y, w, 6.5, `font-size:${big?11:9.5}pt; border-bottom:0.3mm solid #000; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:flex; align-items:flex-end; gap:1.5mm;`)}"><span style="font-size:8pt; color:#444;">${label}</span><b>${escapeHtml(value||"")}</b></div>`;
   const paperLine = `${c.contestLevel ? paperShortLabel(c) : ""} · ${paperQuestions(c).length} questions`;
   return `
-    <div style="${box(28, 2, 120, 8, "text-align:center; font-weight:700; font-size:12pt; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;")}">Response sheet — ${escapeHtml(c.headerText||paperDisplayName(c))}</div>
-    <div style="${box(28, 9.5, 120, 5, "text-align:center; font-size:8.5pt;")}">${who.spare ? `<b>SPARE SHEET</b> · ` : ""}${escapeHtml(paperLine)}</div>
+    <div style="${box(31, 2, 111, 8, "text-align:center; font-weight:700; font-size:12pt; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;")}">Response sheet — ${escapeHtml(c.headerText||paperDisplayName(c))}</div>
+    <div style="${box(31, 9.5, 111, 5, "text-align:center; font-size:8.5pt;")}">${who.spare ? `<b>SPARE SHEET</b> · ` : ""}${escapeHtml(paperLine)}</div>
     ${who.spare ? `
-      ${field(10, 16, 137, "Name:", "")}
+      ${field(10, 18, 131, "Name:", "")}
       <div style="${box(10, 25, 20, 7, "font-size:9.5pt;")}">Form B:</div>
       ${Array.from({length:13}, (_,k)=>`<div style="${box(27+k*6.4, 24, 5.6, 7, "border:0.3mm solid #000;")}"></div>`).join("")}
-      ${field(112, 24.5, 35, "Roll no:", "")}
-      ${field(10, 32, 137, "Centre / District:", "")}` : `
-      ${field(10, 15.5, 137, "Name:", s.name, true)}
+      ${field(111, 24.5, 30, "Roll no:", "")}
+      ${field(10, 32, 131, "Centre / District:", "")}` : `
+      ${field(10, 16, 131, "Name:", s.name, true)}
       ${field(10, 23, 46, "Roll no:", s.rollNo!=null ? String(s.rollNo) : "", true)}
-      ${field(58, 23, 89, "Form B:", s.formB)}
+      ${field(58, 23, 83, "Form B:", s.formB)}
       ${field(10, 30.5, 64, s.fatherName ? "Father:" : "District:", s.fatherName || s.district)}
-      ${field(76, 30.5, 71, "Centre:", [s.center, s.testDay].filter(Boolean).join(" · "))}`}
+      ${field(76, 30.5, 65, "Centre:", [s.center, s.testDay].filter(Boolean).join(" · "))}`}
     <div style="${box(RS_QR.x, RS_QR.y, RS_QR.s, RS_QR.s, "")}">${qrSvg(sheetQrText(c, who), RS_QR.s)}</div>
     <div style="${box(RS_QR.x-2, RS_QR.y+RS_QR.s, RS_QR.s+4, 4.5, "text-align:center; font-size:8pt; font-weight:700;")}">${who.spare ? `SPARE ${escapeHtml(String(who.spare))}` : `Roll ${escapeHtml(String(s.rollNo??""))}`}</div>
-    <div style="${box(10, 39, 137, 15.5, "font-size:7.5pt; line-height:1.25; border:0.3mm solid #999; border-radius:1.5mm; padding:0.8mm 2mm; box-sizing:border-box; overflow:hidden;")}">
+    <div style="${box(10, 39, 131, 15.5, "font-size:7.5pt; line-height:1.25; border:0.3mm solid #999; border-radius:1.5mm; padding:0.8mm 2mm; box-sizing:border-box; overflow:hidden;")}">
       <b>How to answer:</b> fill ONE bubble completely with a dark pen or pencil ( ● not ✓ or ✗ ). Write number answers clearly inside the box. Don't write on the QR code or near the black corner squares, and don't fold the sheet.${who.spare ? " <b>Write your Form B and name above.</b>" : " <b>Check this is YOUR name.</b>"}
       <div dir="rtl" style="font-family:'Noto Nastaliq Urdu',serif; font-size:6.5pt; line-height:1.9; margin-top:0.3mm;">ہر سوال کا صرف ایک دائرہ گہرے قلم یا پنسل سے مکمل بھریں۔ کیو آر کوڈ پر کچھ نہ لکھیں۔</div>
     </div>`;
@@ -11370,7 +11371,7 @@ function sheetMarkerCandidates(g, w, h){
       for(let i=0;i<pts.length;i+=2){ const u = pts[i]*c+pts[i+1]*s, v = -pts[i]*s+pts[i+1]*c; if(u<u0)u0=u; if(u>u1)u1=u; if(v<v0)v0=v; if(v>v1)v1=v; }
       fill = Math.max(fill, a/((u1-u0+1)*(v1-v0+1)));
     }
-    if(fill<0.68) continue;
+    if(fill<0.83) continue;
     out.push({x:mx, y:my, area:a, fill});
   }
   return out;
@@ -11405,7 +11406,7 @@ function bestMarkerQuad(cands, w, h){
     const ratios = Q.map((p,i)=>p.area/(s[(i+3)%4]*s[i]*RS.marker*RS.marker/((RS.W-RS.marker)*(RS.H-RS.marker))));
     const rMax = Math.max(...ratios), rMin = Math.min(...ratios);
     const sizeRatio = Math.exp(ratios.reduce((t,v)=>t+Math.log(v),0)/4);
-    if(sizeRatio<0.2 || sizeRatio>5) continue;
+    if(sizeRatio<0.35 || sizeRatio>2.8) continue;
     const meanA = areas.reduce((t,v)=>t+v,0)/4;
     const meanFill = P.reduce((t,p)=>t+p.fill,0)/4;
     // The real corner squares enclose everything else on the sheet (filled
