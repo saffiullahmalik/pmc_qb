@@ -4560,13 +4560,26 @@ async function downloadQuestionImage(q, config={includeQuestion:true, includeOpt
 // JSZip is loaded only the first time someone downloads a whole paper as a
 // ZIP, not on every page load (most sessions never need it).
 let jszipLoading = null;
+// JSZip writes file times in UTC, and unzip tools show them as local time,
+// so in Pakistan every file looked 5 hours old. Store local clock time.
+function zipLocalTimes(JSZip){
+  if(!JSZip || JSZip.prototype.__localTimes) return JSZip;
+  const orig = JSZip.prototype.file;
+  JSZip.prototype.file = function(name, data, o){
+    if(arguments.length<2) return orig.apply(this, arguments);
+    const now = new Date();
+    return orig.call(this, name, data, {date: new Date(now.getTime() - now.getTimezoneOffset()*60000), ...(o||{})});
+  };
+  JSZip.prototype.__localTimes = true;
+  return JSZip;
+}
 function loadJSZip(){
-  if(window.JSZip) return Promise.resolve(window.JSZip);
+  if(window.JSZip) return Promise.resolve(zipLocalTimes(window.JSZip));
   if(!jszipLoading){
     jszipLoading = new Promise((resolve, reject)=>{
       const s = document.createElement("script");
       s.src = "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js";
-      s.onload = ()=>resolve(window.JSZip);
+      s.onload = ()=>resolve(zipLocalTimes(window.JSZip));
       s.onerror = ()=>{ jszipLoading = null; reject(new Error("Couldn't load the ZIP library")); };
       document.head.appendChild(s);
     });
