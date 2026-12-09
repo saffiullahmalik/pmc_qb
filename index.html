@@ -6566,22 +6566,7 @@ function renderContests(){
     catch(err){ toast("Couldn't update contest"); }
   }));
   main.querySelectorAll("[data-delete-session]").forEach(b=>b.addEventListener("click", ()=>confirmAndDeleteSession(b)));
-  main.querySelectorAll("[data-delete-contest]").forEach(b=>b.addEventListener("click", async ()=>{
-    const c = contests.find(x=>x.id===b.dataset.deleteContest);
-    const owner = c?.sessionId ? contestSessions.find(x=>x.id===c.sessionId) : null;
-    if(!(await confirmDialog(`Delete this contest record? This also removes its usage tag from every question that was tagged with it.${owner?` This paper belongs to session "${owner.name}" — to remove the whole session, use Delete in the Sessions table instead.`:""}`, {danger:true}))) return;
-    try{
-      await deleteDoc(doc(db,"contests",b.dataset.deleteContest));
-      // usedIn tags are stored by contest NAME, and two papers can share a
-      // name (e.g. a session rebuilt twice) -- never strip the tag from a
-      // question that another surviving paper with the same name still uses.
-      const keepTag = qid=>contests.some(x=>x.id!==c.id && x.name===c.name && (x.questionIds||[]).includes(qid));
-      if(c) await Promise.all((c.questionIds||[]).filter(qid=>!keepTag(qid)).map(qid=>updateDoc(doc(db,"questions",qid), {usedIn: arrayRemove(c.name)}).catch(()=>{})));
-      logActivity("contest_deleted", `Deleted contest "${c?.name||"—"}"`, b.dataset.deleteContest);
-      toast("Contest deleted");
-    }
-    catch(err){ toast("Couldn't delete contest"); }
-  }));
+  main.querySelectorAll("[data-delete-contest]").forEach(b=>b.addEventListener("click", ()=>deletePaper(contests.find(x=>x.id===b.dataset.deleteContest))));
 }
 
 // Sections editor for a whole session (all its papers) or one paper. Live
@@ -10039,12 +10024,12 @@ function renderRoundPapersHtml(group){
     const n = studs.filter(s=>s.category===cat).length;
     const ps = cdPapers(group, cat).filter(c=>!isContestArchived(c));
     const paperCell = ps.length ? ps.map(c=>`<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:2px 0;"><span>${escapeHtml(paperDisplayName(c))}</span><span class="hint">${(c.questionIds||[]).length} Q</span>
-        ${isContestPhysical(c) ? `<span class="pill status-uploaded">🏫 Held on paper</span>${canManageContests?`<button class="btn small" data-rp-sheets="${escapeHtml(c.id)}">🖨 Sheets</button>`:""}` : `<span class="pill" style="background:var(--gold-soft); color:var(--gold);">Not marked as held on paper</span>${canManageContests?`<button class="btn small" data-rp-phys="${escapeHtml(c.id)}">🏫 Mark held on paper</button>`:""}`}</div>`).join("")
-      : `<span style="color:var(--red);">⚠ No paper yet</span> <span class="hint">— build or copy one in the Contests tab, named "${escapeHtml(group)} — ${escapeHtml(cat)}"</span>`;
+        ${isContestPhysical(c) ? `<span class="pill status-uploaded">🏫 Held on paper</span>${canManageContests?`<button class="btn small" data-rp-sheets="${escapeHtml(c.id)}">🖨 Sheets</button>`:""}` : `<span class="pill" style="background:var(--gold-soft); color:var(--gold);">Not marked as held on paper</span>${canManageContests?`<button class="btn small" data-rp-phys="${escapeHtml(c.id)}">🏫 Mark held on paper</button>`:""}`}${c.test?`<span class="pill" style="background:var(--red-soft); color:var(--red);">TEST</span>`:""}${isAdminUser?`<button class="btn small" data-rp-format="${escapeHtml(c.id)}">✎ Format</button><button class="btn small ghost" style="color:var(--red);" data-rp-del="${escapeHtml(c.id)}">🗑 Delete</button>`:""}</div>`).join("")
+      : `<span style="color:var(--red);">⚠ No paper yet</span> ${canManageContests ? `<button class="btn small primary" data-rp-build="${escapeHtml(cat)}">⚡ Build the ${escapeHtml(cat)} paper</button>` : `<span class="hint">— build or copy one in the Contests tab, named "${escapeHtml(group)} — ${escapeHtml(cat)}"</span>`}`;
     return `<tr><td><b>${escapeHtml(cat)}</b></td><td class="mono">${n}</td><td>${paperCell}</td></tr>`;
   }).join("");
   return `<div class="cd-card"><div class="cd-card-title">Papers of this round</div>
-    <p class="hint" style="margin-top:0;">Each student sits the paper of <b>their category</b>. To give a student another paper, click the student and change the category. To take a student out, click them → “Remove from this round”. Click 🖨 on a student to print just their sheet (e.g. to test scanning).</p>
+    <p class="hint" style="margin-top:0;">Each student sits the paper of <b>their category</b>. A paper belongs to this round when its name starts with “${escapeHtml(group)} —” (e.g. “${escapeHtml(group)} — PMC-4”). To give a student another paper, click the student and change the category. To take a student out, click them → “Remove from this round”. Click 🖨 on a student to print just their sheet.${canManageContests?` <button class="btn small" data-rp-build="">+ Add papers</button>`:""}</p>
     ${cats.length ? `<div class="table-wrap"><table class="data cd-table"><thead><tr><th>Category</th><th>Students</th><th>Paper</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="hint">No categories yet — upload the student list or add the categories to the event.</p>`}
     ${noCat ? `<div class="callout warn" style="margin-top:6px;">${noCat} student(s) have no category, so no paper — click them and choose one.</div>` : ""}</div>`;
 }
@@ -10067,6 +10052,9 @@ function renderRoundStudentTable(){
   box.querySelectorAll("[data-cd-edit]").forEach(tr=>tr.addEventListener("click", ()=>openRoundStudentEditor(cdGroup, tr.dataset.cdEdit)));
   box.querySelectorAll("[data-rs-sheet]").forEach(b=>b.addEventListener("click", e=>{ e.stopPropagation(); const s = (studentsCache||[]).find(x=>x.formB===b.dataset.rsSheet); if(s) printStudentSheet(cdGroup, s); }));
   box.querySelectorAll("[data-rp-sheets]").forEach(b=>b.addEventListener("click", ()=>openSheetPrintDialog(contests.find(c=>c.id===b.dataset.rpSheets))));
+  box.querySelectorAll("[data-rp-del]").forEach(b=>b.addEventListener("click", ()=>deletePaper(contests.find(c=>c.id===b.dataset.rpDel))));
+  box.querySelectorAll("[data-rp-format]").forEach(b=>b.addEventListener("click", ()=>openFormatReview(b.dataset.rpFormat)));
+  box.querySelectorAll("[data-rp-build]").forEach(b=>b.addEventListener("click", ()=>buildPaperFor(cdGroup, b.dataset.rpBuild)));
   box.querySelectorAll("[data-rp-phys]").forEach(b=>b.addEventListener("click", async ()=>{
     const c = contests.find(x=>x.id===b.dataset.rpPhys); if(!c) return;
     b.disabled = true;
@@ -15169,6 +15157,36 @@ async function iqQuestionDoc(p, st){
   };
 }
 
+// Deleting a paper (Dec 2026, real request: "clarity and a clear path to
+// detach / delete a contest from any round"): the paper, every result entered
+// on it and their scanned copies, the IQ questions generated only for it (test
+// papers), and its usage tags on questions. Student lists, calls, the desk and
+// profiles belong to the round, not the paper, so they stay.
+async function deletePaper(c){
+  if(!c){ toast("Paper not found"); return; }
+  if(!isAdminUser){ toast("Only admins delete papers"); return; }
+  let subs = [];
+  try{ subs = (await getDocs(query(collection(db,"examSubmissions"), where("contestId","==",c.id)))).docs.map(d=>d.id); }catch(err){ console.warn(err); }
+  const owner = c.sessionId ? contestSessions.find(x=>x.id===c.sessionId) : null;
+  const genQs = c.test ? questions.filter(q=>q.generator?.test && q.generator?.forContest===c.name) : [];
+  const msg = `Delete the paper "${paperDisplayName(c)}"${subs.length?`, the ${subs.length} result(s) entered on it and their scanned copies`:""}${genQs.length?`, and the ${genQs.length} IQ question(s) generated for it`:""}? The round's student list, calls, desk records and profiles stay. This can't be undone.${owner?` (It belongs to session "${owner.name}" — to remove the whole session, use Delete in the Contests tab's Sessions table.)`:""}`;
+  if(!(await confirmDialog(msg, {danger:true}))) return;
+  try{
+    const refs = [doc(db,"contests",c.id), ...subs.flatMap(id=>[doc(db,"examSubmissions",id), doc(db,"scanProofs",id)]), ...genQs.map(q=>doc(db,"questions",q.id))];
+    for(let i=0;i<refs.length;i+=400){ const b = writeBatch(db); refs.slice(i,i+400).forEach(r=>b.delete(r)); await b.commit(); }
+    // usedIn tags are stored by paper NAME; keep a tag another surviving paper with that name still uses.
+    const keepTag = qid=>contests.some(x=>x.id!==c.id && x.name===c.name && (x.questionIds||[]).includes(qid));
+    await Promise.all((c.questionIds||[]).filter(qid=>!keepTag(qid) && !genQs.some(g=>g.id===qid)).map(qid=>updateDoc(doc(db,"questions",qid), {usedIn: arrayRemove(c.name)}).catch(()=>{})));
+    logActivity("contest_deleted", `Deleted paper "${c.name}"${subs.length?` with ${subs.length} result(s)`:""}`, c.id);
+    toast("Paper deleted");
+    if(currentTab==="dashboard") renderDashboardBody();
+  }catch(err){ console.error(err); toast("Couldn't delete ("+(err.code||err.message)+")"); }
+}
+// Auto-build pre-set for one round and category (from the round's papers card).
+function buildPaperFor(group, cat){
+  abState = {...(abState || abDefaults()), round: group, cats: cat ? [cat] : (abState?.cats || abDefaults().cats), test:false, physical:true};
+  openAutoBuilder();
+}
 function openContestForm(existing){
   const isEdit = !!existing;
   const root = document.getElementById("modal-root");
