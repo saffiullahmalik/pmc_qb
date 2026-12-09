@@ -13770,8 +13770,8 @@ function iqEquationSvg(p){
 // {s} shape, {kg:n} weight block, {txt:"…"} text (for "?"). Shapes are
 // drawn large (52px in a 760px-wide figure) and every panel in a figure gets
 // the same height, sized to the tallest pile.
-const IQ_SCALE = {plateW:180, item:52, rowH:60};
-const iqItemW = it=>it.s ? IQ_SCALE.item+8 : it.kg!=null ? Math.max(62, String(it.kg).length*12+40) : String(it.txt).length*18+18;
+const IQ_SCALE = {plateW:176, item:48, rowH:58};
+const iqItemW = it=>it.s ? IQ_SCALE.item+6 : it.kg!=null ? Math.max(62, String(it.kg).length*12+40) : String(it.txt).length*18+18;
 // Each kind of shape gets its own row(s) on a pan -- "2 pentagons + 2
 // diamonds" stays two tidy rows a child can count, never a mixed pile.
 function iqPlateRows(items){
@@ -13780,7 +13780,7 @@ function iqPlateRows(items){
   items.forEach((it,i)=>{
     const w = iqItemW(it);
     const newKind = row.length && kind(items[row[row.length-1]])!==kind(it) && it.s && items[row[row.length-1]].s;
-    if((rw+w > IQ_SCALE.plateW || newKind) && row.length){ rows.push(row); row = []; rw = 0; }
+    if((rw+w > IQ_SCALE.plateW-10 || newKind) && row.length){ rows.push(row); row = []; rw = 0; }
     row.push(i); rw += w;
   });
   if(row.length) rows.push(row);
@@ -13792,7 +13792,7 @@ function iqScaleSvg(ox, oy, left, right, label, maxRows){
   if(label) g += iqText(ox+12, oy+14, label, 20, "start");
   g += `<polygon points="${cx},${beamY} ${cx+36},${beamY+50} ${cx-36},${beamY+50}" fill="#fff" stroke="#000" stroke-width="3"/>`;
   g += `<line x1="${cx-160}" y1="${beamY}" x2="${cx+160}" y2="${beamY}" stroke="#000" stroke-width="5" stroke-linecap="round"/>`;
-  [[cx-96, left], [cx+96, right]].forEach(([px, items])=>{
+  [[cx-94, left], [cx+94, right]].forEach(([px, items])=>{
     g += `<line x1="${px}" y1="${beamY}" x2="${px}" y2="${plateY}" stroke="#000" stroke-width="3"/>`;
     g += `<line x1="${px-plateW/2+4}" y1="${plateY}" x2="${px+plateW/2-4}" y2="${plateY}" stroke="#000" stroke-width="4" stroke-linecap="round"/>`;
     iqPlateRows(items).forEach((r, ri)=>{
@@ -13826,11 +13826,20 @@ function iqBalanceSvg(p){
   else if(a.kind==="howmany") askPanel = {L:[{s:a.big}], R:[{txt:"? ×"},{s:a.small}], label:""};
   else if(a.kind==="combo") askPanel = {L:a.items.flatMap(([s,k])=>rep(s,k)), R:[{txt:"? kg"}], label:""};
   const cells = [...panels, ...(askPanel?[askPanel]:[])];
-  const maxRows = Math.max(1, ...cells.flatMap(c=>[iqPlateRows(c.L).length, iqPlateRows(c.R).length]));
-  const panelH = 28 + maxRows*IQ_SCALE.rowH + 30 + 50 + 22;
-  let body = "";
-  cells.forEach((c, k)=>{ const ox = (k%2)*panelW, oy = Math.floor(k/2)*panelH+6; body += iqScaleSvg(ox, oy, c.L, c.R, c.label, maxRows); });
-  let h = Math.ceil(cells.length/2)*panelH+12;
+  // Each row of two scales is only as tall as its own tallest pile (not the
+  // tallest on the page), and a dashed line between the two columns keeps
+  // one scale's pile from reading as part of its neighbour's (Dec 2026,
+  // real report: a full pan ran straight into the next scale).
+  const rowsOf = c=>Math.max(1, iqPlateRows(c.L).length, iqPlateRows(c.R).length);
+  let body = "", y = 6;
+  for(let k=0; k<cells.length; k+=2){
+    const pair = cells.slice(k, k+2), maxRows = Math.max(...pair.map(rowsOf));
+    const panelH = 28 + maxRows*IQ_SCALE.rowH + 30 + 50 + 22;
+    pair.forEach((c, j)=>{ body += iqScaleSvg(j*panelW, y, c.L, c.R, c.label, maxRows); });
+    if(pair.length===2) body += `<line x1="${panelW}" y1="${y+4}" x2="${panelW}" y2="${y+panelH-18}" stroke="#888" stroke-width="1.5" stroke-dasharray="6 5"/>`;
+    y += panelH;
+  }
+  let h = y+6;
   if(a.kind==="capacity"){
     const oy = h+52;
     body += `<line x1="20" y1="${h+14}" x2="${W-20}" y2="${h+14}" stroke="#000" stroke-width="2" stroke-dasharray="8 6"/>`;
