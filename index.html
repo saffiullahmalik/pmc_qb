@@ -10335,6 +10335,7 @@ function renderDashSettings(body){
       <p class="hint" style="margin:8px 0 0;">Tie-break: equal final scores are ordered by "hardness points" (for each question answered correctly, 1 minus its p-value), then by those questions' discrimination. Weighted % turns each round into a percentage of its maximum (leave a maximum blank to use raw marks).</p>
     </div>
     <div class="cd-card" id="cd-prizes"></div>
+    ${isAdminUser ? `<div class="cd-card" id="cd-delround"></div>` : ""}
     ${isAdminUser ? `<div class="cd-card"><details class="records-details" id="cd-reset-details"><summary class="section-label" style="cursor:pointer; display:inline-block;">Test run — test logins and reset a round</summary><div id="cd-reset"></div></details></div>` : ""}
     ${isAdminUser ? `<div class="cd-card"><details class="records-details" id="cd-demo-details"><summary class="section-label" style="cursor:pointer; display:inline-block;">Demo / practice setup</summary><div id="cd-demo"></div></details></div>` : ""}`;
   const read = ()=>({
@@ -10353,7 +10354,7 @@ function renderDashSettings(body){
     }catch(err){ console.error(err); toast("Couldn't save ("+err.code+")"); }
   });
   renderPrizeSettings();
-  if(isAdminUser){ renderDemoSection(); renderResetSection(); }
+  if(isAdminUser){ renderDemoSection(); renderResetSection(); renderDeleteRoundSection(); }
 }
 /* Cash prizes (Dec 2026, real request: "customizable cash prize setup per
    contest and category, e.g. by position; generate a ceremony sheet for the
@@ -10749,6 +10750,89 @@ const TEST_ROLES = [
   ["event_coordinator","PMC Coordinator (focal person)"], ["precontest_manager","Pre-contest manager"], ["registration_manager","Registration desk"], ["invigilator","Response entry (invigilator)"],
   ["response_reviewer","Response reviewer"], ["contest_manager","Contest manager"],
 ];
+/* Delete a round's papers, or the whole round (Dec 2026, real request: "how
+   can I delete a contest already linked; delete a complete round from the
+   dashboard, e.g. the test round 3; delete the papers of the other round and
+   build them again"). Two clearly separate actions for the round picked at
+   the top:
+   - Delete all papers of this round: every paper (and session) of the round,
+     the results entered on them and their scanned copies, IQ questions
+     generated only for test papers, usage tags. Students, calls, desk records
+     and the event stay -- ready to build the papers again.
+   - Delete this whole round: the above plus the round's student list, calling
+     list, roll-number counter, list summary, merit rules / prizes and the
+     event itself. Student profiles, photos and the question bank stay.
+   Both show counts first and need the round's name typed. */
+function renderDeleteRoundSection(){
+  const box = document.getElementById("cd-delround"); if(!box) return;
+  const papers = cdPapers(cdGroup);
+  box.innerHTML = `<div class="cd-card-title">Delete papers or the whole round — <span style="color:var(--red);">${escapeHtml(cdGroup)}</span></div>
+    <p class="hint" style="margin:0 0 8px;">Pick the round in the Round picker at the top first. You'll see what will be deleted and type the round name to confirm.</p>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <button class="btn" id="dr-papers" style="color:var(--red); border-color:var(--red);" ${papers.length?"":"disabled"}>🗑 Delete all ${papers.length} paper(s) of this round…</button>
+      <button class="btn" id="dr-round" style="background:var(--red); color:#fff; border-color:var(--red);">🗑 Delete this whole round…</button>
+    </div>
+    <p class="hint" style="margin:6px 0 0;"><b>Papers only</b> keeps the students, calls and desk records, so you can build the papers again. <b>Whole round</b> also removes the student list, the calling list and the event (profiles, photos and the question bank stay).</p>
+    <div id="dr-status" class="hint" style="margin-top:6px;"></div>`;
+  document.getElementById("dr-papers").addEventListener("click", ()=>deleteRoundData(cdGroup, false));
+  document.getElementById("dr-round").addEventListener("click", ()=>deleteRoundData(cdGroup, true));
+}
+async function deleteRoundData(group, whole){
+  if(!isAdminUser){ toast("Only admins can delete"); return; }
+  const status = document.getElementById("dr-status");
+  const roster = roundSlug(group);
+  const papers = contests.filter(c=>paperRoundGroup(c)===group);
+  status.textContent = "Counting…";
+  try{
+    const subs = [];
+    for(const c of papers){ const s = await getDocs(query(collection(db,"examSubmissions"), where("contestId","==",c.id))); s.docs.forEach(d=>subs.push(d.id)); }
+    const sessIds = Array.from(new Set(papers.map(c=>c.sessionId).filter(Boolean))).filter(id=>contests.filter(c=>c.sessionId===id).every(c=>papers.includes(c)));
+    const names = new Set(papers.map(c=>c.name));
+    const genQs = questions.filter(q=>q.generator?.test && names.has(q.generator?.forContest));
+    let studs = [], contacts = [];
+    if(whole){
+      studs = (await getDocs(query(collection(db,"students"), where("roster","==",roster)))).docs.map(d=>d.id);
+      contacts = (await getDocs(query(collection(db,"contactList"), where("roster","==",roster)))).docs.map(d=>d.id);
+    }
+    const ev = contestEvents.find(e=>e.id===roster || e.name===group);
+    const lines = [`${papers.length} paper(s)${sessIds.length?` and ${sessIds.length} session(s)`:""}`, `${subs.length} result(s) entered on them and their scanned copies`];
+    if(genQs.length) lines.push(`${genQs.length} IQ question(s) generated only for test papers`);
+    if(whole) lines.push(`${studs.length} student(s) on the round's list`, `${contacts.length} calling record(s) (calls, attendance, accommodation)`, `the roll-number counter, list summary and merit / prize settings`, ev ? `the event "${ev.name}"` : "");
+    status.textContent = "";
+    const root = document.getElementById("confirm-root");
+    root.innerHTML = `<div class="overlay" style="z-index:230;"><div class="gate-card" style="width:min(500px,94vw); text-align:left;">
+      <h2 style="margin-top:0; font-size:16px; color:var(--red);">${whole ? "Delete the whole round" : "Delete all papers of this round"}</h2>
+      <p><b>${escapeHtml(group)}</b> — this deletes:</p>
+      <ul style="margin:0 0 8px 18px; font-size:13px;">${lines.filter(Boolean).map(l=>`<li>${escapeHtml(l)}</li>`).join("")}</ul>
+      <p class="hint">${whole ? "Student profiles, photos, the question bank and other rounds are not touched." : "The round's students, calls, desk records and the event stay — you can build the papers again."} The activity log keeps a record. This can't be undone.</p>
+      <div class="field"><label>Type the round name to confirm</label><input id="dr-confirm" placeholder="${escapeHtml(group)}" autocomplete="off" /></div>
+      <div style="display:flex; gap:8px;"><button class="btn ghost" id="dr-cancel">Cancel</button><button class="btn" id="dr-yes" style="background:var(--red); color:#fff;" disabled>Delete</button></div></div></div>`;
+    const inp = document.getElementById("dr-confirm"), yes = document.getElementById("dr-yes");
+    inp.addEventListener("input", ()=>{ yes.disabled = inp.value.trim()!==group; });
+    document.getElementById("dr-cancel").addEventListener("click", ()=>{ root.innerHTML = ""; });
+    yes.addEventListener("click", async ()=>{
+      yes.disabled = true; yes.textContent = "Deleting…";
+      try{
+        const refs = [...papers.map(c=>doc(db,"contests",c.id)), ...sessIds.map(id=>doc(db,"contestSessions",id)), ...subs.flatMap(id=>[doc(db,"examSubmissions",id), doc(db,"scanProofs",id)]), ...genQs.map(q=>doc(db,"questions",q.id))];
+        if(whole){
+          refs.push(...studs.map(id=>doc(db,"students",id)), ...contacts.map(id=>doc(db,"contactList",id)), doc(db,"rollCounters",roster), doc(db,"settings","studentSummary_"+roster), doc(db,"resultSettings",roster));
+          if(ev) refs.push(doc(db,"events",ev.id));
+        }
+        for(let i=0;i<refs.length;i+=400){ const b = writeBatch(db); refs.slice(i,i+400).forEach(r=>b.delete(r)); await b.commit(); }
+        // usage tags on questions (stored by paper name; keep a tag another surviving paper uses)
+        const gone = new Set(papers.map(c=>c.id)), genIds = new Set(genQs.map(q=>q.id));
+        const ups = [];
+        papers.forEach(c=>(c.questionIds||[]).forEach(qid=>{ if(genIds.has(qid)) return; if(contests.some(x=>!gone.has(x.id) && x.name===c.name && (x.questionIds||[]).includes(qid))) return; ups.push([qid, c.name]); }));
+        for(let i=0;i<ups.length;i+=400){ const b = writeBatch(db); ups.slice(i,i+400).forEach(([qid, name])=>b.update(doc(db,"questions",qid), {usedIn: arrayRemove(name)})); await b.commit().catch(err=>console.warn("usedIn", err)); }
+        if(whole){ studentsCache = null; studentsCacheFor = ""; delete studentSummaries[roster]; }
+        logActivity(whole ? "round_deleted" : "round_papers_deleted", `${whole?"Deleted the whole round":"Deleted all papers of"} "${group}": ${lines.filter(Boolean).join("; ")}`, roster);
+        root.innerHTML = ""; toast(whole ? "Round deleted" : "Papers deleted");
+        if(whole){ cdGroup = ""; stopCdSubs?.(); }
+        renderContestDashboard();
+      }catch(err){ console.error(err); toast("Couldn't delete ("+(err.code||err.message)+")"); yes.disabled = false; yes.textContent = "Delete"; }
+    });
+  }catch(err){ console.error(err); status.textContent = "Couldn't count ("+(err.code||err.message)+")"; }
+}
 function renderResetSection(){
   const box = document.getElementById("cd-reset"); if(!box) return;
   const testers = allTeachers.filter(t=>t.demo && !t.demoRound);
