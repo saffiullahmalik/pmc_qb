@@ -74,6 +74,10 @@ service cloud.firestore {
     function isEventCoordinator() {
       return hasRole("event_coordinator");
     }
+    // Pre-contest manager: every student's calls and attendance, any student.
+    function isPrecontestManager() {
+      return hasRole("precontest_manager");
+    }
     // Registration desk: profiles/photos, round lists, checks, roll numbers.
     function isRegistrationManager() {
       return hasRole("registration_manager");
@@ -93,8 +97,8 @@ service cloud.firestore {
       allow read: if isTeacher();
       allow create, update: if isAdmin() &&
         email == email.lower() &&
-        request.resource.data.role in ["teacher", "qb_lead", "admin", "external_reviewer", "uploader", "automation", "student_reviewer", "invigilator", "contest_manager", "response_reviewer", "registration_manager", "event_coordinator"] &&
-        (!("extraRoles" in request.resource.data) || (request.resource.data.extraRoles is list && request.resource.data.extraRoles.hasOnly(["teacher", "qb_lead", "admin", "external_reviewer", "uploader", "automation", "student_reviewer", "invigilator", "contest_manager", "response_reviewer", "registration_manager", "event_coordinator"])));
+        request.resource.data.role in ["teacher", "qb_lead", "admin", "external_reviewer", "uploader", "automation", "student_reviewer", "invigilator", "contest_manager", "response_reviewer", "registration_manager", "event_coordinator", "precontest_manager"] &&
+        (!("extraRoles" in request.resource.data) || (request.resource.data.extraRoles is list && request.resource.data.extraRoles.hasOnly(["teacher", "qb_lead", "admin", "external_reviewer", "uploader", "automation", "student_reviewer", "invigilator", "contest_manager", "response_reviewer", "registration_manager", "event_coordinator", "precontest_manager"])));
       allow delete: if isAdmin();
     }
 
@@ -189,17 +193,20 @@ service cloud.firestore {
     match /contactList/{id} {
       function validAttendance() {
         let d = request.resource.data;
-        return (!("guests" in d) || (d.guests is int && d.guests >= 0 && d.guests <= 1)) &&
+        return (!("guests" in d) || (d.guests is int && d.guests >= 0 && d.guests <= 5)) &&
           (!("status" in d) || d.status in ["", "confirmed", "declined", "no_response"]) &&
           (!("accommodation" in d) || d.accommodation in ["", "none", "1", "2"]);
       }
       function isMine() {
         return resource.data.coordinatorEmail == request.auth.token.email.lower();
       }
-      allow read: if canManageContests() || (isEventCoordinator() && isMine());
+      allow read: if canManageContests() || isPrecontestManager() || (isEventCoordinator() && isMine());
       allow create: if canManageContests() && validAttendance();
-      allow update: if validAttendance() && (canManageContests() || (isEventCoordinator() && isMine() &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "statusAt", "reason", "accommodation", "guests", "callLog", "callCount", "lastContactAt", "lastOutcome", "history", "updatedAt", "updatedBy", "updatedByName"])));
+      function attendanceOnly() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "statusAt", "reason", "accommodation", "guests", "callLog", "callCount", "lastContactAt", "lastOutcome", "history", "updatedAt", "updatedBy", "updatedByName",
+          "notify", "officialSentAt", "officialSentBy", "officialSentByName"]);
+      }
+      allow update: if validAttendance() && (canManageContests() || ((isPrecontestManager() || (isEventCoordinator() && isMine())) && attendanceOnly()));
       allow delete: if canManageContests();
     }
 
