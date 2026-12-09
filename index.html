@@ -4230,7 +4230,7 @@ function confirmDialog(message, {danger=false}={}){
     root.innerHTML = `
       <div class="overlay" id="confirm-simple-ov" style="z-index:210;">
         <div class="gate-card" style="width:min(420px,92vw); text-align:left;">
-          <p style="margin:0 0 18px; font-size:14px;">${escapeHtml(message)}</p>
+          <p style="margin:0 0 18px; font-size:14px; white-space:pre-line;">${escapeHtml(message)}</p>
           <div style="display:flex; gap:8px;">
             <button class="btn ghost" id="confirm-simple-cancel" style="flex:1; justify-content:center;">Cancel</button>
             <button class="btn ${danger?"":"primary"}" id="confirm-simple-ok" style="flex:1; justify-content:center; ${danger?"background:var(--red); color:#fff; border-color:var(--red);":""}">${danger?"Delete":"Confirm"}</button>
@@ -8156,6 +8156,33 @@ function openEnrolDialog(list){
     }catch(err){ console.error(err); toast("Couldn't enrol ("+(err.code||err.message)+")"); btn.disabled = false; btn.textContent = "Enrol"; }
   });
 }
+async function syncProfileToRounds(rec, p0){
+  let enr = [];
+  try{ enr = (await getDocs(query(collection(db,"students"), where("formB","==",rec.formB)))).docs.map(d=>({id:d.id, ...d.data()})).filter(e=>e.roster); }catch(err){ console.warn(err); return; }
+  const active = new Set(allRoundGroups(true).map(roundSlug));
+  const keys = [["center","Centre"],["category","Category"]].filter(([k])=>String(p0[k]??"")!==String(rec[k]??"") && rec[k]);
+  const todo = enr.filter(e=>active.has(e.roster) && keys.some(([k])=>String(e[k]??"")!==rec[k]));
+  if(!todo.length) return;
+  const what = keys.map(([k,l])=>`${l} → ${rec[k]}`).join(", ");
+  const ok = await confirmDialog(`Also change this in the round list${todo.length>1?"s":""}?\n\n${todo.map(e=>`• ${e.round||e.roster}: ${keys.map(([k,l])=>`${l} ${e[k]||"—"} → ${rec[k]}`).join(", ")}`).join("\n")}\n\nThe round list is what the contest uses: QR response sheet, centre package, print counts, registration desk and response entry. If his sheet was already printed for the old centre, print a new one (or use a spare at the new centre).`);
+  if(!ok){ toast("Only the profile changed — the round list still has the old value"); return; }
+  const now = new Date().toISOString();
+  for(const e of todo){
+    const patch = {}; keys.forEach(([k])=>{ if(String(e[k]??"")!==rec[k]) patch[k] = rec[k]; });
+    try{
+      await updateDoc(doc(db,"students",e.id), {...patch, updatedAt:now, updatedBy:currentUser.email});
+      const cRef = doc(db,"contactList",e.id), cSnap = await getDoc(cRef).catch(()=>null);
+      if(cSnap?.exists()) await updateDoc(cRef, {...patch, updatedAt:now, updatedBy:currentUser.email});
+      if(cdContacts.get(e.id)) Object.assign(cdContacts.get(e.id), patch);
+      auditStudent({kind:"profile_updated", formB:rec.formB, roster:e.roster, round:e.round, summary:`"${e.round||e.roster}" list: ${keys.filter(([k])=>patch[k]).map(([k,l])=>`${l}: "${e[k]??""}" → "${rec[k]}"`).join("; ")} (from the profile)`});
+      if(studentsCacheFor===e.roster){ const s = (studentsCache||[]).find(x=>x.formB===rec.formB); if(s) Object.assign(s, patch); }
+      try{ localStorage.removeItem("pmcqb-students:"+e.roster); }catch(_){}
+      const group = e.round || allRoundGroups(false).find(g=>roundSlug(g)===e.roster);
+      if(group) await writeStudentSummary(group).catch(()=>{});
+    }catch(err){ console.error(err); toast("Couldn't update "+(e.round||e.roster)+" ("+(err.code||err.message)+")"); return; }
+  }
+  toast(`Round list updated (${what})`);
+}
 async function openProfile(formB){
   const p0 = formB ? (profilesCache?.get(formB) || null) : null;
   const p = p0 ? {...p0} : {};
@@ -8198,6 +8225,11 @@ async function openProfile(formB){
       profilesCache.set(rec.formB, {...(p0||{}), ...rec});
       await touchProfilesMeta();
       toast(isNew ? "Student added" : "Saved");
+      // The profile's centre/category are only defaults (Dec 2026, real
+      // report: centre changed to Multan on the profile, round list still
+      // said Lahore). A round uses its OWN list, so offer to move the
+      // student in every active round he's on.
+      if(!isNew && (p0.center!==rec.center || p0.category!==rec.category)) await syncProfileToRounds(rec, p0);
       if(currentTab==="students") renderProfileList();
       openProfile(rec.formB);
     }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); }
@@ -8225,8 +8257,9 @@ async function openProfile(formB){
     const enr = snap.docs.map(d=>({id:d.id, ...d.data()})).filter(e=>e.roster);
     const box = document.getElementById("pf-enrol"); if(!box) return;
     const rounds = roundsForCategory(p.category).filter(r=>!enr.some(e=>e.roster===roundSlug(r)));
-    box.innerHTML = (enr.length ? `<table class="data cd-table"><thead><tr><th>Round</th><th>Category</th><th>Centre</th><th>Roll</th><th>Registration</th></tr></thead><tbody>${enr.map(e=>`<tr><td>${escapeHtml(e.round||e.roster)}</td><td>${escapeHtml(e.category||"")}</td><td>${escapeHtml(e.center||"")}</td><td class="mono">${e.rollNo??""}</td><td>${regStatusPill(e)}</td></tr>`).join("")}</tbody></table>` : `<p class="hint">Not on any round's student list yet. Saving a profile (or importing it in this tab) does not put a student in a contest — enrol them below, or upload the round's list in Contest Dashboard → Students.</p>`)
+    box.innerHTML = (enr.length ? `<table class="data cd-table"><thead><tr><th>Round</th><th>Category</th><th>Centre</th><th>Roll</th><th>Registration</th><th></th></tr></thead><tbody>${enr.map(e=>`<tr><td>${escapeHtml(e.round||e.roster)}</td><td>${escapeHtml(e.category||"")}</td><td>${escapeHtml(e.center||"")}${p.center && e.center && p.center!==e.center ? ` <span class="pill" style="background:var(--gold-soft,#fff3cd); color:var(--gold);" title="The profile says ${escapeHtml(p.center)}">≠ profile</span>` : ""}</td><td class="mono">${e.rollNo??""}</td><td>${regStatusPill(e)}</td><td>${canManageContests && e.round ? `<button class="btn small" data-pf-edit-round="${escapeHtml(e.round)}">✎ Edit</button>` : ""}</td></tr>`).join("")}</tbody></table><p class="hint" style="margin-top:6px;">The centre and category <b>in this table</b> are what the contest uses (QR sheet, centre package, print counts, desk, response entry). “Usual test centre” above is only the profile's default — change a round's centre with ✎ Edit.</p>` : `<p class="hint">Not on any round's student list yet. Saving a profile (or importing it in this tab) does not put a student in a contest — enrol them below, or upload the round's list in Contest Dashboard → Students.</p>`)
       + (rounds.length ? `<div style="display:flex; gap:6px; margin-top:8px;"><select id="pf-round">${rounds.map(r=>`<option>${escapeHtml(r)}</option>`).join("")}</select><button class="btn small" id="pf-enrol-btn">Enrol</button></div>` : `<p class="hint" style="margin-top:6px;">${p.category ? `No ${enr.length?"other ":""}round has a ${escapeHtml(p.category)} paper yet, so there is nothing to enrol in. Build or copy a ${escapeHtml(p.category)} paper in the Contests tab first (a test paper is fine) — the round is then offered here. Archived rounds are not offered.` : "Set the student's category to enrol them."}</p>`);
+    box.querySelectorAll("[data-pf-edit-round]").forEach(b=>b.addEventListener("click", ()=>openRoundStudentEditor(b.dataset.pfEditRound, formB)));
     document.getElementById("pf-enrol-btn")?.addEventListener("click", async ()=>{
       const group = document.getElementById("pf-round").value;
       try{
