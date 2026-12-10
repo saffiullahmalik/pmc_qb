@@ -7016,7 +7016,7 @@ async function writeStudentSummary(group){
 async function downloadStudentTemplate(){
   try{
     const XLSX = await loadSheetJS();
-    const head = ["Roll No","Form B","Name","Father Name","School","Phone","City","District","Test Center","Test Day","Category","Already in VSS","Round 1","Round 2"];
+    const head = ["Roll No","Form B","Name","Father Name","School","Phone","City","District","Test Center","Test Day","Category","Already in VSS","Round 1","Round 2","VSS Final"];
     const ws = XLSX.utils.aoa_to_sheet([head,
       ["1","3520112345671","Ali Raza","Raza Ahmed","Govt Boys School","03001234567","Lahore","Lahore","Lahore","Sat 12 Dec","PMC-5","No","24","27"],
       ["2","3520298765432","Fatima Noor","Noor Ali","City Girls School","03111234567","Kasur","Kasur","Lahore","Sun 13 Dec","VSS Sem 1","Yes","19","22"]]);
@@ -9369,7 +9369,7 @@ function renderCoord(){
       <div class="cd-filters" style="margin-bottom:6px;"><select id="co-coord"><option value="">All coordinators (${scoped.length})</option>${coords.map(e=>`<option value="${e?escapeHtml(e):"__none__"}" ${(coCoord===(e||"__none__"))?"selected":""}>${escapeHtml(coordName(e))} (${scoped.filter(c=>(c.coordinatorEmail||"")===e).length})</option>`).join("")}</select></div>` : ""}
     ${scope==="all" ? "" : `<div class="cd-kpis co-kpis">${cdKpi(K.total, scope==="all"?"Students":"Assigned")}${cdKpi(K.notCalled,"Not called yet",K.notCalled?"warn":"")}${cdKpi(K.msgSent,"Official message sent")}${cdKpi(K.confirmed,"Confirmed","good")}${cdKpi(K.declined,"Not coming",K.declined?"bad":"")}${cdKpi(K.noResponse,"No response",K.noResponse?"warn":"")}${cdKpi(K.acc1+" / "+K.acc2,"Stay 1 day / 2 days")}${cdKpi(K.guests,"Guests")}</div>`}
     ${scope==="all" ? `${pcBoardHtml(null, pool)}
-      <div style="margin:0 0 8px;"><button class="btn small primary" id="co-xlsx" title="Summary by centre and district, confirmed students, the hotel list and everyone">⬇ Download list (Excel)</button> <span class="hint">${coCenter||coCoord ? "Downloads what is shown (your filters)." : "Downloads every student of the round."}</span></div>
+      <div style="margin:0 0 8px;"><button class="btn small primary" id="co-xlsx" title="Summary by centre and district, confirmed students, the hotel list and everyone">⬇ Download list (Excel)</button> <button class="btn small" id="co-hotel" title="Confirmed students staying 1 or 2 nights, with their guests — to send to the hotel">🏨 Hotel list</button> <span class="hint">${coCenter||coCoord ? "Downloads what is shown (your filters)." : "Downloads every student of the round."}</span></div>
       <details class="records-details co-dash" ${window.innerWidth>900?"open":""}><summary class="section-label" style="cursor:pointer; display:inline-block;">Dashboard — coordinators, days and centres</summary>
       <p class="hint" style="margin:4px 0 8px;">Expected on the day: <b>${K.confirmed} students + ${K.guests} guests = ${K.confirmed+K.guests}</b>${K.guestExceptions?` · ${K.guestExceptions} student(s) with more than one guest (exception)`:""}.</p>
       ${pcCoordTableHtml(pool, coordName)}${pcDayCentreTableHtml(pool)}</details>` : ""}
@@ -9392,6 +9392,7 @@ function renderCoord(){
   document.getElementById("co-round")?.addEventListener("change", e=>{ coRound = e.target.value; try{ localStorage.setItem("pmcqb-co-round", coRound); }catch(_){} renderCoord(); });
   main.querySelectorAll("[data-co-scope]").forEach(b=>b.addEventListener("click", ()=>{ coScope = b.dataset.coScope; try{ localStorage.setItem("pmcqb-co-scope", coScope); }catch(_){} renderCoord(); }));
   document.getElementById("co-coord")?.addEventListener("change", e=>{ coCoord = e.target.value; renderCoord(); });
+  document.getElementById("co-hotel")?.addEventListener("click", ()=>exportHotelList(pool, coRound, coCenter||"").catch(err=>{ console.error(err); toast("Couldn't build the file ("+(err.message||err)+")"); }));
   document.getElementById("co-xlsx")?.addEventListener("click", ()=>exportCallsWorkbook(pool, coRound, [coCenter, coCoord ? coordName(coCoord==="__none__"?"":coCoord) : ""].filter(Boolean).join(" · ") || "Everyone").catch(err=>{ console.error(err); toast("Couldn't build the file ("+(err.message||err)+")"); }));
   document.getElementById("co-see-notify")?.addEventListener("click", e=>{ e.preventDefault(); coScope = "mine"; coFilter = "notify"; coDay = ""; renderCoord(); });
   const q = document.getElementById("co-q");
@@ -9563,6 +9564,7 @@ function renderDashPrecontest(body){
     ${pcBoardHtml(roster, contacts)}
     <p class="hint" style="margin:0 0 8px;">Coming on the day = confirmed, not staying overnight. Pending = called but not confirmed or declined yet. Accommodation and guests count confirmed students only.${K.accAsk?` ${K.accAsk} confirmed student(s) not yet asked about accommodation.`:""} Official message sent: ${K.msgSent}.${unassigned?` <b style="color:var(--gold);">${unassigned} student(s) not assigned to a coordinator.</b>`:""}</p>
       <button class="btn small primary" id="pc-assign">👥 Assign to coordinators…</button>
+      ${canManageContests ? `<button class="btn small" id="pc-hotel" title="Confirmed students staying 1 or 2 nights, with their guests — to send to the hotel">🏨 Hotel list (${K.accStudents} staying, ${K.accPeople} people)</button>` : ""}
       ${canManageContests ? `<button class="btn small" id="pc-msg" title="The message coordinators send with one tap, and the WhatsApp group links">✉ Official message…</button>` : ""}
       ${contacts.length ? `<button class="btn small" id="pc-refresh" title="Copy the latest phone, test day, centre etc. from the student list to the calling list (calls and statuses are kept)">⟳ Refresh contact details</button>` : ""}
       ${coords.length===0 ? `<span class="hint">No PMC Coordinator (focal person) accounts yet — an admin creates them in Admin → Manage teachers: pick the role "PMC Coordinator (focal person)", or add it with ＋ Roles.</span>` : ""}
@@ -9584,6 +9586,7 @@ function renderDashPrecontest(body){
     </table></div></div>
     ${(pcStatus==="unassigned"?unList:list).length>pcShow ? `<button class="btn small" id="pc-more" style="margin-top:6px;">Show more (${(pcStatus==="unassigned"?unList:list).length-pcShow})</button>` : ""}` : emptyState(roster.length ? "Nobody is on the calling list yet. Click “Assign to coordinators”." : "No student list for this round yet — upload it in the Students tab.")}`;
   document.getElementById("pc-assign").addEventListener("click", openCoordAssignDialog);
+  document.getElementById("pc-hotel")?.addEventListener("click", ()=>exportHotelList([...cdContacts.values()].filter(c=>!cdLevel || c.category===cdLevel), cdGroup, cdLevel).catch(err=>{ console.error(err); toast("Couldn't build the file ("+(err.message||err)+")"); }));
   document.getElementById("pc-msg")?.addEventListener("click", ()=>openMessageSettings(cdGroup));
   body.querySelectorAll("[data-pc-new]").forEach(tr=>tr.addEventListener("click", async ()=>{
     const s = roster.find(x=>x.formB===tr.dataset.pcNew); if(!s) return;
@@ -9842,7 +9845,12 @@ const ROUND_EDIT_FIELDS = [
   {k:"school", l:"School"}, {k:"city", l:"City"}, {k:"district", l:"District"}, {k:"phone", l:"Phone"}, {k:"whatsapp", l:"WhatsApp"},
   {k:"center", l:"Test centre"}, {k:"testDay", l:"Test day"}, {k:"testCity", l:"Test city"}, {k:"rollNo", l:"Roll no"},
   {k:"vssFlag", l:"Already in VSS"}, {k:"inviteGroup", l:"Invite group (picks the official message)"},
+  {k:"round1Score", l:"Round 1 score", num:true}, {k:"round2Score", l:"Round 2 score", num:true}, {k:"vssFinalScore", l:"VSS semester final score", num:true},
 ];
+// Earlier-round scores kept on the round list (Dec 2026, real report: "unable
+// to find round 1 and round 2 scores ... also need to upload the VSS sem final score").
+const SCORE_FIELDS = [{k:"round1Score", l:"Round 1"}, {k:"round2Score", l:"Round 2"}, {k:"vssFinalScore", l:"VSS semester final"}];
+const fmtScore = v=>v==null||v==="" ? "" : String(Math.round(+v*100)/100);
 const PROFILE_SYNC_KEYS = ["name","fatherName","category","school","city","district","phone","whatsapp","center"];
 /* Admin undo (Dec 2026, real request: "let admin overwrite, reset or delete
    any mistake done by response entry staff or the reg desk -- erase that
@@ -9982,7 +9990,7 @@ async function openRoundStudentEditor(group, formB){
     <form id="rse-form" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:8px;">
       ${ROUND_EDIT_FIELDS.map(f=>f.k==="vssFlag" ? `<div class="field" style="margin:0;"><label>${f.l}</label><select name="vssFlag"><option value="" ${cur.vssFlag?"":"selected"}>No</option><option value="1" ${cur.vssFlag?"selected":""}>Yes — desk asks how many VSS classes</option></select></div>`
         : f.k==="category" ? `<div class="field" style="margin:0;"><label>${f.l}</label><select name="category"><option value="">—</option>${(catsInRound.length?catsInRound:LEVELS).map(l=>`<option ${cur.category===l?"selected":""}>${l}</option>`).join("")}</select></div>`
-        : `<div class="field" style="margin:0;"><label>${f.l}</label><input name="${f.k}" value="${escapeHtml(cur[f.k]??"")}" ${f.k==="formB"&&formB?"readonly":""} ${f.k==="formB"||f.k==="rollNo"?'inputmode="numeric"':""} /></div>`).join("")}
+        : `<div class="field" style="margin:0;"><label>${f.l}</label><input name="${f.k}" value="${escapeHtml(cur[f.k]??"")}" ${f.k==="formB"&&formB?"readonly":""} ${f.k==="formB"||f.k==="rollNo"?'inputmode="numeric"':f.num?'inputmode="decimal" placeholder="—"':""} /></div>`).join("")}
     </form>
     <p class="hint">Saved to this round's list and the student's profile${cdContacts.size?", and to the calling list if they're on it":""}. Every change is recorded in the student's history.</p>
     ${enr ? (()=>{ const ps = roundPaperFor(group, enr); return `<div class="callout" style="margin-top:6px;">Paper: ${!enr.category ? "<b>none</b> — choose a category above" : ps.length ? ps.map(c=>`<b>${escapeHtml(paperDisplayName(c))}</b>${isContestPhysical(c)?"":" <span class=\"hint\">(not yet marked as held on paper)</span>"}`).join(", ") : `<b>no ${escapeHtml(enr.category)} paper in this round yet</b> — build or copy one in the Contests tab`}. <span class="hint">A student sits their category's paper; change the category to change the paper.</span></div>`; })() : ""}
@@ -10052,6 +10060,7 @@ async function openRoundStudentEditor(group, formB){
     if(rec.formB.length!==13 && !(await confirmDialog(`Form B "${rec.formB}" has ${rec.formB.length} digits, not 13. Save anyway?`))) return;
     if(!rec.name){ toast("Enter the student's name"); return; }
     if(rec.rollNo && !/^\d+$/.test(rec.rollNo)){ toast("Roll number must be a number"); return; }
+    for(const f of ROUND_EDIT_FIELDS.filter(f=>f.num)){ if(rec[f.k]==="") { rec[f.k] = null; continue; } const n = parseScoreCell(rec[f.k]); if(n==null){ toast(`${f.l} must be a number`); return; } rec[f.k] = n; }
     const isNew = !enr;
     if(!formB && studentsCacheFor===roster && (studentsCache||[]).some(s=>s.formB===rec.formB)){ toast("Already on this round's list — opening it"); openRoundStudentEditor(group, rec.formB); return; }
     if(rec.rollNo && studentsCacheFor===roster && (studentsCache||[]).some(s=>s.formB!==rec.formB && String(s.rollNo)===rec.rollNo)){ toast(`Roll number ${rec.rollNo} already belongs to another student`); return; }
@@ -10059,6 +10068,7 @@ async function openRoundStudentEditor(group, formB){
     const now = new Date().toISOString();
     const enrPatch = {}; ROUND_EDIT_FIELDS.forEach(f=>{ const v = f.k==="rollNo" ? (rec.rollNo ? +rec.rollNo : null) : rec[f.k];
       if(f.k==="vssFlag"){ if(!!cur.vssFlag!==v) enrPatch.vssFlag = v; return; }
+      if(f.num){ if((cur[f.k]??null)!==(v??null)) enrPatch[f.k] = v; return; }
       if(String(cur[f.k]??"")!==String(v??"")) enrPatch[f.k] = v; });
     const yn = v=>v===true?"Yes":v===false?"No":v;
     const changes = Object.keys(enrPatch).filter(k=>k!=="formB").map(k=>`${ROUND_EDIT_FIELDS.find(f=>f.k===k).l.replace(" *","")}: "${yn(k==="vssFlag"?!!cur[k]:cur[k])??""}" → "${yn(enrPatch[k])??""}"`);
@@ -10101,8 +10111,8 @@ async function exportRoundStudentsExcel(){
   const XLSX = await loadSheetJS();
   const all = (studentsCache||[]).filter(s=>!cdLevel || s.category===cdLevel);
   const rows = all.slice().sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name).localeCompare(String(b.name)));
-  const ws = XLSX.utils.aoa_to_sheet([["Roll No","Form B","Name","Father Name","Category","Test Center","Test Day","District","City","School","Phone","Already in VSS","Round 1","Round 2"],
-    ...rows.map(s=>[s.rollNo??"", s.formB, s.name||"", s.fatherName||"", s.category||"", s.center||"", s.testDay||"", s.district||"", s.city||"", s.school||"", s.phone||"", s.vssFlag?"Yes":"No", s.round1Score??"", s.round2Score??""])]);
+  const ws = XLSX.utils.aoa_to_sheet([["Roll No","Form B","Name","Father Name","Category","Test Center","Test Day","District","City","School","Phone","Already in VSS","Round 1","Round 2","VSS Final"],
+    ...rows.map(s=>[s.rollNo??"", s.formB, s.name||"", s.fatherName||"", s.category||"", s.center||"", s.testDay||"", s.district||"", s.city||"", s.school||"", s.phone||"", s.vssFlag?"Yes":"No", s.round1Score??"", s.round2Score??"", s.vssFinalScore??""])]);
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Students");
   XLSX.writeFile(wb, xlsxName("students"));
 }
@@ -10124,6 +10134,17 @@ function centreDistrictRows(contacts){
     ["By centre and day", ...head.slice(1)], ...group(c=>`${c.center||c.testCity||"(no centre)"} · ${c.testDay||"(no day)"}`).map(([k,a])=>one(k,a)), [],
     ["By district", ...head.slice(1)], ...group(c=>c.district||c.city||"(no district)").map(([k,a])=>one(k,a)), [],
     ["By centre and district", ...head.slice(1)], ...group(c=>`${c.center||c.testCity||"(no centre)"} · ${c.district||c.city||"(no district)"}`).map(([k,a])=>one(k,a))];
+}
+// The hotel list on its own (Dec 2026, real report: "hotel management list,
+// where is it hidden, unable to find"): one sheet per centre and an "All" sheet.
+async function exportHotelList(contacts, round, label){
+  const XLSX = await loadSheetJS();
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(hotelListRows(contacts)), "All centres");
+  const centres = Array.from(new Set(contacts.filter(c=>c.status==="confirmed" && (c.accommodation==="1"||c.accommodation==="2")).map(c=>c.center||c.testCity||"(no centre)"))).sort();
+  if(centres.length>1) centres.forEach(ce=>XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(hotelListRows(contacts.filter(c=>(c.center||c.testCity||"(no centre)")===ce))), String(ce).replace(/[\\/?*\[\]:]/g," ").slice(0,31)));
+  XLSX.writeFile(wb, `${roundSlug(round)}${label?"_"+roundSlug(label):""}_hotel_list_${new Date().toISOString().slice(0,10)}.xlsx`);
+  logActivity("hotel_list_downloaded", `Downloaded the hotel list for "${round}"${label?" ("+label+")":""}`, roundSlug(round));
 }
 // Pre-contest manager's download (and anyone on the Everyone view): the whole
 // list on screen -- summary by centre and district, confirmed students, the
@@ -10302,7 +10323,7 @@ function computeCategoryResults(group, level, subsAll, settings){
     // "Already in VSS" students count only if an admin decides so; until
     // then they're ranked provisionally and marked as needing a decision.
     const vssFlag = !!sd?.vssFlag, decision = sd?.meritDecision || "";
-    return {...r, rollNo: sd?.rollNo ?? null, studentId: sd?.id || null, fatherName: sd?.fatherName || "", enteredBy:[...r.enteredBy].join(", "), name: sd?.name||r.name, school: sd?.school||r.school, city: sd?.city||r.city, district: sd?.district||r.district, testCity: sd?.testCity||r.testCity||"", center: sd?.center||r.center||"", phone: sd?.phone||"", vssFlag, decision, vssClasses: sd?.registration?.vssClasses ?? null, notCounted: decision==="exclude", r1, r2, final: Math.round(final*100)/100};
+    return {...r, rollNo: sd?.rollNo ?? null, studentId: sd?.id || null, fatherName: sd?.fatherName || "", enteredBy:[...r.enteredBy].join(", "), name: sd?.name||r.name, school: sd?.school||r.school, city: sd?.city||r.city, district: sd?.district||r.district, testCity: sd?.testCity||r.testCity||"", center: sd?.center||r.center||"", phone: sd?.phone||"", vssFlag, decision, vssClasses: sd?.registration?.vssClasses ?? null, notCounted: decision==="exclude", r1, r2, vssFinal: sd?.vssFinalScore ?? null, final: Math.round(final*100)/100};
   });
   const key = r=>[Math.round(r.final*1000), st.tieBreak==="hardest" ? Math.round(r.hard*10000) : 0, st.tieBreak==="hardest" ? Math.round(r.dsum*10000) : 0];
   const cmp = (a,b)=>{ const ka=key(a), kb=key(b); for(let i=0;i<3;i++){ if(ka[i]!==kb[i]) return kb[i]-ka[i]; } return 0; };
@@ -10665,13 +10686,18 @@ function renderRoundStudentTable(){
   const list = all.filter(s=>!qv || [s.name,s.fatherName,s.school,s.city,s.district,s.center].some(v=>String(v||"").toLowerCase().includes(qv)) || (qd && (String(s.formB).includes(qd) || String(s.rollNo||"")===qd)))
     .sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name||"").localeCompare(String(b.name||"")));
   const paperOf = s=>{ const ps = roundPaperFor(cdGroup, s); return ps.length ? `<span title="${escapeHtml(ps.map(paperDisplayName).join(", "))}">✓ ${escapeHtml(s.category)}${ps.length>1?` (${ps.length})`:""}</span>` : `<span style="color:var(--red);">⚠ none</span>`; };
-  box.innerHTML = renderRoundPapersHtml(cdGroup) + `<div class="cd-card-title" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">Students on this list${cdLevel?` — ${escapeHtml(cdLevel)}`:""} (${all.length}) <span style="flex:1;"></span><input type="search" id="rs-q" placeholder="Search" value="${escapeHtml(rsQuery)}" /><button class="btn small" id="rs-add">+ Add student</button></div>
-    ${list.length===0 ? `<p class="hint">${all.length?"Nobody matches.":"No students on this round's list yet."}</p>` : `<div class="table-wrap"><table class="data cd-table"><thead><tr><th>Roll</th><th>Form B</th><th>Name</th><th>Father</th><th>Category</th><th>School</th><th>District</th><th>Phone</th><th>Centre</th><th>Paper</th><th></th></tr></thead><tbody>
-      ${list.slice(0,rsShow).map(s=>`<tr data-cd-edit="${escapeHtml(s.formB)}" style="cursor:pointer;" title="Click to edit"><td class="mono">${s.rollNo??""}</td><td class="mono">${escapeHtml(s.formB)}</td><td><b>${escapeHtml(s.name||"")}</b></td><td>${escapeHtml(s.fatherName||"")}</td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.school||"")}</td><td>${escapeHtml(s.district||s.city||"")}</td><td class="mono">${escapeHtml(s.phone||"")}</td><td>${escapeHtml(s.center||"")}</td><td>${paperOf(s)}</td><td>${canManageContests?`<button class="btn small" data-rs-sheet="${escapeHtml(s.formB)}" title="Print this student's QR response sheet">🖨</button>`:""}</td></tr>`).join("")}
+  box.innerHTML = renderRoundPapersHtml(cdGroup) + `<div class="cd-card-title" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">Students on this list${cdLevel?` — ${escapeHtml(cdLevel)}`:""} (${all.length}) <span style="flex:1;"></span><input type="search" id="rs-q" placeholder="Search" value="${escapeHtml(rsQuery)}" />${canManageContests?`<label class="btn small" style="cursor:pointer;" title="Excel or CSV with Form B and any of: Round 1, Round 2, VSS final. Only those scores change.">⬆ Upload scores<input type="file" id="rs-scores-file" accept=".csv,.xlsx,.xls" style="display:none;" /></label>`:""}<button class="btn small" id="rs-add">+ Add student</button></div>
+    <div id="rs-scores-preview"></div>
+    ${list.length===0 ? `<p class="hint">${all.length?"Nobody matches.":"No students on this round's list yet."}</p>` : `<div class="table-wrap"><table class="data cd-table"><thead><tr><th>Roll</th><th>Form B</th><th>Name</th><th>Father</th><th>Category</th><th>School</th><th>District</th><th>Phone</th><th>Centre</th><th title="Round 1 score">R1</th><th title="Round 2 score">R2</th><th title="VSS semester final score">VSS final</th><th>Paper</th><th></th></tr></thead><tbody>
+      ${list.slice(0,rsShow).map(s=>`<tr data-cd-edit="${escapeHtml(s.formB)}" style="cursor:pointer;" title="Click to edit"><td class="mono">${s.rollNo??""}</td><td class="mono">${escapeHtml(s.formB)}</td><td><b>${escapeHtml(s.name||"")}</b></td><td>${escapeHtml(s.fatherName||"")}</td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.school||"")}</td><td>${escapeHtml(s.district||s.city||"")}</td><td class="mono">${escapeHtml(s.phone||"")}</td><td>${escapeHtml(s.center||"")}</td><td class="mono">${fmtScore(s.round1Score)}</td><td class="mono">${fmtScore(s.round2Score)}</td><td class="mono">${fmtScore(s.vssFinalScore)}</td><td>${paperOf(s)}</td><td>${canManageContests?`<button class="btn small" data-rs-sheet="${escapeHtml(s.formB)}" title="Print this student's QR response sheet">🖨</button>`:""}</td></tr>`).join("")}
     </tbody></table></div>${list.length>rsShow?`<button class="btn small" id="rs-more" style="margin-top:6px;">Show more (${list.length-rsShow})</button>`:""}`}`;
   const q = document.getElementById("rs-q");
   q.addEventListener("input", ()=>{ rsQuery = q.value; rsShow = 150; renderRoundStudentTable(); const q2 = document.getElementById("rs-q"); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); });
   document.getElementById("rs-add").addEventListener("click", ()=>openRoundStudentEditor(cdGroup, null));
+  document.getElementById("rs-scores-file")?.addEventListener("change", async e=>{
+    const f = e.target.files[0]; if(!f) return; e.target.value = "";
+    try{ previewScoresImport(await readTableFile(f)); }catch(err){ console.error(err); toast("Couldn't read that file ("+(err.message||"error")+")"); }
+  });
   document.getElementById("rs-more")?.addEventListener("click", ()=>{ rsShow += 300; renderRoundStudentTable(); });
   box.querySelectorAll("[data-cd-edit]").forEach(tr=>tr.addEventListener("click", ()=>openRoundStudentEditor(cdGroup, tr.dataset.cdEdit)));
   box.querySelectorAll("[data-rs-sheet]").forEach(b=>b.addEventListener("click", e=>{ e.stopPropagation(); const s = (studentsCache||[]).find(x=>x.formB===b.dataset.rsSheet); if(s) printStudentSheet(cdGroup, s); }));
@@ -10685,6 +10711,59 @@ function renderRoundStudentTable(){
     b.disabled = true;
     try{ await markPaperPhysical(c); toast("Marked as held on paper"); renderRoundStudentTable(); }catch(err){ console.error(err); toast("Couldn't mark it ("+(err.code||err.message)+")"); b.disabled = false; }
   }));
+}
+// Scores-only upload: Form B + any of Round 1 / Round 2 / VSS final. Only
+// students already on this round's list are updated, and only those scores.
+function previewScoresImport({header, rows}){
+  const box = document.getElementById("rs-scores-preview"); if(!box) return;
+  const col = {
+    formB: findColIndex(header, ["Form B","FormB","Form-B","B Form","B-Form","Form B No","Form B Number","CNIC","ID"]),
+    round1Score: findColIndex(header, ["Round 1","Round 1 Score","R1","Round1","Round 1 Marks","R1 Score","Round 1 score /30"]),
+    round2Score: findColIndex(header, ["Round 2","Round 2 Score","R2","Round2","Round 2 Marks","R2 Score","Round 2 score /30"]),
+    vssFinalScore: findColIndex(header, ["VSS Final","VSS Final Score","VSS Sem Final","VSS Semester Final","VSS Semester Final Score","Semester Final","Semester Final Score","Final Exam","Final Exam Score","Final Score","Sem Final","Final"]),
+  };
+  if(col.formB<0){ box.innerHTML = `<div class="callout warn">No "Form B" column found. Columns in the file: ${escapeHtml(header.join(", "))}</div>`; return; }
+  const keys = SCORE_FIELDS.map(f=>f.k).filter(k=>col[k]>=0);
+  if(!keys.length){ box.innerHTML = `<div class="callout warn">No score column found. Name the columns "Round 1", "Round 2" and/or "VSS Final". Columns in the file: ${escapeHtml(header.join(", "))}</div>`; return; }
+  const roster = roundSlug(cdGroup);
+  const byF = new Map((studentsCacheFor===roster ? studentsCache||[] : []).map(s=>[s.formB, s]));
+  const changes = [], notOnList = [], bad = [];
+  let same = 0;
+  rows.forEach((r,i)=>{
+    const formB = normalizeFormB(String(r[col.formB]??"")); if(!formB) return;
+    const s = byF.get(formB); if(!s){ notOnList.push(formB); return; }
+    const patch = {};
+    keys.forEach(k=>{ const raw = String(r[col[k]]??"").trim(); if(raw==="") return; const n = parseScoreCell(raw); if(n==null){ bad.push(`Row ${i+2}: "${raw}"`); return; } if((s[k]??null)!==n) patch[k] = n; });
+    if(Object.keys(patch).length) changes.push({s, patch}); else same++;
+  });
+  const lbl = k=>SCORE_FIELDS.find(f=>f.k===k).l;
+  box.innerHTML = `<div class="cd-card" style="margin-top:8px;"><div class="cd-card-title">Scores to upload — ${escapeHtml(cdGroup)}</div>
+    <p class="hint">Columns found: ${keys.map(k=>`<b>${lbl(k)}</b>`).join(", ")}. Blank cells are left as they are.</p>
+    <div class="cd-kpis">${cdKpi(changes.length,"Students to update","good")}${cdKpi(same,"Already the same")}${cdKpi(notOnList.length,"Not on this round's list",notOnList.length?"warn":"")}${cdKpi(bad.length,"Cells that aren't numbers",bad.length?"bad":"")}</div>
+    ${notOnList.length?`<p class="hint">Not on the list (skipped): ${notOnList.slice(0,15).map(escapeHtml).join(", ")}${notOnList.length>15?` … +${notOnList.length-15}`:""}</p>`:""}
+    ${bad.length?`<p class="hint" style="color:var(--red);">${bad.slice(0,10).map(escapeHtml).join(" · ")}${bad.length>10?` … +${bad.length-10}`:""}</p>`:""}
+    ${changes.length?`<div class="table-wrap"><table class="data cd-table"><thead><tr><th>Name</th><th>Form B</th>${keys.map(k=>`<th>${lbl(k)}</th>`).join("")}</tr></thead><tbody>
+      ${changes.slice(0,10).map(({s,patch})=>`<tr><td>${escapeHtml(s.name||"")}</td><td class="mono">${escapeHtml(s.formB)}</td>${keys.map(k=>`<td class="mono">${k in patch?`${fmtScore(s[k])||"—"} → <b>${fmtScore(patch[k])}</b>`:fmtScore(s[k])}</td>`).join("")}</tr>`).join("")}
+      </tbody></table></div>${changes.length>10?`<p class="hint">… and ${changes.length-10} more</p>`:""}
+    <div style="display:flex; gap:8px; margin-top:8px;"><button class="btn primary" id="rs-scores-go">Update ${changes.length} student(s)</button><button class="btn ghost" id="rs-scores-cancel">Cancel</button></div>`:`<button class="btn ghost" id="rs-scores-cancel">Close</button>`}</div>`;
+  document.getElementById("rs-scores-cancel").addEventListener("click", ()=>{ box.innerHTML = ""; });
+  document.getElementById("rs-scores-go")?.addEventListener("click", async e=>{
+    const btn = e.target; btn.disabled = true; btn.textContent = "Saving…";
+    const now = new Date().toISOString();
+    try{
+      for(let i=0;i<changes.length;i+=400){
+        const batch = writeBatch(db);
+        changes.slice(i,i+400).forEach(({s,patch})=>batch.set(doc(db,"students",studentDocId(roster, s.formB)), {...patch, updatedAt:now, updatedBy:currentUser.email}, {merge:true}));
+        await batch.commit();
+      }
+      changes.forEach(({s,patch})=>Object.assign(s, patch));
+      try{ localStorage.removeItem("pmcqb-students:"+roster); }catch(_){}
+      auditStudent({kind:"import", formB:"", roster, round:cdGroup, summary:`Scores uploaded (${keys.map(lbl).join(", ")}) for ${changes.length} student(s)`});
+      logActivity("scores_uploaded", `Uploaded ${keys.map(lbl).join(", ")} scores for ${changes.length} student(s) in "${cdGroup}"`, roster);
+      toast(`Scores updated for ${changes.length} student(s)`);
+      renderRoundStudentTable();
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); btn.disabled = false; btn.textContent = `Update ${changes.length} student(s)`; }
+  });
 }
 function renderDashOverview(body){
   const P = dashProgress(cdGroup, cdLevel);
@@ -10743,11 +10822,11 @@ function renderDashMerit(body){
     </div>` : ""}
     ${R.rows.length===0 ? emptyState("No results yet for this category.") : `
     <div class="cd-card" style="padding:0;"><div class="table-wrap"><table class="data cd-table">
-      <thead><tr><th>Rank</th><th>Roll</th><th>Name</th><th>Form B</th><th>School</th><th>Centre</th><th>R1</th><th>R2</th><th>R3/${R.r3Max}</th><th>Final</th><th title="Sum of (1 − p) over questions answered correctly">Tie pts</th><th>In VSS</th><th>Scan</th></tr></thead>
+      <thead><tr><th>Rank</th><th>Roll</th><th>Name</th><th>Form B</th><th>School</th><th>Centre</th><th>R1</th><th>R2</th><th title="VSS semester final score (not part of the final score)">VSS final</th><th>R3/${R.r3Max}</th><th>Final</th><th title="Sum of (1 − p) over questions answered correctly">Tie pts</th><th>In VSS</th><th>Scan</th></tr></thead>
       <tbody>${shown.map(r=>`<tr style="${r.excluded||r.notCounted?"opacity:.55;":""}">
         <td class="mono">${r.excluded?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Excluded</span>`:r.notCounted?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Not counted</span>`:`<b>${r.rank}</b>${r.tied?" =":""}`}</td>
         <td class="mono">${r.rollNo??""}</td><td><a href="#" data-cd-edit="${escapeHtml(r.formB)}" title="Edit student details">${escapeHtml(r.name||"—")}</a>${(r.cheats||[]).map(ch=>`<div class="cheat-tag">🚩 Cheating: ${escapeHtml((ch.reasons||[]).join(", "))} — ${escapeHtml(ch.remark||"")} <span class="hint">(${escapeHtml(ch.byName||ch.by||"")})</span>${canManageContests?` <button class="btn small" data-cheat-merit="${escapeHtml(ch.subId)}" data-v="${ch.meritStatus==="excluded"?"eligible":"excluded"}">${ch.meritStatus==="excluded"?"Count again":"Exclude from merit"}</button>`:""}</div>`).join("")}</td><td class="mono">${escapeHtml(r.formB)}</td><td>${escapeHtml(r.school||"")}</td><td>${escapeHtml(r.center||r.testCity||"")}</td>
-        <td class="mono">${fmt(r.r1)}</td><td class="mono">${fmt(r.r2)}</td><td class="mono">${r.r3}</td><td class="mono"><b>${fmt(r.final)}</b></td><td class="mono">${fmt(r.hard)}</td>
+        <td class="mono">${fmt(r.r1)}</td><td class="mono">${fmt(r.r2)}</td><td class="mono">${fmt(r.vssFinal)}</td><td class="mono">${r.r3}</td><td class="mono"><b>${fmt(r.final)}</b></td><td class="mono">${fmt(r.hard)}</td>
         <td>${r.vssFlag && r.vssClasses!=null ? `<div class="hint" style="white-space:nowrap;">${r.vssClasses} VSS class${r.vssClasses===1?"":"es"}</div>` : r.vssFlag ? `<div class="hint">classes not asked</div>` : ""}${r.vssFlag ? (canManageContests ? `<select data-vss-decision="${escapeHtml(r.formB)}" style="font-size:12px; ${r.decision?"":"border-color:var(--gold);"}"><option value="" ${!r.decision?"selected":""}>⚑ Decide…</option><option value="count" ${r.decision==="count"?"selected":""}>Count</option><option value="exclude" ${r.decision==="exclude"?"selected":""}>Don't count</option></select>` : (r.decision==="count"?"Counted":r.decision==="exclude"?"Not counted":"⚑ Pending")) : ""}</td>
         <td>${(r.scans||[]).map(cid=>{ const p = R.papers.find(x=>x.id===cid); return `<button class="btn small" data-scan-proof="${escapeHtml(cid)}|${escapeHtml(r.formB)}" title="View the scanned sheet">📄${R.papers.length>1&&p?` D${p.day}S${p.slot}`:""}</button>`; }).join(" ")}</td>
       </tr>`).join("")}</tbody></table></div></div>
@@ -10971,7 +11050,7 @@ function renderStudentListSection(){
   box.innerHTML = `
     <div class="callout" style="margin:6px 0;">Round: <b>${escapeHtml(cdGroup)}</b> — each round has its own student list. To load a list for another round, pick that round at the top first.</div>
     <p class="hint">${Object.entries(byCat).map(([k,n])=>`${escapeHtml(k)}: ${n}`).join(" · ") || "No students imported for this round yet."}${vss?` · ⚑ ${vss} flagged as already in VSS`:""}${all.length?` · roll numbers ${rolls===all.length?"1–"+Math.max(...all.map(s=>+s.rollNo||0)):`on ${rolls} of ${all.length}`}`:""}</p>
-    <p class="desc" style="margin-top:4px;">Upload an Excel or CSV file with one row per student. Columns (any order, first row = headings): <b>Form B</b> (required, 13 digits, unique), <b>Roll No</b> (optional — if missing, short roll numbers are given automatically, sorted by centre, test day, category and name), Name, Father Name, School, Phone, City, District, <b>Test Center</b> (invigilators pick their centre), Test Day, Test City, <b>Category</b> (${LEVELS.join(", ")}), <b>Already in VSS</b> (Yes / No), Round 1, Round 2. Importing again updates students already on the list and keeps their roll numbers.</p>
+    <p class="desc" style="margin-top:4px;">Upload an Excel or CSV file with one row per student. Columns (any order, first row = headings): <b>Form B</b> (required, 13 digits, unique), <b>Roll No</b> (optional — if missing, short roll numbers are given automatically, sorted by centre, test day, category and name), Name, Father Name, School, Phone, City, District, <b>Test Center</b> (invigilators pick their centre), Test Day, Test City, <b>Category</b> (${LEVELS.join(", ")}), <b>Already in VSS</b> (Yes / No), Round 1, Round 2, VSS Final. Importing again updates students already on the list and keeps their roll numbers.</p>
     <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:6px;">
       <button class="btn small" id="cd-students-template">⬇ Download blank template (Excel)</button>
       <label class="btn small primary" style="cursor:pointer;">⬆ Choose file to upload<input type="file" id="cd-students-file" accept=".csv,.xlsx,.xls" style="display:none;" /></label>
@@ -10983,8 +11062,8 @@ function renderStudentListSection(){
     try{
       const XLSX = await loadSheetJS();
       const rows = all.slice().sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name).localeCompare(String(b.name)));
-      const ws = XLSX.utils.aoa_to_sheet([["Roll No","Form B","Name","Father Name","Category","Test Center","Test Day","District","City","School","Phone","Already in VSS","Round 1","Round 2"],
-        ...rows.map(s=>[s.rollNo??"", s.formB, s.name||"", s.fatherName||"", s.category||"", s.center||"", s.testDay||"", s.district||"", s.city||"", s.school||"", s.phone||"", s.vssFlag?"Yes":"No", s.round1Score??"", s.round2Score??""])]);
+      const ws = XLSX.utils.aoa_to_sheet([["Roll No","Form B","Name","Father Name","Category","Test Center","Test Day","District","City","School","Phone","Already in VSS","Round 1","Round 2","VSS Final"],
+        ...rows.map(s=>[s.rollNo??"", s.formB, s.name||"", s.fatherName||"", s.category||"", s.center||"", s.testDay||"", s.district||"", s.city||"", s.school||"", s.phone||"", s.vssFlag?"Yes":"No", s.round1Score??"", s.round2Score??"", s.vssFinalScore??""])]);
       const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Students");
       XLSX.writeFile(wb, `${roundSlug(cdGroup)}_students.xlsx`);
     }catch(err){ console.error(err); toast(err.message||"Couldn't build the file"); }
@@ -11025,6 +11104,7 @@ function previewStudentImport({header, rows}){
     inviteGroup: findColIndex(header, ["Round 3 group","Invite group","Invite category","Invite type","Invitation group","Message group","Group"]),
     r1: findColIndex(header, ["Round 1","Round 1 Score","R1","Round1","Round 1 Marks","R1 Score","Round 1 score /30"]),
     r2: findColIndex(header, ["Round 2","Round 2 Score","R2","Round2","Round 2 Marks","R2 Score","Round 2 score /30"]),
+    vf: findColIndex(header, ["VSS Final","VSS Final Score","VSS Sem Final","VSS Semester Final","VSS Semester Final Score","Semester Final","Semester Final Score"]),
   };
   const box = document.getElementById("cd-students-preview");
   if(col.formB<0){ box.innerHTML = `<div class="callout warn">No "Form B" column found. Columns in the file: ${escapeHtml(header.join(", "))}</div>`; return; }
@@ -11045,6 +11125,7 @@ function previewStudentImport({header, rows}){
     if(col.category>=0) rec.category = category;
     if(col.r1>=0) rec.round1Score = parseScoreCell(get(r,"r1"));
     if(col.r2>=0) rec.round2Score = parseScoreCell(get(r,"r2"));
+    if(col.vf>=0) rec.vssFinalScore = parseScoreCell(get(r,"vf"));
     recs.set(formB, rec);
   });
   const list = [...recs.values()];
@@ -11658,8 +11739,8 @@ async function exportResultsExcel(levels){
     levels.forEach(level=>{
       const R = computeCategoryResults(cdGroup, level, cdSubs, cdSettings);
       if(!R.papers.length) return;
-      const merit = [["Rank","Tied","Roll no","Name","Form B","School","City","District","Test center","Test city","Phone","Already in VSS","VSS classes taken","VSS decision","Round 1","Round 2",`Round 3 (of ${R.r3Max})`,"Final score","Tie-break points","Status","Entered by","Scanned copy"],
-        ...R.rows.map(r=>[r.rank??"", r.tied?"tie":"", r.rollNo??"", r.name, r.formB, r.school, r.city, r.district, r.center||"", r.testCity||"", r.phone, r.vssFlag?"Yes":"", r.vssFlag?(r.vssClasses??""):"", r.vssFlag?(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending"):"", r.r1??"", r.r2??"", r.r3, r.final, Math.round(r.hard*100)/100, r.excluded?"Excluded":r.notCounted?"Not counted (VSS)":"", r.enteredBy, (r.scans||[]).length?"Yes":""])];
+      const merit = [["Rank","Tied","Roll no","Name","Form B","School","City","District","Test center","Test city","Phone","Already in VSS","VSS classes taken","VSS decision","Round 1","Round 2","VSS semester final",`Round 3 (of ${R.r3Max})`,"Final score","Tie-break points","Status","Entered by","Scanned copy"],
+        ...R.rows.map(r=>[r.rank??"", r.tied?"tie":"", r.rollNo??"", r.name, r.formB, r.school, r.city, r.district, r.center||"", r.testCity||"", r.phone, r.vssFlag?"Yes":"", r.vssFlag?(r.vssClasses??""):"", r.vssFlag?(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending"):"", r.r1??"", r.r2??"", r.vssFinal??"", r.r3, r.final, Math.round(r.hard*100)/100, r.excluded?"Excluded":r.notCounted?"Not counted (VSS)":"", r.enteredBy, (r.scans||[]).length?"Yes":""])];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(merit), `${level} Merit`);
       const items = [["#","Section","Question","Chapter","Difficulty","Attempts","Correct","p-value","Discrimination","Quality"],
         ...R.items.map((it,i)=>[i+1, it.section||"", it.q.titleEn||"", it.q.unit||"", it.q.difficulty||"", it.attempts, it.correct, it.p==null?"":Math.round(it.p*100)/100, it.d==null?"":Math.round(it.d*100)/100, it.p!=null?qualityLabel(it.p,it.d).l:""])];
