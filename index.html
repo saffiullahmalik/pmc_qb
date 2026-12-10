@@ -6955,9 +6955,16 @@ function studentDocId(roster, formB){ return `${roster}__${formB}`; }
 // The whole student list of one round (dashboard). Kept in this browser
 // between visits and reused while that round's summary says it hasn't
 // changed (1 read instead of hundreds); force=true always reloads.
+const studentsLoading = {};
 async function loadStudents(group, force){
   const roster = roundSlug(group||"");
   if(studentsCache && studentsCacheFor===roster && !force) return studentsCache;
+  if(studentsLoading[roster]) return studentsLoading[roster];
+  const p = loadStudentsNow(group, force, roster);
+  studentsLoading[roster] = p;
+  try{ return await p; } finally { if(studentsLoading[roster]===p) delete studentsLoading[roster]; }
+}
+async function loadStudentsNow(group, force, roster){
   const sum = await loadStudentSummary(roster, true);
   const ver = sum?.updatedAt || "";
   const lsKey = "pmcqb-students:"+roster;
@@ -9774,7 +9781,12 @@ function ensureCdStudentsLive(group){
   cdStudLiveFor = roster;
   let first = true;
   cdStudLiveUnsub = onSnapshot(query(collection(db,"students"), where("roster","==",roster)), snap=>{
-    if(studentsCacheFor!==roster) return;
+    if(studentsCacheFor!==roster){
+      if(snap.metadata?.fromCache) return;
+      studentsCache = snap.docs.map(d=>({id:d.id, ...d.data()})); studentsCacheFor = roster; first = false;
+      cdLateArrived(group, "students");
+      return;
+    }
     snap.docChanges().forEach(ch=>{
       const i = (studentsCache||[]).findIndex(s=>s.id===ch.doc.id);
       if(ch.type==="removed"){ if(i>=0) studentsCache.splice(i,1); return; }
@@ -10295,17 +10307,30 @@ function renderContestDashboard(){
 // overlapping loads, and with a slow connection the copy left on screen could
 // wait forever. Now they all wait for the same load, nothing waits longer than
 // 20 s, and an error is shown instead of an endless spinner.
-let cdLoadPromise = null, cdLoadFor = null, cdLoadSlow = false;
+let cdLoadPromise = null, cdLoadFor = null, cdSlowParts = new Set(), cdSlowFor = null;
+// Slow phone connections (Dec 2026, real report: "on mobile it keeps saying
+// slow internet, loading less data"). The dashboard waits a little for the
+// student list and the results, then shows what it has and keeps loading in
+// the background; whatever arrives later clears its note and redraws.
+function cdLateArrived(want, part){
+  if(cdSlowFor!==want || !cdSlowParts.delete(part)) return;
+  if(currentTab!=="dashboard" || cdGroup!==want || !document.getElementById("cd-body")) return;
+  const chips = document.querySelector(".cd-chips");
+  if(chips && levelsInRound(want).some(l=>!chips.querySelector(`[data-cd-level="${CSS.escape(l)}"]`))){ renderContestDashboard(); return; }
+  cdScheduleRender();
+}
 function withLimit(p, ms){ return Promise.race([p, new Promise(res=>setTimeout(()=>res("__timeout__"), ms))]); }
 async function loadDashboardData(want){
-  cdLoadSlow = false;
-  const r1 = await withLimit(loadStudents(want), 20000);
-  if(r1==="__timeout__"){ cdLoadSlow = true; }
+  cdSlowParts = new Set(); cdSlowFor = want;
+  // Students, results and merit settings load at the same time; the page
+  // waits at most 15 s in total, then shows what it has (the rest fills in).
+  const sp = loadStudents(want);
+  let ready = null, gp = null;
   if(cdSubsFor!==want){
     stopCdSubs(); cdSubsFor = want; cdSubsMap = new Map(); cdSubs = [];
     const ids = contests.filter(c=>paperRoundGroup(c)===want).map(c=>c.id);
     let pending = Math.ceil(ids.length/30);
-    const ready = new Promise(resolve=>{
+    ready = new Promise(resolve=>{
       if(!pending){ resolve(); return; }
       for(let i=0; i<ids.length; i+=30){
         let first = true;
@@ -10317,17 +10342,20 @@ async function loadDashboardData(want){
         }, err=>{ console.error(err); if(first){ first = false; if(--pending===0) resolve(); } }));
       }
     });
-    if(await withLimit(ready, 20000)==="__timeout__") cdLoadSlow = true;
-    try{
-      const snap = await withLimit(getDoc(doc(db,"resultSettings",roundSlug(want))), 15000);
-      cdSettings = (snap && snap!=="__timeout__" && snap.exists()) ? snap.data() : {...DEFAULT_RESULT_SETTINGS};
-    }catch(e){ console.warn(e); cdSettings = {...DEFAULT_RESULT_SETTINGS}; }
+    cdSettings = {...DEFAULT_RESULT_SETTINGS};
+    gp = getDoc(doc(db,"resultSettings",roundSlug(want))).then(sn=>{ if(cdSubsFor===want && sn.exists()) cdSettings = sn.data(); }, e=>console.warn(e));
   }
+  const [r1, r2, r3] = await Promise.all([withLimit(sp, 15000), ready ? withLimit(ready, 15000) : null, gp ? withLimit(gp, 15000) : null]);
+  if(r1==="__timeout__"){ cdSlowParts.add("students"); sp.then(()=>cdLateArrived(want, "students"), e=>console.warn(e)); }
+  if(r2==="__timeout__"){ cdSlowParts.add("results"); ready.then(()=>{ if(cdSubsFor===want) cdLateArrived(want, "results"); }); }
+  if(r3==="__timeout__"){ cdSlowParts.add("settings"); gp.then(()=>cdLateArrived(want, "settings")); }
+  if(r1!=="__timeout__") await sp; // surface a load error to the caller
 }
 async function loadAndRenderDashboard(){
   if(!document.getElementById("cd-body")) return;
   const want = cdGroup;
-  if(!studentsCache || studentsCacheFor!==roundSlug(want) || cdSubsFor!==want || cdLoadPromise){
+  const stillArriving = !cdLoadPromise && cdSlowFor===want && cdSlowParts.size>0 && cdSubsFor===want;
+  if(!stillArriving && (!studentsCache || studentsCacheFor!==roundSlug(want) || cdSubsFor!==want || cdLoadPromise)){
     const body = document.getElementById("cd-body");
     body.innerHTML = loadingState("Loading the student list and results…");
     try{
@@ -10404,7 +10432,12 @@ function renderDashboardBody(){
     console.error(err);
     body.innerHTML = `<div class="callout warn">Something went wrong showing this tab (${escapeHtml(err.message||String(err))}). Click ↻ to reload; if it keeps happening, send this message to the developer.</div>`;
   }
-  if(cdLoadSlow && document.getElementById("cd-body")) document.getElementById("cd-body").insertAdjacentHTML("afterbegin", `<div class="callout warn" style="margin-bottom:8px;">The connection is slow — some results may still be arriving. Click ↻ to reload.</div>`);
+  const usesResults = !["precontest","registration","dispatch","students"].includes(cdTab);
+  const waiting = [];
+  if(cdSlowFor===cdGroup && cdSlowParts.has("students")) waiting.push("the student list");
+  if(cdSlowFor===cdGroup && usesResults && cdSlowParts.has("results")) waiting.push("entered results");
+  if(cdSlowFor===cdGroup && cdTab==="settings" && cdSlowParts.has("settings")) waiting.push("the merit settings");
+  if(waiting.length && document.getElementById("cd-body")) document.getElementById("cd-body").insertAdjacentHTML("afterbegin", `<div class="callout" style="margin-bottom:8px;">⏳ Still loading ${waiting.join(" and ")} (slow connection). This page updates by itself when it arrives — no need to reload.</div>`);
 }
 function renderDashboardBodyInner(body){
   if(cdTab==="precontest") return renderDashPrecontest(body);
