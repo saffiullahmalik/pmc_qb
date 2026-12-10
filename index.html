@@ -16343,6 +16343,7 @@ async function openPaperQuestions(contestId){
   const st = {ids:[...(c.questionIds||[])], replaced:new Map(), removed:new Set(), added:[], applyTwins:true, pick:null};
   const qOf = id=>questions.find(q=>q.id===id);
   const uploaded = c.uploadStatus || {};
+  const paperRound = paperRoundGroup(c) || "";
   const draw = ()=>{
     const order = orderedQuestionIds({...c, questionIds: st.ids});
     const changes = st.replaced.size + st.removed.size + st.added.length;
@@ -16354,6 +16355,7 @@ async function openPaperQuestions(contestId){
         <td>${q?`<span class="pill">${escapeHtml(qKindLabel(q))}</span>`:""}</td>
         <td>${q ? `<b>${escapeHtml(q.titleEn||"Untitled")}</b>${isNew?' <span class="pill status-uploaded">new</span>':""}<div class="hint">${escapeHtml(qSnippet(q))}</div>` : `<span class="hint">Question ${escapeHtml(id)} no longer exists</span>`}</td>
         <td>${q ? `${escapeHtml(q.unit||"")}<div class="hint">${escapeHtml(DIFFS.find(d=>d.v===q.difficulty)?.l||q.difficulty||"")}</div>` : ""}</td>
+        <td>${q ? (()=>{ const r = effectiveRound(q); if(q.qType==="iq_puzzle" && q.generator) return `<span class="hint">IQ generator</span>`; if(!r) return `<span class="hint">no round tag</span>`; return roundNameKey(r)===roundNameKey(paperRound) ? `<span class="hint">${escapeHtml(r)}</span>` : `<span class="pill" style="background:var(--gold-soft,#fdf3d8); color:var(--gold,#8a6400);" title="Not from this paper's round">⚠ ${escapeHtml(r)}</span>`; })() : ""}</td>
         <td>${si?`<span class="pill status-${si.v}">${escapeHtml(si.l)}</span>`:""}${uploaded[id]?'<div class="hint">uploaded</div>':""}</td>
         <td style="white-space:nowrap;"><button class="btn small" data-pq-rep="${escapeHtml(id)}">↔ Replace</button> <button class="btn small ghost" style="color:var(--red);" data-pq-rm="${escapeHtml(id)}">✕ Remove</button></td>
       </tr>`; }).join("");
@@ -16365,7 +16367,7 @@ async function openPaperQuestions(contestId){
         ${isContestPhysical(c) ? `<div class="callout">Held on paper: after changing questions, print the question paper and the response sheets again (the bubble sheet follows the paper).</div>` : ""}
         ${session ? `<div class="callout">Built by session “${escapeHtml(session.name)}”: you can remove or replace questions here (the session is updated too), but not add — the session decides how many questions a paper has. A removed question's place is filled again by “Add more now”.</div>` : ""}
         ${twins.length ? `<label class="pk-opt"><input type="checkbox" id="pq-twins" ${st.applyTwins?"checked":""}/> Also change <b>${twins.map(t=>escapeHtml(t.contestLevel||paperDisplayName(t))).join(", ")}</b> — same paper in this round</label>` : ""}
-        <div class="table-wrap"><table class="data cd-table"><thead><tr><th>#</th><th>Type</th><th>Question</th><th>Chapter</th><th>Status</th><th></th></tr></thead><tbody>${rows || `<tr><td colspan="6" class="hint">No questions.</td></tr>`}</tbody></table></div>
+        <div class="table-wrap"><table class="data cd-table"><thead><tr><th>#</th><th>Type</th><th>Question</th><th>Chapter</th><th>Round</th><th>Status</th><th></th></tr></thead><tbody>${rows || `<tr><td colspan="7" class="hint">No questions.</td></tr>`}</tbody></table></div>
         <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; align-items:center;">
           ${session ? "" : `<button class="btn" id="pq-add">+ Add question</button>`}
           <span class="hint">${st.ids.length} question(s)${changes?` · <b>${changes} change(s) not saved yet</b>`:""}</span>
@@ -16393,12 +16395,13 @@ async function openPaperQuestions(contestId){
   // Picker: contest-ready questions of this category, not already on the paper.
   const pick = (replaceId)=>{
     const old = replaceId ? qOf(replaceId) : null;
-    const f = {q:"", kind: old ? (old.qType==="iq_puzzle"?"iq":isMcq(old)?"mcq":"typed") : "", all:false, cat:true, unused:true};
+    const f = {q:"", kind: old ? (old.qType==="iq_puzzle"?"iq":isMcq(old)?"mcq":"typed") : "", all:false, cat:true, unused:true, round:!!paperRound};
     const ready = q=>q.status==="finalized"||q.status==="uploaded"||(q.status==="in_review"&&q.peerReview?.outcome==="agree");
     const list = ()=>questions.filter(q=>!st.ids.includes(q.id)
       && (f.all || ready(q))
       && (!f.cat || (q.level||[]).includes(c.contestLevel))
       && (!f.unused || !(q.usedIn||[]).length)
+      && (!f.round || q.qType==="iq_puzzle" || roundNameKey(effectiveRound(q)||"")===roundNameKey(paperRound))
       && (!f.kind || (f.kind==="iq" ? q.qType==="iq_puzzle" : q.qType!=="iq_puzzle" && (f.kind==="mcq" ? isMcq(q) : !isMcq(q))))
       && (!f.q || `${q.titleEn||""} ${q.promptEn||""} ${q.unit||""} ${q.authorName||""}`.toLowerCase().includes(f.q.toLowerCase())));
     const ov = document.createElement("div");
@@ -16408,7 +16411,7 @@ async function openPaperQuestions(contestId){
       return L.slice(0,150).map(q=>{ const si = questionStatusInfo(q); return `<div class="pq-pick" style="display:flex; gap:10px; padding:8px; border-bottom:1px solid var(--border); align-items:flex-start;">
         ${q.graphicImage?`<img src="${q.graphicImage}" alt="" style="width:90px; max-height:70px; object-fit:contain; border:1px solid var(--border); border-radius:4px; background:#fff;"/>`:""}
         <div style="flex:1; min-width:0;"><b>${escapeHtml(q.titleEn||"Untitled")}</b> <span class="pill">${escapeHtml(qKindLabel(q))}</span> <span class="pill status-${si.v}">${escapeHtml(si.l)}</span>
-          <div class="hint">${escapeHtml(q.unit||"")} · ${escapeHtml(DIFFS.find(d=>d.v===q.difficulty)?.l||q.difficulty||"")} · ${escapeHtml((q.level||[]).join(", "))} · ${escapeHtml(q.authorName||"")}${(q.usedIn||[]).length?` · used in ${(q.usedIn||[]).length} paper(s)`:""}</div>
+          <div class="hint">${escapeHtml(q.unit||"")} · ${escapeHtml(DIFFS.find(d=>d.v===q.difficulty)?.l||q.difficulty||"")} · ${escapeHtml((q.level||[]).join(", "))} · ${escapeHtml(q.authorName||"")} · ${escapeHtml(effectiveRound(q)||"no round tag")}${(q.usedIn||[]).length?` · used in ${(q.usedIn||[]).length} paper(s)`:""}</div>
           <div style="font-size:12.5px;">${escapeHtml(qSnippet(q, 260))}</div></div>
         <button class="btn small primary" data-pq-choose="${escapeHtml(q.id)}">${replaceId?"Use this":"Add"}</button></div>`; }).join("") + (L.length>150?`<p class="hint" style="padding:8px;">Showing 150 of ${L.length} — search to narrow down.</p>`:"") || `<p class="hint" style="padding:12px;">No questions match. Try “Show drafts and unreviewed too”, untick “Not used in any paper yet”, or another type.</p>`; };
     ov.innerHTML = `<div class="drawer wide" style="width:min(900px,95vw);">
@@ -16418,6 +16421,7 @@ async function openPaperQuestions(contestId){
         <select id="pq-kind"><option value="">All types</option><option value="mcq" ${f.kind==="mcq"?"selected":""}>MCQ (not IQ)</option><option value="typed" ${f.kind==="typed"?"selected":""}>Number / expression (not IQ)</option><option value="iq" ${f.kind==="iq"?"selected":""}>IQ</option></select>
         <label style="font-size:12.5px; font-weight:400;"><input type="checkbox" id="pq-cat" checked/> ${escapeHtml(c.contestLevel||"")} only</label>
         <label style="font-size:12.5px; font-weight:400;"><input type="checkbox" id="pq-unused" checked/> Not used in any paper yet</label>
+        ${paperRound?`<label style="font-size:12.5px; font-weight:400;"><input type="checkbox" id="pq-round" checked/> ${escapeHtml(paperRound)} questions only</label>`:""}
         <label style="font-size:12.5px; font-weight:400;"><input type="checkbox" id="pq-all"/> Show drafts and unreviewed too</label>
       </div>
       <div id="pq-list" style="max-height:62vh; overflow:auto; padding:0 16px 12px;">${body()}</div></div>`;
@@ -16438,6 +16442,7 @@ async function openPaperQuestions(contestId){
     ov.querySelector("#pq-kind").addEventListener("change", e=>{ f.kind = e.target.value; refresh(); });
     ov.querySelector("#pq-cat").addEventListener("change", e=>{ f.cat = e.target.checked; refresh(); });
     ov.querySelector("#pq-unused").addEventListener("change", e=>{ f.unused = e.target.checked; refresh(); });
+    ov.querySelector("#pq-round")?.addEventListener("change", e=>{ f.round = e.target.checked; refresh(); });
     ov.querySelector("#pq-all").addEventListener("change", e=>{ f.all = e.target.checked; refresh(); });
     wire(); ov.querySelector("#pq-q").focus();
   };
@@ -16722,7 +16727,7 @@ let abState = null;
 function abDefaults(){
   const active = assignmentRounds().find(r=>!r.completed);
   return {round: active?.name || "", cats: LEVELS.filter(l=>levelFamily(l)==="PMC"), day:1, slot:1, physical:true, test:false,
-    nMcq:10, nNum:5, nIq:15, diffMode:"any", iqSource: isAdminUser ? "generate" : "bank", iqMix:"all", iqOpts:4, preferRound:true, skipUsed:true,
+    nMcq:10, nNum:5, nIq:15, diffMode:"any", iqSource: isAdminUser ? "generate" : "bank", iqMix:"all", iqOpts:4, roundMode:"only", skipUsed:true,
     topics:{}, duration:90, compact:true, openCat:""};
 }
 function abPool(st, cat, kind){
@@ -16734,7 +16739,13 @@ function abPool(st, cat, kind){
 // the chosen round first when asked to.
 function abPick(pool, n, st){
   const rk = roundNameKey(st.round||"");
-  const tiers = st.preferRound && rk ? [pool.filter(q=>roundNameKey(effectiveRound(q)||"")===rk), pool.filter(q=>roundNameKey(effectiveRound(q)||"")!==rk)] : [pool];
+  // roundMode: "only" (default) = questions of the chosen round only;
+  // "first" = that round first, then any other; "any" = no preference.
+  // Real report (Dec 2026): Round 3 PMC-4 got older 4-option questions
+  // because the builder silently filled a shortage from other rounds.
+  const inR = q=>roundNameKey(effectiveRound(q)||"")===rk;
+  const mode = rk ? (st.roundMode||"only") : "any";
+  const tiers = mode==="only" ? [pool.filter(inR)] : mode==="first" ? [pool.filter(inR), pool.filter(q=>!inR(q))] : [pool];
   const out = [];
   for(const tier of tiers){
     const byUnit = new Map(); iqShuffle(tier).forEach(q=>{ const u = q.unit||"—"; if(!byUnit.has(u)) byUnit.set(u, []); byUnit.get(u).push(q); });
@@ -16767,9 +16778,10 @@ function openAutoBuilder(){
       const mcq = abPool(st, cat, "mcq"), num = abPool(st, cat, "num");
       const rk = roundNameKey(st.round||"");
       const inRound = l=>rk ? l.filter(q=>roundNameKey(effectiveRound(q)||"")===rk).length : 0;
+      const noTag = l=>rk ? l.filter(q=>!effectiveRound(q)).length : 0;
       const iqBank = st.iqSource==="bank" ? abIqBankPool(cat, st).length : null;
       const lead = st.sameAs?.[cat] || cat;
-      return {cat, lead, nM:abN(st, lead, "mcq"), nN:abN(st, lead, "num"), nI:abN(st, lead, "iq"), mcq:mcq.length, mcqRound:inRound(mcq), num:num.length, numRound:inRound(num), iqBank, plan: iqLevelPlanFor(cat, abN(st, lead, "iq"))};
+      return {cat, lead, nM:abN(st, lead, "mcq"), nN:abN(st, lead, "num"), nI:abN(st, lead, "iq"), mcq:mcq.length, mcqRound:inRound(mcq), mcqNoTag:noTag(mcq), num:num.length, numRound:inRound(num), numNoTag:noTag(num), iqBank, plan: iqLevelPlanFor(cat, abN(st, lead, "iq"))};
     });
     const chapters = st.openCat ? chaptersForLevel(st.openCat) : [];
     root.innerHTML = `<div class="overlay" id="ov"><div class="drawer wide">
@@ -16789,7 +16801,7 @@ function openAutoBuilder(){
         <div class="field" style="margin:0;" ${st.iqSource==="generate"?"":"hidden"}><label>IQ options</label><select id="ab-iqopts">${[3,4,5,6].map(n=>`<option ${st.iqOpts===n?"selected":""}>${n}</option>`).join("")}</select></div>
       </div>
       <div style="display:flex; gap:14px; flex-wrap:wrap; margin:8px 0;">
-        <label style="display:flex; gap:5px; align-items:center; font-weight:400;"><input type="checkbox" id="ab-prefer" ${st.preferRound?"checked":""} /> Questions tagged for this round first</label>
+        <label style="display:flex; gap:5px; align-items:center; font-weight:400;">Questions from <select id="ab-rmode"><option value="only" ${(st.roundMode||"only")==="only"?"selected":""}>this round only</option><option value="first" ${st.roundMode==="first"?"selected":""}>this round first, then older rounds</option><option value="any" ${st.roundMode==="any"?"selected":""}>any round</option></select></label>
         <label style="display:flex; gap:5px; align-items:center; font-weight:400;"><input type="checkbox" id="ab-skip" ${st.skipUsed?"checked":""} /> Skip questions already used in a paper</label>
         <label style="display:flex; gap:5px; align-items:center; font-weight:400;"><input type="checkbox" id="ab-phys" ${st.physical?"checked":""} /> Held on paper (physical)</label>
         <label style="display:flex; gap:5px; align-items:center; font-weight:400;"><input type="checkbox" id="ab-compact" ${st.compact?"checked":""} /> Compact print layout (saves paper)</label>
@@ -16799,8 +16811,8 @@ function openAutoBuilder(){
       <div class="table-wrap"><table class="data cd-table"><thead><tr><th>Category</th><th title="Two or three categories can sit the same paper, e.g. PMC-7 and VSS Sem 0">Paper</th><th>MCQs</th><th>Number entry</th><th>IQ</th><th>Total</th><th>Topics</th></tr></thead><tbody>
         ${rows.map(r=>`<tr><td><b>${escapeHtml(r.cat)}</b></td>
           <td><select data-ab-same="${escapeHtml(r.cat)}"><option value="">Its own paper</option>${st.cats.filter(o=>o!==r.cat && !st.sameAs?.[o]).map(o=>`<option value="${escapeHtml(o)}" ${st.sameAs?.[r.cat]===o?"selected":""}>Same paper as ${escapeHtml(o)}</option>`).join("")}</select></td>
-          <td>${abCountInput(st, r, "mcq", r.nM)}<div class="mono hint ${r.mcq<r.nM?"cd-bad":""}">${r.mcq} available${st.preferRound&&st.round?` (${r.mcqRound} this round)`:""}</div></td>
-          <td>${abCountInput(st, r, "num", r.nN)}<div class="mono hint ${r.num<r.nN?"cd-bad":""}">${r.num} available${st.preferRound&&st.round?` (${r.numRound} this round)`:""}</div></td>
+          <td>${abCountInput(st, r, "mcq", r.nM)}<div class="mono hint ${((st.round&&(st.roundMode||"only")==="only")?r.mcqRound:r.mcq)<r.nM?"cd-bad":""}">${st.round&&st.roundMode!=="any" ? `${r.mcqRound} this round` + ((st.roundMode||"only")==="only" ? "" : ` · ${r.mcq} in all`) + (r.mcqNoTag?` · ${r.mcqNoTag} with no round tag`:"") : `${r.mcq} available`}</div></td>
+          <td>${abCountInput(st, r, "num", r.nN)}<div class="mono hint ${((st.round&&(st.roundMode||"only")==="only")?r.numRound:r.num)<r.nN?"cd-bad":""}">${st.round&&st.roundMode!=="any" ? `${r.numRound} this round` + ((st.roundMode||"only")==="only" ? "" : ` · ${r.num} in all`) + (r.numNoTag?` · ${r.numNoTag} with no round tag`:"") : `${r.num} available`}</div></td>
           <td>${abCountInput(st, r, "iq", r.nI)}<div class="mono hint">${st.iqSource==="generate" ? `new: levels ${r.plan.join("")}` : `<span class="${r.iqBank<r.nI?"cd-bad":""}">${r.iqBank} in bank</span>`}</div></td>
           <td class="mono"><b>${r.nM+r.nN+r.nI}</b>${Object.keys(st.counts?.[r.lead]||{}).length && r.lead===r.cat ? `<div><button class="btn ghost small" data-ab-reset="${escapeHtml(r.cat)}" title="Use the numbers above the table">↺ default</button></div>` : ""}</td>
           <td><button class="btn small" data-ab-topics="${escapeHtml(r.cat)}">${st.openCat===r.cat?"Hide":"Choose"}</button>${(st.topics[r.cat]?.mcq?.length||st.topics[r.cat]?.num?.length)?` <span class="hint">custom</span>`:""}</td></tr>`).join("")}
@@ -16819,7 +16831,7 @@ function openAutoBuilder(){
       st.round = document.getElementById("ab-round").value; st.day = +document.getElementById("ab-day").value||1; st.slot = +document.getElementById("ab-slot").value||1; st.duration = +document.getElementById("ab-dur").value||90;
       st.nMcq = Math.max(0, +document.getElementById("ab-nmcq").value||0); st.nNum = Math.max(0, +document.getElementById("ab-nnum").value||0); st.nIq = Math.max(0, +document.getElementById("ab-niq").value||0);
       st.diffMode = document.getElementById("ab-diff").value; st.iqSource = document.getElementById("ab-iqsrc").value; st.iqMix = document.getElementById("ab-iqmix")?.value || st.iqMix; st.iqOpts = +(document.getElementById("ab-iqopts")?.value||st.iqOpts);
-      st.preferRound = document.getElementById("ab-prefer").checked; st.skipUsed = document.getElementById("ab-skip").checked; st.physical = document.getElementById("ab-phys").checked; st.compact = document.getElementById("ab-compact").checked; st.test = document.getElementById("ab-test").checked;
+      st.roundMode = document.getElementById("ab-rmode").value; st.skipUsed = document.getElementById("ab-skip").checked; st.physical = document.getElementById("ab-phys").checked; st.compact = document.getElementById("ab-compact").checked; st.test = document.getElementById("ab-test").checked;
       st.cats = [...root.querySelectorAll("[data-ab-cat]:checked")].map(x=>x.dataset.abCat);
       st.counts = st.counts || {};
       root.querySelectorAll("[data-ab-n]").forEach(inp=>{ if(inp.disabled) return; const [cat, k] = inp.dataset.abN.split("|"); const v = Math.max(0, Math.min(k==="iq"?40:60, parseInt(inp.value,10)||0));
@@ -16858,7 +16870,7 @@ async function runAutoBuild(st){
   const clash = plans.flatMap(p=>[p.name, ...p.followers.map(f=>abPaperName(st, f))]).filter(n=>activeContests().some(c=>c.name===n)).map(name=>({name}));
   if(clash.length && !(await confirmDialog(`A paper named "${clash[0].name}" already exists${clash.length>1?` (and ${clash.length-1} more)`:""}. Build another one with the same name anyway?`))) return;
   const short = plans.filter(p=>p.mcq.length<abN(st,p.cat,"mcq") || p.num.length<abN(st,p.cat,"num"));
-  if(short.length && !(await confirmDialog(`Not enough questions for: ${short.map(p=>`${p.cat} (${p.mcq.length}/${abN(st,p.cat,"mcq")} MCQ, ${p.num.length}/${abN(st,p.cat,"num")} number)`).join("; ")}. Build these papers with fewer questions?`))) return;
+  if(short.length && !(await confirmDialog(`Not enough questions for: ${short.map(p=>`${p.cat} (${p.mcq.length}/${abN(st,p.cat,"mcq")} MCQ, ${p.num.length}/${abN(st,p.cat,"num")} number)`).join("; ")}. ${st.round && (st.roundMode||"only")==="only" ? `\n\nOnly questions tagged "${st.round.trim()}" are used. Questions with no round tag can be tagged in Admin & Analytics → Round report; or choose "this round first, then older rounds".\n\n` : " "}Build these papers with fewer questions?`))) return;
   const root = document.getElementById("modal-root");
   root.innerHTML = `<div class="overlay"><div class="gate-card" style="width:min(460px,94vw); text-align:left;"><h2 style="margin-top:0; font-size:16px;">Building papers…</h2><p id="ab-msg">Starting…</p><div class="cd-bar"><span id="ab-bar" style="width:0%"></span></div></div></div>`;
   const msg = (t, f)=>{ const m = document.getElementById("ab-msg"); if(m) m.textContent = t; const b = document.getElementById("ab-bar"); if(b && f!=null) b.style.width = Math.round(f*100)+"%"; };
