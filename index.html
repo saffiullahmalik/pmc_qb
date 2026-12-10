@@ -9844,6 +9844,119 @@ const ROUND_EDIT_FIELDS = [
   {k:"vssFlag", l:"Already in VSS"}, {k:"inviteGroup", l:"Invite group (picks the official message)"},
 ];
 const PROFILE_SYNC_KEYS = ["name","fatherName","category","school","city","district","phone","whatsapp","center"];
+/* Admin undo (Dec 2026, real request: "let admin overwrite, reset or delete
+   any mistake done by response entry staff or the reg desk -- erase that
+   specific student or entry so the flow remains in control"). In the round
+   student editor, admins only: reset the desk record (verification, desk
+   photo, slip, a roll number the desk gave), delete or correct a response
+   entry (with its scanned copy), clear a cheating report, clear a calling
+   answer. Every action needs a reason and is kept in the student's history
+   and the activity log. */
+async function renderAdminUndo(group, enr){
+  const box = document.getElementById("rse-admin"); if(!box) return;
+  const roster = roundSlug(group), formB = enr.formB;
+  const now = ()=>new Date().toISOString();
+  const by = currentUser.email, byName = currentUser.displayName || currentUser.email;
+  let st, subs = [], contact = null;
+  try{
+    const sd = await getDoc(doc(db,"students",studentDocId(roster, formB)));
+    st = sd.exists() ? {id:sd.id, ...sd.data()} : enr;
+    const papers = cdPapers(group);
+    for(const c of papers){ const d = await getDoc(doc(db,"examSubmissions",`${c.id}_${formB}`)); if(d.exists()) subs.push({c, id:d.id, ...d.data()}); }
+    const cd = await getDoc(doc(db,"contactList",studentDocId(roster, formB))).catch(()=>null);
+    if(cd && cd.exists()) contact = {id:cd.id, ...cd.data()};
+  }catch(err){ console.error(err); box.innerHTML = `<div class="callout warn">Couldn't load (${escapeHtml(err.code||err.message)}).</div>`; return; }
+  if(!document.getElementById("rse-admin")) return;
+  const reg = st.registration;
+  const deskBits = [
+    reg ? `${reg.status==="verified"?"✓ Verified":"✗ Not verified"} by ${escapeHtml(reg.byName||reg.by||"—")} · ${fmtDate(reg.at)}${reg.remark?` · “${escapeHtml(reg.remark)}”`:""}` : "Not at the desk yet",
+    st.rollNo!=null ? `Roll ${escapeHtml(String(st.rollNo))}${st.rollFromDesk?" (given at the desk)":" (from the uploaded list)"}` : "",
+    st.deskPhoto ? `📷 desk photo ${fmtDate(st.deskPhoto.at)}` : "",
+    st.deskSlip ? `🎫 slip ${fmtDate(st.deskSlip.at)}` : ""].filter(Boolean).join(" · ");
+  const hasDesk = !!(reg || st.deskPhoto || st.deskSlip || st.rollFromDesk);
+  const subLine = x=>`<div class="hint">${escapeHtml(paperShortLabel(x.c))}: entered by ${escapeHtml(x.updatedByName||x.enteredByName||"—")} · ${fmtDate(x.updatedAt)} · ${x.entryMethod==="scan"||x.hasScan?"scanned":"typed"} · ${x.score??0}/${x.totalQuestions??"?"}${x.verifyStatus==="ok"?" · ✓ checked":x.verifyStatus==="issue"?" · ✗ sent back":""}${x.cheating?` · <span style="color:var(--red);">🚩 cheating reported</span>`:""}</div>`;
+  const att = contact && (contact.status || contact.accommodation || contact.guests);
+  box.innerHTML = `<div class="cd-card-title">Admin — undo or correct staff mistakes</div>
+    <div class="field" style="margin:0 0 8px;"><label>Reason (required, kept in the history)</label><input id="au-reason" placeholder="e.g. desk verified the wrong student" /></div>
+    <div style="margin-bottom:10px;"><b>Registration desk</b><div class="hint">${deskBits}</div>
+      ${hasDesk ? `<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:4px;">
+        <label class="hint"><input type="checkbox" id="au-photo" ${st.deskPhoto?"checked":""} ${st.deskPhoto?"":"disabled"}> also delete the desk photo</label>
+        ${st.rollFromDesk ? `<label class="hint"><input type="checkbox" id="au-roll" checked> also take back roll ${escapeHtml(String(st.rollNo))} (the number is not reused)</label>` : ""}
+        <button class="btn small" id="au-desk" style="color:var(--red);">↺ Reset desk record</button></div>` : ""}</div>
+    <div style="margin-bottom:10px;"><b>Response entry</b>
+      ${subs.length ? subs.map(x=>`<div style="margin-top:4px;">${subLine(x)}<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:3px;">
+          <button class="btn small" data-au-fix="${escapeHtml(x.c.id)}">✎ Correct answers</button>
+          ${x.cheating ? `<button class="btn small" data-au-cheat="${escapeHtml(x.id)}">Clear cheating report</button>` : ""}
+          <button class="btn small" data-au-del="${escapeHtml(x.id)}" style="color:var(--red);">🗑 Delete this entry</button></div></div>`).join("")
+        : `<div class="hint">No answers entered for this student.</div>`}</div>
+    <div><b>Calls &amp; attendance</b><div class="hint">${contact ? `${escapeHtml(contact.status ? ({confirmed:"Confirmed",declined:"Not coming",no_response:"No response"})[contact.status]||contact.status : "No answer yet")}${contact.coordinatorName?` · coordinator ${escapeHtml(contact.coordinatorName)}`:""}` : "Not on the calling list"}</div>
+      ${att ? `<button class="btn small" id="au-att" style="margin-top:4px;">↺ Clear attendance answer (calls log kept)</button>` : ""}</div>`;
+  const reason = ()=>{ const v = (document.getElementById("au-reason")?.value||"").trim(); if(!v){ toast("Write the reason first"); document.getElementById("au-reason")?.focus(); } return v; };
+  const after = msg=>{ toast(msg); renderAdminUndo(group, enr); if(currentTab==="dashboard") cdScheduleRender(); };
+  document.getElementById("au-desk")?.addEventListener("click", async e=>{
+    const why = reason(); if(!why) return;
+    const delPhoto = document.getElementById("au-photo")?.checked, takeRoll = !!document.getElementById("au-roll")?.checked;
+    if(!(await confirmDialog(`Reset ${st.name||formB}'s desk record? The desk will see them as not registered and must check them again.${delPhoto?" The desk photo is deleted.":""}${takeRoll?` Roll ${st.rollNo} is taken back.`:""}`, {danger:true}))) return;
+    e.target.disabled = true;
+    try{
+      if(delPhoto) await deleteStudentPhoto(formB, "desk");
+      const t = now();
+      const entry = {status:"admin_reset", remark:why, by, byName, at:t};
+      await updateDoc(doc(db,"students",st.id), {registration:deleteField(), deskPhoto:deleteField(), deskSlip:deleteField(),
+        ...(takeRoll ? {rollNo:deleteField(), rollFromDesk:deleteField()} : {}),
+        regHistory:[...(st.regHistory||[]).slice(-9), entry], updatedAt:t});
+      if(studentsCacheFor===roster){ const s0 = (studentsCache||[]).find(x=>x.formB===formB); if(s0){ delete s0.registration; delete s0.deskPhoto; delete s0.deskSlip; if(takeRoll){ delete s0.rollNo; delete s0.rollFromDesk; } } }
+      auditStudent({kind:"admin_reset", formB, roster, round:group, summary:`Desk record reset${delPhoto?", desk photo deleted":""}${takeRoll?`, roll ${st.rollNo} taken back`:""}: ${why}`});
+      logActivity("desk_reset", `Reset desk record of ${st.name||formB} (${group}): ${why}`, st.id);
+      after("Desk record reset");
+    }catch(err){ console.error(err); toast("Couldn't reset ("+(err.code||err.message)+")"); e.target.disabled = false; }
+  });
+  box.querySelectorAll("[data-au-del]").forEach(b=>b.addEventListener("click", async ()=>{
+    const why = reason(); if(!why) return;
+    const x = subs.find(y=>y.id===b.dataset.auDel); if(!x) return;
+    if(!(await confirmDialog(`Delete ${st.name||formB}'s answers on ${paperShortLabel(x.c)} (entered by ${x.updatedByName||"—"})? The scanned copy is deleted too. Response entry will show them as not entered, so their sheet can be scanned again.`, {danger:true}))) return;
+    b.disabled = true;
+    try{
+      await deleteDoc(doc(db,"scanProofs",x.id)).catch(()=>{});
+      await deleteDoc(doc(db,"examSubmissions",x.id));
+      if(cdSubsMap.has(x.id)){ cdSubsMap.delete(x.id); cdSubs = [...cdSubsMap.values()]; }
+      auditStudent({kind:"admin_reset", formB, roster, round:group, summary:`Response entry deleted (${paperShortLabel(x.c)}, entered by ${x.updatedByName||"—"}, ${x.score??0}/${x.totalQuestions??"?"}): ${why}`});
+      logActivity("response_deleted", `Deleted ${st.name||formB}'s entry on ${paperDisplayName(x.c)}: ${why}`, x.id);
+      after("Entry deleted");
+    }catch(err){ console.error(err); toast("Couldn't delete ("+(err.code||err.message)+")"); b.disabled = false; }
+  }));
+  box.querySelectorAll("[data-au-cheat]").forEach(b=>b.addEventListener("click", async ()=>{
+    const why = reason(); if(!why) return;
+    const x = subs.find(y=>y.id===b.dataset.auCheat); if(!x) return;
+    if(!(await confirmDialog(`Clear the cheating report on ${st.name||formB} (by ${x.cheating?.byName||"—"})? They count in the merit list again.`))) return;
+    b.disabled = true;
+    try{
+      await updateDoc(doc(db,"examSubmissions",x.id), {cheating:deleteField(), meritStatus:"eligible", reviewStatus:"cleared",
+        entryHistory:[...(x.entryHistory||[]).slice(-9), {kind:"admin_clear_cheating", by, byName, at:now(), note:why}]});
+      auditStudent({kind:"admin_reset", formB, roster, round:group, summary:`Cheating report cleared (${paperShortLabel(x.c)}): ${why}`});
+      logActivity("cheating_cleared", `Cleared cheating report on ${st.name||formB}: ${why}`, x.id);
+      after("Cheating report cleared");
+    }catch(err){ console.error(err); toast("Couldn't clear ("+(err.code||err.message)+")"); b.disabled = false; }
+  }));
+  box.querySelectorAll("[data-au-fix]").forEach(b=>b.addEventListener("click", ()=>{
+    vfContestId = b.dataset.auFix; vfCenter = ""; vfOpen = formB; vfPendingOpen = true; stopVfSubs();
+    closeModal(); switchTab("verify");
+  }));
+  document.getElementById("au-att")?.addEventListener("click", async e=>{
+    const why = reason(); if(!why) return;
+    if(!(await confirmDialog(`Clear ${st.name||formB}'s attendance answer (status, accommodation, guests)? The call log stays.`))) return;
+    e.target.disabled = true;
+    try{
+      await updateDoc(doc(db,"contactList",contact.id), {status:"", statusAt:now(), reason:"", accommodation:"", guests:0, updatedAt:now(), updatedBy:by, updatedByName:byName,
+        history:arrayUnion({at:now(), by, byName, change:`Admin cleared the attendance answer: ${why}`}),
+        ...(contact.coordinatorEmail && contact.coordinatorEmail!==by ? {notify:{at:now(), by, byName, change:`Attendance answer cleared by admin: ${why}`}} : {})});
+      const cc = cdContacts.get(contact.id); if(cc) Object.assign(cc, {status:"", reason:"", accommodation:"", guests:0});
+      auditStudent({kind:"admin_reset", formB, roster, round:group, summary:`Attendance answer cleared: ${why}`});
+      logActivity("attendance_cleared", `Cleared attendance answer of ${st.name||formB}: ${why}`, contact.id);
+      after("Attendance answer cleared");
+    }catch(err){ console.error(err); toast("Couldn't clear ("+(err.code||err.message)+")"); e.target.disabled = false; }
+  });
+}
 async function openRoundStudentEditor(group, formB){
   if(!canManageContests){ toast("Only admins and contest managers can edit students"); return; }
   group = group || cdGroup;
@@ -9873,7 +9986,8 @@ async function openRoundStudentEditor(group, formB){
     </form>
     <p class="hint">Saved to this round's list and the student's profile${cdContacts.size?", and to the calling list if they're on it":""}. Every change is recorded in the student's history.</p>
     ${enr ? (()=>{ const ps = roundPaperFor(group, enr); return `<div class="callout" style="margin-top:6px;">Paper: ${!enr.category ? "<b>none</b> — choose a category above" : ps.length ? ps.map(c=>`<b>${escapeHtml(paperDisplayName(c))}</b>${isContestPhysical(c)?"":" <span class=\"hint\">(not yet marked as held on paper)</span>"}`).join(", ") : `<b>no ${escapeHtml(enr.category)} paper in this round yet</b> — build or copy one in the Contests tab`}. <span class="hint">A student sits their category's paper; change the category to change the paper.</span></div>`; })() : ""}
-    <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">${formB ? `<button class="btn" id="rse-profile">👤 Full profile (photos, history)</button>` : ""}${enr ? `<button class="btn" id="rse-sheet">🖨 Print response sheet</button><button class="btn ghost" id="rse-remove" style="color:var(--red);">Remove from this round</button>` : ""}<span style="flex:1;"></span><button class="btn primary" id="rse-save">${formB?"Save changes":"Add student"}</button></div>`;
+    <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">${formB ? `<button class="btn" id="rse-profile">👤 Full profile (photos, history)</button>` : ""}${enr ? `<button class="btn" id="rse-sheet">🖨 Print response sheet</button><button class="btn ghost" id="rse-remove" style="color:var(--red);">Remove from this round</button>` : ""}<span style="flex:1;"></span><button class="btn primary" id="rse-save">${formB?"Save changes":"Add student"}</button></div>
+    ${formB && enr && isAdminUser ? `<div class="cd-card" id="rse-admin" style="margin-top:12px; border-left:3px solid var(--red);"><div class="cd-card-title">Admin — undo or correct staff mistakes</div>${loadingState("")}</div>` : ""}`;
   // Photos (Dec 2026, real request: "where is the complete profile with
   // photo of the student"): the profile photo and today's desk photo, side by side.
   if(formB) readPhotoDoc(formB).then(d=>{
@@ -9903,6 +10017,7 @@ async function openRoundStudentEditor(group, formB){
     }catch(err){ console.error(err); toast("Couldn't open the profile ("+(err.code||err.message)+")"); btn.disabled = false; }
   });
   document.getElementById("rse-sheet")?.addEventListener("click", ()=>printStudentSheet(group, enr));
+  if(formB && enr && isAdminUser) renderAdminUndo(group, enr);
   document.getElementById("rse-remove")?.addEventListener("click", async e=>{
     const btn = e.target; btn.disabled = true;
     try{
@@ -13022,6 +13137,7 @@ function drawSavedAnswersOnSheet(g, c, ansBy, k, showKey){
    live listener as Response Entry, so it stays cheap and current. */
 let vfContestId = (()=>{ try{ return localStorage.getItem("pmcqb-vf-contest")||""; }catch(e){ return ""; } })();
 let vfCenter = (()=>{ try{ return localStorage.getItem("pmcqb-vf-center")||""; }catch(e){ return ""; } })();
+let vfPendingOpen = false;
 let vfUnsub = null, vfFor = null, vfSubs = new Map(), vfReady = false, vfTab = "pending", vfOpen = null, vfQuery = "";
 const vfStatusOf = s=>!s.hasScan ? "noscan" : (s.verifyStatus==="ok" ? "ok" : s.verifyStatus==="issue" ? "issue" : "pending");
 function stopVfSubs(){ if(vfUnsub){ vfUnsub(); vfUnsub = null; } vfFor = null; vfReady = false; }
@@ -13053,7 +13169,8 @@ function renderVerify(){
     vfUnsub = onSnapshot(vfCenter ? query(base, where("contestId","==",c.id), where("center","==",vfCenter)) : query(base, where("contestId","==",c.id)), snap=>{
       vfSubs = new Map(snap.docs.map(d=>[d.data().formB, {id:d.id, ...d.data()}]));
       vfReady = true;
-      if(currentTab==="verify" && !vfOpen) renderVfList(c);
+      if(currentTab==="verify" && vfPendingOpen && vfOpen){ vfPendingOpen = false; openVfItem(c, vfOpen); }
+      else if(currentTab==="verify" && !vfOpen) renderVfList(c);
     }, err=>{ console.error(err); const b = document.getElementById("vf-body"); if(b) b.innerHTML = `<div class="callout warn">Couldn't load (${escapeHtml(err.code||err.message)}).</div>`; });
   } else if(vfOpen) openVfItem(c, vfOpen); else renderVfList(c);
 }
