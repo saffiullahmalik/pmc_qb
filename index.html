@@ -9865,6 +9865,7 @@ async function openRoundStudentEditor(group, formB){
   const body = document.getElementById("rse-body"); if(!body) return;
   body.innerHTML = `
     ${formB && !enr ? `<div class="callout warn">This student isn't on ${escapeHtml(group)}'s list yet — saving adds them.</div>` : ""}
+    ${formB ? `<div id="rse-photos" style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; margin-bottom:10px;">${loadingState("")}</div>` : ""}
     <form id="rse-form" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:8px;">
       ${ROUND_EDIT_FIELDS.map(f=>f.k==="vssFlag" ? `<div class="field" style="margin:0;"><label>${f.l}</label><select name="vssFlag"><option value="" ${cur.vssFlag?"":"selected"}>No</option><option value="1" ${cur.vssFlag?"selected":""}>Yes — desk asks how many VSS classes</option></select></div>`
         : f.k==="category" ? `<div class="field" style="margin:0;"><label>${f.l}</label><select name="category"><option value="">—</option>${(catsInRound.length?catsInRound:LEVELS).map(l=>`<option ${cur.category===l?"selected":""}>${l}</option>`).join("")}</select></div>`
@@ -9872,8 +9873,35 @@ async function openRoundStudentEditor(group, formB){
     </form>
     <p class="hint">Saved to this round's list and the student's profile${cdContacts.size?", and to the calling list if they're on it":""}. Every change is recorded in the student's history.</p>
     ${enr ? (()=>{ const ps = roundPaperFor(group, enr); return `<div class="callout" style="margin-top:6px;">Paper: ${!enr.category ? "<b>none</b> — choose a category above" : ps.length ? ps.map(c=>`<b>${escapeHtml(paperDisplayName(c))}</b>${isContestPhysical(c)?"":" <span class=\"hint\">(not yet marked as held on paper)</span>"}`).join(", ") : `<b>no ${escapeHtml(enr.category)} paper in this round yet</b> — build or copy one in the Contests tab`}. <span class="hint">A student sits their category's paper; change the category to change the paper.</span></div>`; })() : ""}
-    <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">${formB && canManageContests && profiles.has(formB) ? `<button class="btn" id="rse-profile">Open full profile (photo, history)</button>` : ""}${enr ? `<button class="btn" id="rse-sheet">🖨 Print response sheet</button><button class="btn ghost" id="rse-remove" style="color:var(--red);">Remove from this round</button>` : ""}<span style="flex:1;"></span><button class="btn primary" id="rse-save">${formB?"Save changes":"Add student"}</button></div>`;
-  document.getElementById("rse-profile")?.addEventListener("click", ()=>openProfile(formB));
+    <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">${formB ? `<button class="btn" id="rse-profile">👤 Full profile (photos, history)</button>` : ""}${enr ? `<button class="btn" id="rse-sheet">🖨 Print response sheet</button><button class="btn ghost" id="rse-remove" style="color:var(--red);">Remove from this round</button>` : ""}<span style="flex:1;"></span><button class="btn primary" id="rse-save">${formB?"Save changes":"Add student"}</button></div>`;
+  // Photos (Dec 2026, real request: "where is the complete profile with
+  // photo of the student"): the profile photo and today's desk photo, side by side.
+  if(formB) readPhotoDoc(formB).then(d=>{
+    const el = document.getElementById("rse-photos"); if(!el) return;
+    const pp = photoParts(d);
+    const tile = (src, label)=>`<div style="text-align:center;"><div style="width:96px; aspect-ratio:3/4; border:1px solid var(--border); border-radius:8px; overflow:hidden; background:var(--surface-2,#f4f4f4); display:flex; align-items:center; justify-content:center;">${src ? `<img src="${src}" alt="" style="width:100%; height:100%; object-fit:cover;">` : `<span class="hint" style="font-size:11px; padding:4px;">No photo</span>`}</div><div class="hint" style="font-size:11px; margin-top:2px;">${label}</div></div>`;
+    el.innerHTML = tile(pp.profile?.photo, "Profile photo")
+      + (pp.desk?.photo ? tile(pp.desk.photo, "Desk photo"+(pp.desk.at?" · "+escapeHtml(String(pp.desk.at).slice(0,10)):"")) : "")
+      + `<div class="hint" style="font-size:12px; max-width:260px;">${pp.profile?.photo||pp.desk?.photo ? "" : "No photo on record yet. "}To add or change a photo, open <b>👤 Full profile</b> below.</div>`;
+  });
+  document.getElementById("rse-profile")?.addEventListener("click", async e=>{
+    const btn = e.target; btn.disabled = true;
+    try{
+      let p = profilesCache?.get(formB) || null;
+      if(!p){ const d = await getDoc(doc(db,"studentProfiles",formB)); if(d.exists()) p = {...d.data(), formB}; }
+      if(!p){
+        // On this round's list but no profile yet: make one from the round's details.
+        const now = new Date().toISOString();
+        p = {formB, createdAt:now, createdBy:currentUser.email, updatedAt:now, updatedBy:currentUser.email};
+        PROFILE_SYNC_KEYS.forEach(k=>{ if(cur[k]) p[k] = cur[k]; });
+        await setDoc(doc(db,"studentProfiles",formB), p, {merge:true});
+        await touchProfilesMeta();
+        auditStudent({kind:"profile_created", formB, roster, round:group, summary:`Profile created from "${group}" list`});
+      }
+      (profilesCache || (profilesCache = new Map())).set(formB, p);
+      openProfile(formB);
+    }catch(err){ console.error(err); toast("Couldn't open the profile ("+(err.code||err.message)+")"); btn.disabled = false; }
+  });
   document.getElementById("rse-sheet")?.addEventListener("click", ()=>printStudentSheet(group, enr));
   document.getElementById("rse-remove")?.addEventListener("click", async e=>{
     const btn = e.target; btn.disabled = true;
