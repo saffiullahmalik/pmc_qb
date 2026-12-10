@@ -604,6 +604,11 @@
   .field select, .field input, .field textarea{ max-width:100%; box-sizing:border-box; }
   .admin-grid > *{ min-width:0; }
   .cd-head h1{ margin:0; font-size:20px; }
+  .sync-pill{ font-size:12px; font-weight:600; padding:3px 10px; border-radius:999px; white-space:nowrap; }
+  .sync-pill.ok{ background:var(--accent-soft,#e6f4f1); color:var(--accent); }
+  .sync-pill.wait{ background:var(--gold-soft,#fdf3dc); color:var(--gold,#a16207); }
+  .sync-pill.off{ background:var(--red-soft,#fde8e8); color:var(--red,#b91c1c); }
+  #net-banner{ position:fixed; left:0; right:0; top:0; z-index:9999; background:#b91c1c; color:#fff; text-align:center; font-size:13px; font-weight:600; padding:6px 12px; }
   .cd-actions{ display:flex; gap:6px; flex-wrap:wrap; }
   .cd-filters{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px; }
   .cd-filters select{ min-height:38px; }
@@ -1827,14 +1832,26 @@ function toastKind(msg){
   if(m.startsWith("enter ") || m.startsWith("pick ") || m.startsWith("fill in") || m.startsWith("set a target") || m.includes("must be at least") || m.startsWith("maximum")) return "warn";
   return "success";
 }
+// No internet (Dec 2026): a red bar on every screen, and failed saves say so
+// plainly instead of showing an error code.
+function updateNetBanner(){
+  let b = document.getElementById("net-banner");
+  if(navigator.onLine===false){
+    if(!b){ b = document.createElement("div"); b.id = "net-banner"; document.body.appendChild(b); }
+    b.textContent = "No internet on this device — saving won't work until it's back. What you typed stays on screen.";
+  } else if(b) b.remove();
+}
+window.addEventListener("load", ()=>updateNetBanner());
 function toast(msg){
   const t = document.getElementById("toast");
+  if(/^couldn't/i.test(msg) && (navigator.onLine===false || /unavailable|deadline-exceeded|network|offline/i.test(msg)))
+    msg = "Couldn't save — no internet connection. Check the connection and try again (nothing on screen was lost).";
   const kind = toastKind(msg);
   const icon = kind==="error" ? "✕" : kind==="warn" ? "⚠" : "✓";
   t.innerHTML = `<span aria-hidden="true">${icon}</span> ${escapeHtml(msg)}`;
   t.className = "toast show "+kind;
   clearTimeout(toast._h);
-  toast._h = setTimeout(()=>t.classList.remove("show"), 2400);
+  toast._h = setTimeout(()=>t.classList.remove("show"), kind==="error" ? 6000 : 2400);
 }
 function slugEmail(e){ return String(e||"").toLowerCase().replace(/[^a-z0-9@.]/g,"_"); }
 
@@ -2224,7 +2241,7 @@ document.getElementById("signout-btn").addEventListener("click", ()=>signOut(aut
 document.getElementById("mobile-signout-btn").addEventListener("click", ()=>signOut(auth));
 function switchTab(tab){
   if(document.getElementById("modal-root").hasChildNodes()) closeModal();
-  if(tab!=="responses" && typeof stopReSubs==="function") stopReSubs();
+  if(tab!=="responses" && typeof stopReSubs==="function"){ stopReSubs(); stopReStudLive(); reStudents = null; }
   if(tab!=="responses" && typeof stopCamStream==="function") stopCamStream();
   if(tab!=="verify" && typeof stopVfSubs==="function") stopVfSubs();
   if(tab!=="regdesk" && typeof stopRdSubs==="function") stopRdSubs();
@@ -6964,17 +6981,15 @@ async function loadStudents(group, force){
   studentsLoading[roster] = p;
   try{ return await p; } finally { if(studentsLoading[roster]===p) delete studentsLoading[roster]; }
 }
+// Always read from the server (Dec 2026, real report: a phone showed fewer
+// students than the laptop on the same dashboard). The copy this browser used
+// to keep was reused until the list was re-uploaded, so students added,
+// moved or registered since then were missing on that device.
 async function loadStudentsNow(group, force, roster){
-  const sum = await loadStudentSummary(roster, true);
-  const ver = sum?.updatedAt || "";
-  const lsKey = "pmcqb-students:"+roster;
-  if(!force && ver){
-    try{ const c = JSON.parse(localStorage.getItem(lsKey)||"null"); if(c && c.ver===ver && Array.isArray(c.list)){ studentsCache = c.list; studentsCacheFor = roster; return studentsCache; } }catch(_){}
-  }
+  try{ localStorage.removeItem("pmcqb-students:"+roster); }catch(_){}
   const snap = await getDocs(query(collection(db,"students"), where("roster","==",roster)));
   studentsCache = snap.docs.map(d=>({id:d.id, ...d.data()}));
   studentsCacheFor = roster;
-  try{ localStorage.setItem(lsKey, JSON.stringify({ver, list:studentsCache})); }catch(_){ /* too big for storage: fine */ }
   return studentsCache;
 }
 function normalizeFormB(v){ return String(v??"").replace(/\D/g,""); }
@@ -7148,23 +7163,34 @@ async function loadReStudents(c){
   const roster = rosterOf(c);
   const key = roster+"|"+c.contestLevel+"|"+reCenter;
   if(reStudents && reStudentsKey===key) return reStudents;
-  // Same round/centre/category on this phone again: reuse the copy saved
-  // last time while the list hasn't been re-uploaded (summary updatedAt).
-  const ver = studentSummaries[roster]?.updatedAt || "";
-  const lsKey = "pmcqb-re-students:"+key;
-  if(ver){ try{ const cc = JSON.parse(localStorage.getItem(lsKey)||"null"); if(cc && cc.ver===ver){ reStudents = cc.list; reStudentsKey = key; return reStudents; } }catch(_){} }
+  // Live list (Dec 2026): a student added or moved on another device shows
+  // here within seconds; no copy saved on the phone is reused.
+  try{ localStorage.removeItem("pmcqb-re-students:"+key); }catch(_){}
   const base = collection(db,"students");
-  let snap = await getDocs(reCenter ? query(base, where("roster","==",roster), where("category","==",c.contestLevel), where("center","==",reCenter)) : query(base, where("roster","==",roster), where("category","==",c.contestLevel)));
-  let list = snap.docs.map(d=>({id:d.id, ...d.data()}));
+  const q = reCenter ? query(base, where("roster","==",roster), where("category","==",c.contestLevel), where("center","==",reCenter)) : query(base, where("roster","==",roster), where("category","==",c.contestLevel));
+  stopReStudLive();
+  let list = await new Promise((res, rej)=>{
+    let first = true;
+    reStudLiveKey = key;
+    reStudLiveUnsub = onSnapshot(q, snap=>{
+      const l = snap.docs.map(d=>({id:d.id, ...d.data()}));
+      if(first){ first = false; res(l); return; }
+      if(reStudentsKey!==key || !l.length) return;
+      reStudents = l;
+      const cc = contests.find(x=>x.id===reContestId);
+      if(cc && !reStudent && currentTab==="responses") renderReList(cc);
+    }, err=>{ if(first){ first = false; rej(err); } else console.error(err); });
+  });
   // A list imported without a Category column: everyone is offered.
   if(!list.length && !reCenter){
-    snap = await getDocs(query(base, where("roster","==",roster), limit(5000)));
+    const snap = await getDocs(query(base, where("roster","==",roster), limit(5000)));
     list = snap.docs.map(d=>({id:d.id, ...d.data()})).filter(s=>!s.category);
   }
   reStudents = list; reStudentsKey = key;
-  if(ver){ try{ localStorage.setItem(lsKey, JSON.stringify({ver, list})); }catch(_){} }
   return list;
 }
+let reStudLiveUnsub = null, reStudLiveKey = "";
+function stopReStudLive(){ if(reStudLiveUnsub){ reStudLiveUnsub(); reStudLiveUnsub = null; } reStudLiveKey = ""; }
 function renderResponseEntry(){
   const main = document.getElementById("main");
   if(!dataReady.contests || !dataReady.questions){ main.innerHTML = `<div class="pagehead"><h1>Response Entry</h1></div>${loadingState("Loading…")}`; return; }
@@ -9410,13 +9436,17 @@ function renderCoord(){
 /* --- Contest Dashboard: Pre-contest tab (managers) --- */
 let cdContacts = new Map(), cdContactsFor = "", cdContactUnsub = null, cdContactsReady = false;
 let pcStatus = "", pcCoord = "", pcQuery = "", pcShow = 150, pcDraw = null, pcDay = "";
-function stopCdContacts(){ if(cdContactUnsub){ cdContactUnsub(); cdContactUnsub = null; } cdContactsFor = ""; cdContactsReady = false; }
+function stopCdContacts(){ if(cdContactUnsub){ cdContactUnsub(); cdContactUnsub = null; } cdContactsFor = ""; cdContactsReady = false; if(typeof cdContactSync!=="undefined") cdContactSync = {fromCache:true, at:null}; }
 function ensureCdContacts(group){
   const roster = roundSlug(group);
   if(cdContactsFor===roster && cdContactUnsub) return;
-  stopCdContacts(); cdContactsFor = roster; cdContacts = new Map();
-  cdContactUnsub = onSnapshot(query(collection(db,"contactList"), where("roster","==",roster)), snap=>{
-    snap.docChanges().forEach(ch=>{
+  stopCdContacts(); cdContactsFor = roster; cdContacts = new Map(); cdContactSync = {fromCache:true, at:null};
+  cdContactUnsub = onSnapshot(query(collection(db,"contactList"), where("roster","==",roster)), {includeMetadataChanges:true}, snap=>{
+    const fromCache = !!snap.metadata?.fromCache;
+    cdContactSync = {fromCache, at: fromCache ? cdContactSync.at : new Date()}; updateSyncPill();
+    const chs = snap.docChanges();
+    if(cdContactsReady && !chs.length) return;
+    chs.forEach(ch=>{
       if(ch.type==="removed"){ cdContacts.delete(ch.doc.id); return; }
       const fresh = {id:ch.doc.id, ...ch.doc.data()};
       const old = cdContacts.get(ch.doc.id); if(old){ Object.keys(old).forEach(k=>delete old[k]); Object.assign(old, fresh); } else cdContacts.set(ch.doc.id, fresh);
@@ -9777,29 +9807,56 @@ function openCoordAssignDialog(){
 let rgFilter = "", rgQuery = "", rgShow = 150, cdStudLiveUnsub = null, cdStudLiveFor = "";
 // While the Registration tab is open, keep the round list live so desk
 // check-ins appear as they happen (one read per student once, then changes).
+// Live sync status of the dashboard (Dec 2026, real report: "mobile is showing
+// different and less numbers than the laptop ... it will create chaos"). Each
+// live list says whether what is on screen came from the server or only from
+// this device's saved copy; the header shows it.
+let cdStudSync = {fromCache:true, at:null}, cdContactSync = {fromCache:true, at:null}, cdSubsSync = new Map(), cdStudWaiters = [];
 function ensureCdStudentsLive(group){
   const roster = roundSlug(group);
   if(cdStudLiveFor===roster && cdStudLiveUnsub) return;
   if(cdStudLiveUnsub) cdStudLiveUnsub();
-  cdStudLiveFor = roster;
-  let first = true;
-  cdStudLiveUnsub = onSnapshot(query(collection(db,"students"), where("roster","==",roster)), snap=>{
-    if(studentsCacheFor!==roster){
-      if(snap.metadata?.fromCache) return;
-      studentsCache = snap.docs.map(d=>({id:d.id, ...d.data()})); studentsCacheFor = roster; first = false;
-      cdLateArrived(group, "students");
-      return;
-    }
-    snap.docChanges().forEach(ch=>{
-      const i = (studentsCache||[]).findIndex(s=>s.id===ch.doc.id);
-      if(ch.type==="removed"){ if(i>=0) studentsCache.splice(i,1); return; }
-      const fresh = {id:ch.doc.id, ...ch.doc.data()};
-      if(i>=0) studentsCache[i] = fresh; else (studentsCache = studentsCache||[]).push(fresh);
-    });
-    if(first){ first = false; return; }
-    if(currentTab==="dashboard" && cdGroup===group && (cdTab==="registration" || cdTab==="students")) cdScheduleRender();
-  }, err=>console.error(err));
+  cdStudLiveFor = roster; cdStudSync = {fromCache:true, at:null};
+  let gotServer = false;
+  cdStudLiveUnsub = onSnapshot(query(collection(db,"students"), where("roster","==",roster)), {includeMetadataChanges:true}, snap=>{
+    const fromCache = !!snap.metadata?.fromCache;
+    cdStudSync = {fromCache, at: fromCache ? cdStudSync.at : new Date()};
+    updateSyncPill();
+    const have = studentsCacheFor===roster && studentsCache;
+    // A copy from this device is only used while nothing else is on screen;
+    // the server's list always replaces whatever is shown, in full.
+    if(fromCache && have) return;
+    const changed = !have || (!fromCache && !gotServer) || snap.docChanges().length>0;
+    if(!fromCache) gotServer = true;
+    if(!changed) return;
+    studentsCache = snap.docs.map(d=>({id:d.id, ...d.data()})); studentsCacheFor = roster;
+    cdStudWaiters = cdStudWaiters.filter(w=>{ if(w.roster!==roster) return true; w.res(studentsCache); return false; });
+    if(!have) return; // the first load draws the page itself
+    if(currentTab==="dashboard" && cdGroup===group){ cdLateArrived(group, "students"); cdScheduleRender(); }
+  }, err=>{ console.error(err); cdStudWaiters = cdStudWaiters.filter(w=>{ if(w.roster!==roster) return true; w.rej(err); return false; }); toast("Couldn't load the student list ("+(err.code||err.message)+")"); });
 }
+function cdStudentsReady(group){
+  const roster = roundSlug(group);
+  ensureCdStudentsLive(group);
+  if(studentsCacheFor===roster && studentsCache) return Promise.resolve(studentsCache);
+  return new Promise((res, rej)=>cdStudWaiters.push({roster, res, rej}));
+}
+function stopCdStudentsLive(){ if(cdStudLiveUnsub){ cdStudLiveUnsub(); cdStudLiveUnsub = null; } cdStudLiveFor = ""; cdStudSync = {fromCache:true, at:null}; }
+function updateSyncPill(){
+  const el = document.getElementById("cd-sync"); if(!el) return;
+  const parts = [cdStudSync];
+  if(cdContactUnsub) parts.push(cdContactSync);
+  cdSubsSync.forEach(v=>parts.push(v));
+  const offline = navigator.onLine===false;
+  const behind = parts.some(p=>p.fromCache);
+  const last = parts.map(p=>p.at).filter(Boolean).sort((a,b)=>b-a)[0];
+  const t = last ? last.toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", second:"2-digit"}) : "";
+  el.className = "sync-pill " + (offline ? "off" : behind ? "wait" : "ok");
+  el.innerHTML = offline ? "● Offline — showing this device's last copy" : behind ? "● Syncing with the server…" : `● Live — up to date${t?` (${t})`:""}`;
+  el.title = offline ? "No internet on this device. Numbers will update by themselves when it's back." : behind ? "Getting the latest numbers. They update by themselves." : "Every number here is the server's, and updates by itself as staff enter data.";
+}
+window.addEventListener("online", ()=>{ updateSyncPill(); updateNetBanner(); });
+window.addEventListener("offline", ()=>{ updateSyncPill(); updateNetBanner(); });
 function renderDashRegistration(body){
   ensureCdStudentsLive(cdGroup);
   ensureCdContacts(cdGroup);
@@ -10360,7 +10417,7 @@ function cdScheduleRender(){
     renderDashboardBody();
   }, 1500);
 }
-function stopCdSubs(){ cdUnsubs.forEach(u=>u()); cdUnsubs = []; cdSubsFor = null; }
+function stopCdSubs(){ cdUnsubs.forEach(u=>u()); cdUnsubs = []; cdSubsFor = null; if(typeof cdSubsSync!=="undefined") cdSubsSync = new Map(); }
 function cdPapers(group, level){ return contests.filter(c=>c.contestLevel && paperRoundGroup(c)===group && (!level || c.contestLevel===level)); }
 /* Events (Dec 2026, real request: "student list, pre-contest calls and the
    registration desk should be independent of contest preparation"). An
@@ -10435,6 +10492,7 @@ function renderContestDashboard(){
   main.innerHTML = `
     <div class="cd-head">
       <h1>Contest Dashboard</h1>
+      <span id="cd-sync" class="sync-pill wait">● Connecting…</span>
       <div class="cd-actions">
         <button class="btn small" id="cd-refresh" title="Reload students and results">↻</button>
         ${canManageContests ? `<button class="btn small" id="cd-new-event">+ New event</button>${eventFor(cdGroup)?`<button class="btn small" id="cd-edit-event" title="Edit this event">✎ Event</button>`:""}` : ""}
@@ -10451,8 +10509,9 @@ function renderContestDashboard(){
     </div>
     <div class="cd-tabs">${tabs.map(([k,l])=>`<button class="${cdTab===k?"active":""}" data-cd-tab="${k}">${l}</button>`).join("")}</div>
     <div id="cd-body"></div>`}`;
-  document.getElementById("cd-refresh").addEventListener("click", ()=>{ studentsCache = null; studentsCacheFor = ""; stopCdSubs(); renderContestDashboard(); });
-  document.getElementById("cd-group")?.addEventListener("change", e=>{ cdGroup = e.target.value; cdLevel = ""; stopCdSubs(); stopCdContacts(); if(cdStudLiveUnsub){ cdStudLiveUnsub(); cdStudLiveUnsub = null; cdStudLiveFor = ""; } cdShowAll = false; renderContestDashboard(); });
+  document.getElementById("cd-refresh").addEventListener("click", ()=>{ studentsCache = null; studentsCacheFor = ""; stopCdSubs(); stopCdStudentsLive(); stopCdContacts(); renderContestDashboard(); });
+  document.getElementById("cd-group")?.addEventListener("change", e=>{ cdGroup = e.target.value; cdLevel = ""; stopCdSubs(); stopCdContacts(); stopCdStudentsLive(); cdShowAll = false; renderContestDashboard(); });
+  updateSyncPill();
   main.querySelectorAll("[data-cd-level]").forEach(b=>b.addEventListener("click", ()=>{ cdLevel = b.dataset.cdLevel; cdShowAll = false; cdCenterFilter = ""; renderContestDashboard(); }));
   main.querySelectorAll("[data-cd-tab]").forEach(b=>b.addEventListener("click", ()=>{ cdTab = b.dataset.cdTab; renderContestDashboard(); }));
   document.getElementById("cd-xlsx").addEventListener("click", openDashDownloads);
@@ -10488,21 +10547,25 @@ async function loadDashboardData(want){
   cdSlowParts = new Set(); cdSlowFor = want;
   // Students, results and merit settings load at the same time; the page
   // waits at most 15 s in total, then shows what it has (the rest fills in).
-  const sp = loadStudents(want);
+  const sp = cdStudentsReady(want);
   let ready = null, gp = null;
   if(cdSubsFor!==want){
-    stopCdSubs(); cdSubsFor = want; cdSubsMap = new Map(); cdSubs = [];
+    stopCdSubs(); cdSubsFor = want; cdSubsMap = new Map(); cdSubs = []; cdSubsSync = new Map();
     const ids = contests.filter(c=>paperRoundGroup(c)===want).map(c=>c.id);
     let pending = Math.ceil(ids.length/30);
     ready = new Promise(resolve=>{
       if(!pending){ resolve(); return; }
       for(let i=0; i<ids.length; i+=30){
-        let first = true;
-        cdUnsubs.push(onSnapshot(query(collection(db,"examSubmissions"), where("contestId","in",ids.slice(i,i+30))), snap=>{
-          snap.docChanges().forEach(ch=>{ if(ch.type==="removed") cdSubsMap.delete(ch.doc.id); else cdSubsMap.set(ch.doc.id, {id:ch.doc.id, ...ch.doc.data()}); });
+        let first = true; const key = i;
+        cdSubsSync.set(key, {fromCache:true, at:null});
+        cdUnsubs.push(onSnapshot(query(collection(db,"examSubmissions"), where("contestId","in",ids.slice(i,i+30))), {includeMetadataChanges:true}, snap=>{
+          const fromCache = !!snap.metadata?.fromCache;
+          cdSubsSync.set(key, {fromCache, at: fromCache ? cdSubsSync.get(key)?.at : new Date()}); updateSyncPill();
+          const chs = snap.docChanges();
+          chs.forEach(ch=>{ if(ch.type==="removed") cdSubsMap.delete(ch.doc.id); else cdSubsMap.set(ch.doc.id, {id:ch.doc.id, ...ch.doc.data()}); });
           cdSubs = [...cdSubsMap.values()];
           if(first){ first = false; if(--pending===0) resolve(); }
-          else if(currentTab==="dashboard" && cdGroup===want) cdScheduleRender();
+          else if(chs.length && currentTab==="dashboard" && cdGroup===want) cdScheduleRender();
         }, err=>{ console.error(err); if(first){ first = false; if(--pending===0) resolve(); } }));
       }
     });
