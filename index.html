@@ -214,6 +214,16 @@
   .cdl .cdl-group{ margin:4px 0 8px; } .cdl .cdl-gh{ font-size:12.5px; margin-bottom:3px; }
   .cdl .cdl-opts{ display:flex; flex-wrap:wrap; gap:4px 14px; font-size:13px; } .cdl .cdl-opts label{ display:flex; gap:5px; align-items:center; }
   .cdl .cdl-presets{ display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
+  .cdl .cdl-bar{ display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:6px 0; }
+  .cdl .cdl-q{ flex:1; min-width:160px; max-width:280px; margin-left:auto; }
+  .cdl .cdl-colwrap{ position:relative; }
+  .cdl .cdl-colpop{ width:240px; max-height:60vh; overflow:auto; }
+  .cdl .cdl-colpop label{ padding:1px 0; }
+  .cdl .cdl-h{ cursor:pointer; } .cdl .cdl-h:hover{ color:var(--accent); }
+  .cdl .cdl-x{ border:0; background:none; color:var(--ink-3,#888); cursor:pointer; font-size:11px; padding:0 2px; }
+  .cdl .cdl-x:hover{ color:var(--red,#c33); }
+  .cdl .cdl-foot{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; padding-top:10px; border-top:1px solid var(--border); }
+  .cdl .cdl-foot #cdl-count{ margin-right:auto; }
   .co-scores{ font-size:12px; color:var(--text); margin-top:2px; }
   .ct-scores{ font-size:12.5px; margin-top:4px; }
   .co-star{ background:var(--gold-soft); color:var(--gold); font-weight:600; }
@@ -244,6 +254,7 @@
   .co-card{ display:flex; gap:10px; align-items:center; border:1px solid var(--border); border-radius:10px; padding:10px 12px; background:var(--surface); cursor:pointer; }
   .co-main{ flex:1; min-width:0; }
   .co-name{ font-weight:600; font-size:15px; }
+  .co-school{ max-width:220px; white-space:normal; font-size:12.5px; }
   .ca-actions{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px; padding:8px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2,#f6f8f7); position:sticky; top:0; z-index:2; }
   .ca-sheet th{ vertical-align:top; white-space:nowrap; }
   .ca-th{ position:relative; }
@@ -9346,6 +9357,7 @@ function coSortVal(c, k){
   if(k==="final") return r && !r.absent ? r.final : null;
   if(k==="rank") return r?.catRank ?? null;
   if(k==="name") return String(c.name||"").toLowerCase();
+  if(k==="school") return c.school ? String(c.school).toLowerCase() : null;
   if(k==="cat") return String(c.category||"");
   if(k==="district") return String(c.district||c.city||"").toLowerCase();
   if(k==="centre") return String(c.center||c.testCity||"")+"|"+String(c.testDay||"");
@@ -9365,10 +9377,10 @@ function coTableHtml(list, scope, coordName, showMax){
   const th = (k, l, title)=>`<th class="co-th" data-co-sort="${k}" title="${title||"Sort"}">${l}${coSort.k===k ? (coSort.dir>0?" ▲":" ▼") : ""}</th>`;
   const num = v=>v==null ? `<span class="hint">—</span>` : fmtScore(v);
   return `<div class="table-wrap co-table-wrap"><table class="data cd-table co-table"><thead><tr>
-    ${th("name","Student")}${th("cat","Category")}${th("district","District")}${th("centre","Centre / day")}${th("r1","R1","Round 1 score")}${th("r2","R2","Round 2 score")}${th("r3","R3","Round 3 score (after results are published)")}${pub?th("rank","Rank","Rank in their category"):""}${th("status","Attendance")}${scope==="all"?"<th>Coordinator</th>":""}<th>Call</th></tr></thead><tbody>
+    ${th("name","Student")}${th("cat","Category")}${th("district","District")}${th("school","School")}${th("centre","Centre / day")}${th("r1","R1","Round 1 score")}${th("r2","R2","Round 2 score")}${th("r3","R3","Round 3 score (after results are published)")}${pub?th("rank","Rank","Rank in their category"):""}${th("status","Attendance")}${scope==="all"?"<th>Coordinator</th>":""}<th>Call</th></tr></thead><tbody>
     ${list.slice(0,showMax).map(c=>{ const r = c.result, tel = phoneDigits(c.phone); return `<tr class="${r?.highlight?"co-hl":""}" data-co-open="${escapeHtml(c.id)}">
       <td>${r?.highlight?"⭐ ":""}<b>${escapeHtml(c.name||c.formB)}</b>${c.fatherName?`<div class="hint">s/o ${escapeHtml(c.fatherName)}</div>`:""}</td>
-      <td>${escapeHtml(c.category||"")}</td><td>${escapeHtml(c.district||c.city||"")}</td><td>${escapeHtml(c.center||c.testCity||"")}${c.testDay?`<div class="hint">${escapeHtml(c.testDay)}</div>`:""}</td>
+      <td>${escapeHtml(c.category||"")}</td><td>${escapeHtml(c.district||c.city||"")}</td><td class="co-school">${escapeHtml(c.school||"")}</td><td>${escapeHtml(c.center||c.testCity||"")}${c.testDay?`<div class="hint">${escapeHtml(c.testDay)}</div>`:""}</td>
       <td class="mono">${num(c.r1)}</td><td class="mono">${num(c.r2)}</td>
       <td class="mono">${!r ? `<span class="hint">pending</span>` : r.absent ? `<span class="hint">absent</span>` : `<b>${fmtScore(r.r3)}</b>${r.r3Max?`<span class="hint">/${r.r3Max}</span>`:""}`}</td>
       ${pub?`<td class="mono">${r?.catRank!=null?`${r.catRank}${r.tied?"=":""}`:`<span class="hint">—</span>`}</td>`:""}
@@ -9526,7 +9538,7 @@ function renderCoord(){
       : `<p class="hint" style="margin:0 0 6px;">Round 3 scores show here once the admin publishes the results. Until then you see Round 1 and Round 2.</p>`}
     ${scope==="all" && published ? coHighlightTableHtml(poolC) : ""}
     <div class="cd-chips co-chips co-view">${scope==="mine" ? `<button class="btn small" id="co-xlsx-mine" title="Pick centres, categories and the columns you need">⬇ Download a list…</button>` : ""}<button class="${coView!=="table"?"active":""}" data-co-view="cards">🗂 Cards</button><button class="${coView==="table"?"active":""}" data-co-view="table">📊 Scores table</button>
-      ${coView==="table" ? `<select id="co-sort" title="Sort by">${[["r2","Round 2"],["r1","Round 1"],["r3","Round 3"],...(published?[["rank","Category rank"]]:[]),["name","Name"],["district","District"],["centre","Centre / day"],["cat","Category"],["status","Attendance"]].map(([k,l])=>`<option value="${k}" ${coSort.k===k?"selected":""}>Sort: ${l}</option>`).join("")}</select><button class="btn small" id="co-sort-dir" title="Ascending / descending">${coSort.dir>0?"▲ Low → high":"▼ High → low"}</button>` : ""}</div>
+      ${coView==="table" ? `<select id="co-sort" title="Sort by">${[["r2","Round 2"],["r1","Round 1"],["r3","Round 3"],...(published?[["rank","Category rank"]]:[]),["name","Name"],["district","District"],["school","School"],["centre","Centre / day"],["cat","Category"],["status","Attendance"]].map(([k,l])=>`<option value="${k}" ${coSort.k===k?"selected":""}>Sort: ${l}</option>`).join("")}</select><button class="btn small" id="co-sort-dir" title="Ascending / descending">${coSort.dir>0?"▲ Low → high":"▼ High → low"}</button>` : ""}</div>
     <input type="search" id="co-q" placeholder="Search name, phone, city, district" value="${escapeHtml(coQuery)}" class="co-search" />
     ${days.length>1 ? `<div class="cd-chips co-chips"><button class="${!coDay?"active":""}" data-co-day="">All days</button>${days.map(d=>`<button class="${coDay===d?"active":""}" data-co-day="${escapeHtml(d)}">📅 ${escapeHtml(d)} (${pool.filter(c=>c.testDay===d).length})</button>`).join("")}</div>` : ""}
     <div class="cd-chips co-chips">${FILTERS.map(([k,l,f])=>`<button class="${coFilter===k?"active":""}" data-co-filter="${k}">${l} (${pool.filter(c=>f(c) && (!coDay || c.testDay===coDay)).length})</button>`).join("")}</div>
@@ -10360,92 +10372,139 @@ async function exportHotelList(contacts, round, label){
 // Pre-contest manager's download (and anyone on the Everyone view): the whole
 // list on screen -- summary by centre and district, confirmed students, the
 // hotel list and everyone.
-// Targeted download (Dec 2026): pick centres, categories, days, coordinators,
-// attendance and the columns you need; one clean sheet (or one per centre /
-// category). Used by coordinators (their own students) and pre-contest
-// managers / admins / contest managers (everyone).
+// Targeted download (Dec 2026, redesigned as a small spreadsheet): pick a
+// ready-made list (Score / Contact / Confirmation & stay / Everything), then
+// filter rows with ▾ on any column heading (Excel-style checklist), sort by
+// clicking a heading, ✕ removes a column, "☰ Columns" adds one. Used by
+// coordinators (their own students) and pre-contest managers / admins /
+// contest managers (everyone).
+// Column: [key, label, value fn, filterable]
 const CDL_COLS = [
-  ["basic","Student",[["name","Name",c=>c.name||""],["formB","Form B",c=>c.formB||""],["category","Category",c=>c.category||""],["district","District",c=>c.district||c.city||""],["centre","Test centre",c=>c.center||c.testCity||""]]],
-  ["more","More details",[["rollNo","Roll no",c=>c.rollNo??""],["father","Father name",c=>c.fatherName||""],["day","Test day",c=>c.testDay||""],["city","City",c=>c.city||""],["school","School",c=>c.school||""]]],
-  ["scores","Scores",[["r1","Round 1",c=>c.r1??""],["r2","Round 2",c=>c.r2??""],["r3","Round 3",c=>!c.result ? "pending" : c.result.absent ? "absent" : (c.result.r3??"")],["rank","Category rank",c=>c.result?.catRank!=null ? `${c.result.catRank}${c.result.tied?"=":""}` : ""],["hl","Highlighted",c=>c.result?.highlight ? "⭐ Yes" : ""]]],
+  ["basic","Student",[["name","Name",c=>c.name||""],["formB","Form B",c=>c.formB||""],["category","Category",c=>c.category||"",true],["school","School",c=>c.school||"",true],["district","District",c=>c.district||c.city||"",true],["centre","Test centre",c=>c.center||c.testCity||"",true]]],
+  ["more","More details",[["rollNo","Roll no",c=>c.rollNo??""],["father","Father name",c=>c.fatherName||""],["day","Test day",c=>c.testDay||"",true],["city","City",c=>c.city||"",true]]],
+  ["scores","Scores",[["r1","Round 1",c=>c.r1??""],["r2","Round 2",c=>c.r2??""],["r3","Round 3",c=>!c.result ? "pending" : c.result.absent ? "absent" : (c.result.r3??"")],["rank","Category rank",c=>c.result?.catRank!=null ? `${c.result.catRank}${c.result.tied?"=":""}` : ""],["hl","Highlighted",c=>c.result?.highlight ? "⭐ Yes" : "",true]]],
   ["contact","Phone numbers",[["phone","Phone",c=>c.phone||""],["wa","WhatsApp",c=>c.whatsapp||""],["alt","Other numbers",c=>(c.altPhones||[]).map(a=>`${a.label||""} ${a.number}`.trim()).join("; ")]]],
-  ["att","Confirmation & stay",[["status","Attendance",c=>c.status?attLabel(c.status):(wasContacted(c)?"Called, no answer yet":"Not contacted")],["accom","Accommodation",c=>accomText(c)],["guests","Guests",c=>c.status==="confirmed"?guestsOf(c):""],["comment","Comment",c=>c.reason||""]]],
-  ["calls","Calls",[["coord","Coordinator",c=>c.coordinatorEmail ? (c.coordinatorName||coordNameOf(c.coordinatorEmail)) : "Not assigned"],["calls","Calls",c=>c.callCount||0],["last","Last call",c=>c.lastContactAt ? String(c.lastContactAt).slice(0,16).replace("T"," ") : ""],["msg","Official message sent",c=>c.officialSentAt?"Yes":""]]],
+  ["att","Confirmation & stay",[["status","Attendance",c=>c.status?attLabel(c.status):(wasContacted(c)?"Called, no answer yet":"Not contacted"),true],["accom","Accommodation",c=>accomText(c),true],["guests","Guests",c=>c.status==="confirmed"?guestsOf(c):"",true],["comment","Comment",c=>c.reason||""]]],
+  ["calls","Calls",[["coord","Coordinator",c=>c.coordinatorEmail ? (c.coordinatorName||coordNameOf(c.coordinatorEmail)) : "Not assigned",true],["calls","Calls",c=>c.callCount||0],["last","Last call",c=>c.lastContactAt ? String(c.lastContactAt).slice(0,16).replace("T"," ") : ""],["msg","Official message sent",c=>c.officialSentAt?"Yes":"",true]]],
 ];
 const CDL_PRESETS = [
-  ["score","Score list",["name","formB","category","district","centre","r1","r2","r3","rank","hl"]],
-  ["contact","Contact list",["name","formB","category","district","centre","father","phone","wa","alt"]],
+  ["score","Score list",["name","formB","category","school","district","centre","r1","r2","r3","rank","hl"]],
+  ["contact","Contact list",["name","formB","category","school","district","centre","father","phone","wa","alt"]],
   ["att","Confirmation & stay",["name","formB","category","district","centre","day","phone","status","accom","guests","comment"]],
   ["all","Everything",CDL_COLS.flatMap(g=>g[2].map(x=>x[0]))],
 ];
-const CDL_ATT = [["confirmed","Confirmed",c=>c.status==="confirmed"],["declined","Not coming",c=>c.status==="declined"],["pending","Contacted, no decision",c=>wasContacted(c) && c.status!=="confirmed" && c.status!=="declined"],["none","Not contacted",c=>!wasContacted(c)]];
 let cdlState = null;
 function openCallsDownload(rows, round, opts={}){
-  const cols = (()=>{ try{ return JSON.parse(localStorage.getItem("pmcqb-cdl-cols")||"null"); }catch(_){ return null; } })() || CDL_PRESETS[0][2];
-  const centreOf = c=>c.center||c.testCity||"(no centre)", dayOf = c=>c.testDay||"(no day)", coordOf = c=>c.coordinatorEmail||"";
-  const vals = f=>Array.from(new Set(rows.map(f))).sort();
-  const D = {centre:vals(centreOf), cat:vals(c=>c.category||"(no category)").sort((a,b)=>LEVELS.indexOf(a)-LEVELS.indexOf(b)), day:vals(dayOf), coord:vals(coordOf)};
-  const pick = (k, cur)=>new Set(cur && D[k].includes(cur) ? [cur] : D[k]);
-  const st = cdlState = {cols:new Set(cols), centre:pick("centre", opts.centre), cat:pick("cat", opts.category), day:pick("day", opts.day), coord:new Set(opts.coord!=null && D.coord.includes(opts.coord) ? [opts.coord] : D.coord), att:new Set(CDL_ATT.map(a=>a[0])), hlOnly:false,
-    sort: rows.some(c=>c.result && !c.result.absent) ? "r3" : "r2", split:"one"};
+  const groups = CDL_COLS.map(([g,gl,cs])=>[g, gl, cs.filter(c=>opts.showCoord || c[0]!=="coord")]);
+  const allCols = groups.flatMap(g=>g[2]);
+  const colOf = k=>allCols.find(c=>c[0]===k);
+  const saved = (()=>{ try{ return JSON.parse(localStorage.getItem("pmcqb-cdl-cols2")||"null"); }catch(_){ return null; } })();
+  const cellVal = (k, c)=>{ const v = colOf(k)[2](c); return v==="" || v==null ? "(blank)" : String(v); };
+  const hasR3 = rows.some(c=>c.result && !c.result.absent), hasR2 = rows.some(c=>c.r2!=null && c.r2!=="");
+  const st = cdlState = {cols:new Set((saved||CDL_PRESETS[0][2]).filter(k=>colOf(k))), f:{}, q:"", sort: hasR3 ? {k:"r3",dir:-1} : hasR2 ? {k:"r2",dir:-1} : {k:"name",dir:1}, split:"one", open:"", fq:""};
+  // Start from what is on screen behind (centre / category / day / coordinator chosen there).
+  const preset = (k, v)=>{ if(v==null || v==="") return; const vals = new Set(rows.map(c=>cellVal(k,c))); if(vals.has(v) && vals.size>1) st.f[k] = new Set([v]); };
+  preset("centre", opts.centre); preset("category", opts.category); preset("day", opts.day);
+  if(opts.showCoord && opts.coord!=null){ const r = rows.find(c=>(c.coordinatorEmail||"")===opts.coord); if(r) preset("coord", cellVal("coord", r)); }
   const root = document.getElementById("modal-root");
-  const allCols = CDL_COLS.flatMap(g=>g[2]);
-  const filtered = ()=>rows.filter(c=>st.centre.has(centreOf(c)) && st.cat.has(c.category||"(no category)") && st.day.has(dayOf(c)) && st.coord.has(coordOf(c)) && CDL_ATT.some(([k,,f])=>st.att.has(k) && f(c)) && (!st.hlOnly || c.result?.highlight));
-  const sortRows = list=>{ const num = v=>v==null||v===""||isNaN(+v) ? null : +v;
-    const key = {r3:c=>num(c.result && !c.result.absent ? c.result.r3 : null), r2:c=>num(c.r2), r1:c=>num(c.r1), rank:c=>c.result?.catRank??null}[st.sort];
-    return list.slice().sort((a,b)=>{
-      if(st.sort==="name") return String(a.name||"").localeCompare(String(b.name||""));
-      if(st.sort==="centre") return centreOf(a).localeCompare(centreOf(b)) || String(a.category||"").localeCompare(String(b.category||"")) || String(a.name||"").localeCompare(String(b.name||""));
-      const x = key(a), y = key(b); if(x==null && y==null) return String(a.name||"").localeCompare(String(b.name||"")); if(x==null) return 1; if(y==null) return -1;
-      return st.sort==="rank" ? x-y : y-x; }); };
+  const passes = (c, k)=>!st.f[k] || st.f[k].has(cellVal(k, c));
+  const num = v=>v==null || v==="" || isNaN(+v) ? null : +v;
+  const sortVal = (k, c)=>{
+    if(k==="r3") return c.result && !c.result.absent ? num(c.result.r3) : null;
+    if(k==="rank") return c.result?.catRank ?? null;
+    if(k==="r1"||k==="r2"||k==="calls"||k==="guests"||k==="rollNo") return num(colOf(k)[2](c));
+    const v = colOf(k)[2](c); return v==="" || v==null ? null : String(v);
+  };
+  const sortRows = list=>{ const {k, dir} = st.sort; return list.slice().sort((a,b)=>{
+    const x = sortVal(k,a), y = sortVal(k,b);
+    if(x==null && y==null) return String(a.name||"").localeCompare(String(b.name||""));
+    if(x==null) return 1; if(y==null) return -1;
+    const d = typeof x==="number" && typeof y==="number" ? x-y : String(x).localeCompare(String(y), undefined, {numeric:true});
+    return d*dir || String(a.name||"").localeCompare(String(b.name||"")); }); };
+  const filtered = ()=>{ const qv = st.q.trim().toLowerCase();
+    return rows.filter(c=>Object.keys(st.f).every(k=>passes(c,k)) && (!qv || [c.name, c.formB, c.school, c.district, c.city, c.fatherName].some(x=>String(x||"").toLowerCase().includes(qv)))); };
+  // Each column's checklist lists the values left after the OTHER filters (like Excel).
+  const optionsFor = k=>{ const cnt = {}; rows.filter(c=>Object.keys(st.f).every(k2=>k2===k || passes(c,k2))).forEach(c=>{ const v = cellVal(k,c); cnt[v] = (cnt[v]||0)+1; });
+    return Object.entries(cnt).sort((a,b)=>k==="category" ? LEVELS.indexOf(a[0])-LEVELS.indexOf(b[0]) || a[0].localeCompare(b[0]) : a[0].localeCompare(b[0], undefined, {numeric:true})); };
   const chosenCols = ()=>allCols.filter(c=>st.cols.has(c[0]));
-  const checks = (k, list, label)=>list.length<2 ? "" : `<div class="cdl-group"><div class="cdl-gh"><b>${label}</b> <a href="#" data-cdl-all="${k}">all</a> · <a href="#" data-cdl-none="${k}">none</a></div><div class="cdl-opts">${list.map(v=>`<label><input type="checkbox" data-cdl-f="${k}" value="${escapeHtml(v)}" ${st[k].has(v)?"checked":""}/> ${escapeHtml(k==="coord" ? coordNameOf(v, rows) : v)} <span class="hint">${rows.filter(c=>(k==="centre"?centreOf(c):k==="cat"?(c.category||"(no category)"):k==="day"?dayOf(c):coordOf(c))===v).length}</span></label>`).join("")}</div></div>`;
+  const sheetKey = c=>st.split==="one" ? "List" : st.split==="centre" ? cellVal("centre",c) : st.split==="cat" ? cellVal("category",c) : `${cellVal("centre",c)} ${cellVal("category",c)}`;
+  const filterText = k=>{ const o = optionsFor(k), s = st.f[k]; if(!s) return "All"; const on = o.filter(([v])=>s.has(v)); return on.length===1 ? on[0][0] : on.length===0 ? "None" : `${on.length} of ${o.length}`; };
   const draw = ()=>{
     const list = sortRows(filtered()), cc = chosenCols();
-    const groupsN = st.split==="one" ? 1 : new Set(list.map(c=>st.split==="centre" ? centreOf(c) : st.split==="cat" ? (c.category||"") : centreOf(c)+"|"+(c.category||""))).size;
-    root.innerHTML = `<div class="overlay" id="cdl-ov"><div class="drawer wide cdl">
-      <div class="drawer-head"><div><h2 style="margin:0; font-size:17px;">⬇ Download a list</h2><div class="hint">${escapeHtml(round)} · ${rows.length} student(s) available</div></div><button class="btn small ghost" id="cdl-close">Close</button></div>
-      <div class="cdl-sec"><div class="cdl-title">1. Which students</div>
-        ${checks("centre", D.centre, "Test centre")}${checks("cat", D.cat, "Category")}${checks("day", D.day, "Test day")}${opts.showCoord ? checks("coord", D.coord, "Coordinator") : ""}
-        <div class="cdl-group"><div class="cdl-gh"><b>Attendance</b></div><div class="cdl-opts">${CDL_ATT.map(([k,l,f])=>`<label><input type="checkbox" data-cdl-att="${k}" ${st.att.has(k)?"checked":""}/> ${l} <span class="hint">${rows.filter(f).length}</span></label>`).join("")}
-          ${rows.some(c=>c.result?.highlight) ? `<label><input type="checkbox" id="cdl-hl" ${st.hlOnly?"checked":""}/> ⭐ Highlighted only</label>` : ""}</div></div></div>
-      <div class="cdl-sec"><div class="cdl-title">2. Which columns</div>
-        <div class="cdl-presets">${CDL_PRESETS.map(([k,l,cs])=>`<button class="btn small ${cs.length===st.cols.size && cs.every(x=>st.cols.has(x))?"primary":""}" data-cdl-preset="${k}">${l}</button>`).join("")}</div>
-        ${CDL_COLS.map(([g,gl,cs])=>`<div class="cdl-group"><div class="cdl-gh"><b>${gl}</b></div><div class="cdl-opts">${cs.map(([k,l])=>`<label><input type="checkbox" data-cdl-col="${k}" ${st.cols.has(k)?"checked":""}/> ${l}</label>`).join("")}</div></div>`).join("")}</div>
-      <div class="cdl-sec"><div class="cdl-title">3. Order and sheets</div>
-        <div class="cdl-opts"><label>Sort <select id="cdl-sort">${[["r3","Round 3 score, high → low"],["r2","Round 2 score, high → low"],["r1","Round 1 score, high → low"],["rank","Category rank"],["centre","Centre, category, name"],["name","Name"]].map(([k,l])=>`<option value="${k}" ${st.sort===k?"selected":""}>${l}</option>`).join("")}</select></label>
-          <label>Sheets <select id="cdl-split">${[["one","One sheet"],["centre","One sheet per centre"],["cat","One sheet per category"],["both","One sheet per centre and category"]].map(([k,l])=>`<option value="${k}" ${st.split===k?"selected":""}>${l}</option>`).join("")}</select></label></div></div>
-      <div class="cdl-sec"><div class="cdl-title">Preview — <b>${list.length}</b> student(s), ${cc.length} column(s)${groupsN>1?`, ${groupsN} sheets`:""}</div>
-        ${list.length && cc.length ? `<div class="table-wrap"><table class="data cd-table"><thead><tr>${cc.map(c=>`<th>${c[1]}</th>`).join("")}</tr></thead><tbody>${list.slice(0,5).map(r=>`<tr>${cc.map(c=>`<td>${escapeHtml(String(c[2](r)))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>${list.length>5?`<p class="hint">… and ${list.length-5} more</p>`:""}` : `<p class="hint">${cc.length?"No students match these choices.":"Tick at least one column."}</p>`}</div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;"><button class="btn primary" id="cdl-go" ${list.length&&cc.length?"":"disabled"}>⬇ Download Excel (${list.length})</button>
+    const nSheets = st.split==="one" ? 1 : new Set(list.map(sheetKey)).size;
+    const activeF = Object.keys(st.f);
+    const presetOn = p=>p[2].filter(k=>colOf(k)).length===st.cols.size && p[2].every(k=>!colOf(k) || st.cols.has(k));
+    const popup = (k, l)=>{ const o = optionsFor(k), sel = st.f[k], nSel = sel ? o.filter(([v])=>sel.has(v)).length : o.length;
+      const fq = st.fq.trim().toLowerCase(), shown = o.filter(([v])=>!fq || v.toLowerCase().includes(fq));
+      return `<div class="ca-pop" data-cdl-pop>
+        <input type="search" id="cdl-fq" placeholder="Search ${escapeHtml(l.toLowerCase())}" value="${escapeHtml(st.fq)}" />
+        <label class="ca-pop-all"><input type="checkbox" data-cdl-fall="${k}" ${nSel===o.length?"checked":""} /> <b>(Select all)</b></label>
+        <div class="ca-pop-list">${shown.map(([v,n])=>`<label><input type="checkbox" data-cdl-fv="${k}" value="${escapeHtml(v)}" ${!sel || sel.has(v)?"checked":""} /> ${escapeHtml(v)} <span class="hint">(${n})</span></label>`).join("") || `<span class="hint">No match</span>`}</div>
+        <div style="display:flex; gap:6px; justify-content:flex-end; margin-top:6px;">${fq && shown.length ? `<button type="button" class="btn small" data-cdl-fonly="${k}">Only these ${shown.length}</button>` : ""}<button type="button" class="btn small primary" data-cdl-fok>OK</button></div></div>`; };
+    const th = ([k,l,,flt])=>`<th class="ca-th"><span class="cdl-h" data-cdl-sort="${k}" title="Click to sort">${l}${st.sort.k===k ? (st.sort.dir>0?" ▲":" ▼") : ""}</span> <button type="button" class="cdl-x" data-cdl-rm="${k}" title="Leave this column out">✕</button>
+      ${flt ? `<br><button type="button" class="ca-fbtn ${st.f[k]?"on":""}" data-cdl-fbtn="${k}">${escapeHtml(filterText(k))} ▾</button>${st.open===k ? popup(k,l) : ""}` : ""}</th>`;
+    root.innerHTML = `<div class="overlay" id="cdl-ov"><div class="drawer wide cdl" style="width:min(1150px,97vw);">
+      <div class="drawer-head"><div><h2 style="margin:0; font-size:17px;">⬇ Download a list</h2><div class="hint">${escapeHtml(round)} · ${rows.length} student(s)</div></div><button class="btn small ghost" id="cdl-close">Close</button></div>
+      <div class="cdl-bar">
+        <span class="hint">List:</span>${CDL_PRESETS.map(p=>`<button class="btn small ${presetOn(p)?"primary":""}" data-cdl-preset="${p[0]}">${p[1]}</button>`).join("")}
+        <span class="cdl-colwrap"><button class="btn small" id="cdl-colbtn">☰ Columns (${cc.length}) ▾</button>
+          ${st.open==="__cols" ? `<div class="ca-pop cdl-colpop" data-cdl-pop>${groups.map(([g,gl,cs])=>`<div class="cdl-gh"><b>${gl}</b></div>${cs.map(([k,l])=>`<label><input type="checkbox" data-cdl-col="${k}" ${st.cols.has(k)?"checked":""}/> ${l}</label>`).join("")}`).join("")}
+            <div style="text-align:right; margin-top:6px;"><button type="button" class="btn small primary" data-cdl-fok>OK</button></div></div>` : ""}</span>
+        <input type="search" id="cdl-q" class="cdl-q" placeholder="Search name, Form B, school…" value="${escapeHtml(st.q)}" />
+      </div>
+      <div class="hint" style="margin:2px 0 6px;">Use <b>▾</b> under a heading to choose which rows go in (like Excel) · click a heading to sort · <b>✕</b> leaves a column out.
+        ${activeF.length ? `<br>Filtered: ${activeF.map(k=>`<span class="pill">${escapeHtml(colOf(k)?.[1]||k)}: ${escapeHtml(filterText(k))} <button type="button" class="cdl-x" data-cdl-unf="${k}" title="Remove this filter">✕</button></span>`).join(" ")} <button type="button" class="link-btn" id="cdl-clearf">clear all</button>` : ""}</div>
+      <div class="table-wrap" style="max-height:52vh; min-height:${st.open && st.open!=="__cols" ? "380px" : "0"}; overflow:auto;">
+        ${cc.length ? `<table class="data cd-table ca-sheet"><thead><tr>${cc.map(th).join("")}</tr></thead>
+          <tbody>${list.slice(0,40).map(r=>`<tr>${cc.map(c=>`<td>${escapeHtml(String(c[2](r)))}</td>`).join("")}</tr>`).join("")}</tbody></table>
+          ${!list.length ? `<p class="hint" style="padding:8px;">No students match these filters.</p>` : list.length>40 ? `<p class="hint" style="padding:8px;">Showing 40 of ${list.length} here — the file has all ${list.length}.</p>` : ""}`
+          : `<p class="hint" style="padding:8px;">No columns chosen — pick a list above or use ☰ Columns.</p>`}
+      </div>
+      <div class="cdl-foot"><span id="cdl-count"><b>${list.length}</b> student(s) · ${cc.length} column(s)${nSheets>1?` · ${nSheets} sheets`:""}</span>
+        <select id="cdl-split" title="Sheets in the file">${[["one","All in one sheet"],["centre","One sheet per centre"],["cat","One sheet per category"],["both","One sheet per centre and category"]].map(([k,l])=>`<option value="${k}" ${st.split===k?"selected":""}>${l}</option>`).join("")}</select>
+        <button class="btn primary" id="cdl-go" ${list.length&&cc.length?"":"disabled"}>⬇ Download Excel (${list.length})</button>
         ${opts.full ? `<button class="btn small ghost" id="cdl-full" title="Summary, confirmed, hotel list and everyone — every column">Full calls workbook (all sheets)</button>` : ""}</div>
     </div></div>`;
+    const focusId = document.activeElement?.id;
     document.getElementById("cdl-close").addEventListener("click", closeModal);
-    document.getElementById("cdl-ov").addEventListener("click", e=>{ if(e.target.id==="cdl-ov") closeModal(); });
-    root.querySelectorAll("[data-cdl-f]").forEach(i=>i.addEventListener("change", ()=>{ const s = st[i.dataset.cdlF]; i.checked ? s.add(i.value) : s.delete(i.value); draw(); }));
-    root.querySelectorAll("[data-cdl-all]").forEach(a=>a.addEventListener("click", e=>{ e.preventDefault(); st[a.dataset.cdlAll] = new Set(D[a.dataset.cdlAll]); draw(); }));
-    root.querySelectorAll("[data-cdl-none]").forEach(a=>a.addEventListener("click", e=>{ e.preventDefault(); st[a.dataset.cdlNone] = new Set(); draw(); }));
-    root.querySelectorAll("[data-cdl-att]").forEach(i=>i.addEventListener("change", ()=>{ i.checked ? st.att.add(i.dataset.cdlAtt) : st.att.delete(i.dataset.cdlAtt); draw(); }));
-    document.getElementById("cdl-hl")?.addEventListener("change", e=>{ st.hlOnly = e.target.checked; draw(); });
+    document.getElementById("cdl-ov").addEventListener("click", e=>{ if(st.open){ st.open = ""; draw(); } else if(e.target.id==="cdl-ov") closeModal(); });
+    root.querySelectorAll("[data-cdl-pop]").forEach(p=>p.addEventListener("click", e=>e.stopPropagation()));
+    const tidy = k=>{ if(st.f[k] && optionsFor(k).every(([v])=>st.f[k].has(v))) delete st.f[k]; };
+    root.querySelectorAll("[data-cdl-fbtn]").forEach(b=>b.addEventListener("click", e=>{ e.stopPropagation(); const k = b.dataset.cdlFbtn; st.open = st.open===k ? "" : k; st.fq = ""; draw(); }));
+    document.getElementById("cdl-colbtn").addEventListener("click", e=>{ e.stopPropagation(); st.open = st.open==="__cols" ? "" : "__cols"; draw(); });
+    root.querySelector("[data-cdl-fall]")?.addEventListener("change", e=>{ const k = e.target.dataset.cdlFall; if(e.target.checked) delete st.f[k]; else st.f[k] = new Set(); draw(); });
+    root.querySelectorAll("[data-cdl-fv]").forEach(cb=>cb.addEventListener("change", ()=>{ const k = cb.dataset.cdlFv; if(!st.f[k]) st.f[k] = new Set(optionsFor(k).map(([v])=>v)); cb.checked ? st.f[k].add(cb.value) : st.f[k].delete(cb.value); tidy(k); draw(); }));
+    root.querySelector("[data-cdl-fonly]")?.addEventListener("click", e=>{ const k = e.target.dataset.cdlFonly; st.f[k] = new Set([...root.querySelectorAll(`[data-cdl-fv="${k}"]`)].map(x=>x.value)); tidy(k); draw(); });
+    root.querySelectorAll("[data-cdl-fok]").forEach(b=>b.addEventListener("click", ()=>{ st.open = ""; draw(); }));
+    root.querySelectorAll("[data-cdl-unf]").forEach(b=>b.addEventListener("click", ()=>{ delete st.f[b.dataset.cdlUnf]; draw(); }));
+    document.getElementById("cdl-clearf")?.addEventListener("click", ()=>{ st.f = {}; draw(); });
+    root.querySelectorAll("[data-cdl-sort]").forEach(h=>h.addEventListener("click", ()=>{ const k = h.dataset.cdlSort;
+      st.sort = st.sort.k===k ? {k, dir:-st.sort.dir} : {k, dir:["r1","r2","r3","calls","guests"].includes(k) ? -1 : 1}; draw(); }));
+    root.querySelectorAll("[data-cdl-rm]").forEach(b=>b.addEventListener("click", e=>{ e.stopPropagation(); st.cols.delete(b.dataset.cdlRm); if(st.open===b.dataset.cdlRm) st.open = ""; draw(); }));
     root.querySelectorAll("[data-cdl-col]").forEach(i=>i.addEventListener("change", ()=>{ i.checked ? st.cols.add(i.dataset.cdlCol) : st.cols.delete(i.dataset.cdlCol); draw(); }));
-    root.querySelectorAll("[data-cdl-preset]").forEach(b=>b.addEventListener("click", ()=>{ st.cols = new Set(CDL_PRESETS.find(p=>p[0]===b.dataset.cdlPreset)[2]); draw(); }));
-    document.getElementById("cdl-sort").addEventListener("change", e=>{ st.sort = e.target.value; draw(); });
+    root.querySelectorAll("[data-cdl-preset]").forEach(b=>b.addEventListener("click", ()=>{ st.cols = new Set(CDL_PRESETS.find(p=>p[0]===b.dataset.cdlPreset)[2].filter(k=>colOf(k))); st.open = ""; draw(); }));
+    const keepTyping = (id, set)=>{ const el = document.getElementById(id); if(!el) return;
+      el.addEventListener("input", ()=>{ set(el.value); draw(); const e2 = document.getElementById(id); if(e2){ e2.focus(); e2.setSelectionRange(e2.value.length, e2.value.length); } });
+      if(focusId===id){ el.focus(); el.setSelectionRange(el.value.length, el.value.length); } };
+    keepTyping("cdl-q", v=>{ st.q = v; });
+    keepTyping("cdl-fq", v=>{ st.fq = v; });
+    if(st.open && st.open!=="__cols" && !st.fq && focusId!=="cdl-fq") document.getElementById("cdl-fq")?.focus();
     document.getElementById("cdl-split").addEventListener("change", e=>{ st.split = e.target.value; draw(); });
     document.getElementById("cdl-full")?.addEventListener("click", ()=>opts.full().catch(err=>{ console.error(err); toast("Couldn't build the file ("+(err.message||err)+")"); }));
     document.getElementById("cdl-go").addEventListener("click", async e=>{
       e.target.disabled = true;
       try{
-        try{ localStorage.setItem("pmcqb-cdl-cols", JSON.stringify([...st.cols])); }catch(_){}
+        try{ localStorage.setItem("pmcqb-cdl-cols2", JSON.stringify([...st.cols])); }catch(_){}
         const XLSX = await loadSheetJS(), wb = XLSX.utils.book_new(), cc = chosenCols();
-        const groups = new Map();
-        list.forEach(c=>{ const k = st.split==="one" ? "List" : st.split==="centre" ? centreOf(c) : st.split==="cat" ? (c.category||"(no category)") : `${centreOf(c)} ${c.category||""}`; (groups.get(k) || groups.set(k, []).get(k)).push(c); });
+        const sheets = new Map();
+        list.forEach(c=>{ const k = sheetKey(c); (sheets.get(k) || sheets.set(k, []).get(k)).push(c); });
         const used = new Set();
-        [...groups.keys()].sort().forEach(k=>{ let nm = String(k).replace(/[\\\/\?\*\[\]:]/g," ").slice(0,31).trim()||"Sheet"; let i = 2; while(used.has(nm)) nm = nm.slice(0,28)+" "+(i++); used.add(nm);
-          const ws = XLSX.utils.aoa_to_sheet([cc.map(c=>c[1]), ...groups.get(k).map(r=>cc.map(c=>c[2](r)))]);
-          ws["!cols"] = cc.map(c=>({wch: Math.min(40, Math.max(c[1].length+2, ...groups.get(k).slice(0,200).map(r=>String(c[2](r)).length+1)))}));
+        [...sheets.keys()].sort().forEach(k=>{ let nm = String(k).replace(/[\\\/\?\*\[\]:]/g," ").slice(0,31).trim()||"Sheet"; let i = 2; while(used.has(nm)) nm = nm.slice(0,28)+" "+(i++); used.add(nm);
+          const ws = XLSX.utils.aoa_to_sheet([cc.map(c=>c[1]), ...sheets.get(k).map(r=>cc.map(c=>c[2](r)))]);
+          ws["!cols"] = cc.map(c=>({wch: Math.min(40, Math.max(c[1].length+2, ...sheets.get(k).slice(0,200).map(r=>String(c[2](r)).length+1)))}));
           XLSX.utils.book_append_sheet(wb, ws, nm); });
-        const part = (k, lab)=>st[k].size===D[k].length ? "" : [...st[k]].map(v=>k==="coord"?coordNameOf(v, rows):v).join("+").slice(0,40);
-        const name = [roundSlug(round), part("centre"), part("cat"), part("day"), st.hlOnly?"highlighted":"", new Date().toISOString().slice(0,10)].filter(Boolean).join("_").replace(/[^\w+\-.]+/g,"_");
+        const part = k=>st.f[k] ? [...st.f[k]].join("+").slice(0,40) : "";
+        const name = [roundSlug(round), part("centre"), part("category"), part("day"), st.f.hl?.has("⭐ Yes") && st.f.hl.size===1 ? "highlighted" : "", new Date().toISOString().slice(0,10)].filter(Boolean).join("_").replace(/[^\w+\-.]+/g,"_");
         XLSX.writeFile(wb, name+".xlsx");
         logActivity("calls_downloaded", `Downloaded a list of ${list.length} student(s) from "${round}" (${cc.map(c=>c[1]).join(", ")})`, roundSlug(round));
       }catch(err){ console.error(err); toast("Couldn't build the file ("+(err.message||err)+")"); }
