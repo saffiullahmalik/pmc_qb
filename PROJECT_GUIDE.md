@@ -351,3 +351,10 @@ Changing anything in the formula shows a **trial ranking**. A Δ column shows ho
   - a tie at the last seat is pointed out for you to decide.
 - If someone else changed the same student a moment ago, saving stops and the page refreshes rather than overwriting their change.
 - **⬇ Admissions** downloads an Excel file with a summary, one sheet per campus, and the full offer history.
+
+## Scores for coordinators, and publishing results (Dec 2026)
+
+- **Before results**: PMC coordinators and pre-contest managers see each student's **Round 1 and Round 2** scores in Calls & Attendance, on every card, in the student's panel, and in the **📊 Scores table** view. The table can be filtered by centre, category, test day and call status, and sorted by any column; tap R1 or R2 again to switch between high → low and low → high. Round 3 shows "pending".
+- Scores reach the calling list when you upload them (Students → ⬆ Upload scores). For students assigned before the scores were uploaded, click **⟳ Refresh contact details & scores** on the Pre-contest tab once.
+- **Publishing results**: Contest Dashboard → Admissions → **📣 Results for coordinators**. Choose how many to highlight per category (default 20) and click Publish. Every coordinator then sees each student's **Round 3 score and category rank** (ranked with the admission formula), and the **⭐ top N of every category** are highlighted. Ties at the last place are included. A coordinator sees "⭐ N of your students at <centre> are in the top 20" and a **⭐ Top 20** filter. Pre-contest managers also get a table of highlighted students by centre and category. A highlighted student with no calling record gets one, unassigned, so you can give them to a coordinator. Publish again after any change; **Unpublish** takes Round 3 back.
+- The calls Excel download includes R1, R2, R3, rank and a "Highlighted (top N)" sheet.
