@@ -366,3 +366,12 @@ Changing anything in the formula shows a **trial ranking**. A Δ column shows ho
   4. Download. You can keep everything in one sheet or get one sheet per centre / category. The file name says which centres and categories it holds. "Full calls workbook" still gives the old everything-file.
 - The coordinators' **Scores** table also shows each student's **School**.
 - **Why some lists showed fewer students than the round list:** coordinators and pre-contest managers only see students on the calling list. A student never assigned to a coordinator isn't on it. Contest Dashboard → Pre-contest now shows how many are missing, with **Add them to the calling list (not assigned)**. Admins and contest managers see and download them either way.
+
+## Faster sign-in for new logins (Dec 2026)
+
+- The first time someone signs in on a phone or computer, nothing is saved there yet, so the portal downloads what that person needs. Before this change almost everyone downloaded the whole question bank, pictures included, which is large. Now:
+  - **Registration desk and PMC coordinators** download no questions at all.
+  - **Contest managers** (and other people who don't write questions) get only the questions of the papers. The whole bank loads only when they open the Contests tab, auto-build papers or change a paper's questions. On those screens it says "Loading the question bank…".
+  - **Teachers and admins** still download the whole bank. The first sign-in on a new device can still take a while.
+- **Re-creating a removed person:** "Remove" takes away access but keeps their login. If you create the same email again, the portal now asks "A login already exists — give it access again?" and does it. They keep their **old** password; if they've forgotten it, they press "Forgot password?" on the sign-in screen.
+- **Pre-contest managers** no longer see an empty Calls tab on their first sign-in.

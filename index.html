@@ -919,7 +919,7 @@
 <script type="module">
 import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
 import {
-  getAuth, signInWithEmailAndPassword, sendPasswordResetEmail,
+  getAuth, initializeAuth, inMemoryPersistence, signInWithEmailAndPassword, sendPasswordResetEmail,
   createUserWithEmailAndPassword, updateProfile, signOut, onAuthStateChanged
 } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {
@@ -1772,6 +1772,14 @@ try{
 let openQuestionId = null;
 let unsubQuestions = null, unsubComments = null, unsubRatings = null, unsubContests = null, unsubContestSessions = null, unsubAssignments = null, unsubCurriculumExtra = null, unsubActivityLog = null, unsubSettings = null, unsubSop = null;
 let dataReady = { questions:false, contests:false, assignments:false };
+// Load audit (Dec 2026, real report: "new logins take a lot of time and keep
+// loading"). A login on a new device has nothing cached, and the question
+// bank (pictures stored inside each question) is by far the biggest
+// download. People without an authoring role (contest managers, contest-day
+// staff) only need the questions of the papers, so they get those first;
+// the whole bank loads only when they open something that needs it (Contests
+// tab, auto-build, changing a paper's questions).
+let leanBankUser = false, bankReady = false, bankPromise = null;
 let _comments = [], _ratings = [];
 let filters = { level:"", qtype:"", diff:"", status:"", unit:"", book:"", q:"", sort:"newest", mine:false, skill:"", author:"", dateFrom:"", dateTo:"", usedIn:"", round:"" };
 let bankVisibleCount = 30;
@@ -2234,6 +2242,8 @@ async function checkTeacherStatus(){
       // itself already does on every later click.
       document.querySelectorAll("[data-tab]").forEach(x=>x.classList.toggle("active", x.dataset.tab===currentTab));
       document.getElementById("modal-root").innerHTML = "";
+      // The Bank tab (incl. an external reviewer's) needs the whole bank.
+      leanBankUser = !hasContent && !visibleTabs.has("bank");
       renderSignedInChrome();
       startDataSubscriptions();
       renderTab();
@@ -2269,7 +2279,8 @@ onAuthStateChanged(auth, user=>{
   if(unsubSop){ unsubSop(); unsubSop=null; }
   if(unsubComments){ unsubComments(); unsubComments=null; }
   if(unsubRatings){ unsubRatings(); unsubRatings=null; }
-  leanUnsubs.forEach(u=>u()); leanUnsubs = [];
+  leanUnsubs.forEach(u=>u()); leanUnsubs = []; leanQIds = new Set(); leanQUnsubs = [];
+  bankReady = false; bankPromise = null; questions = []; eventsReady = false;
   if(typeof stopCoSubs==="function") stopCoSubs();
   if(typeof stopCdContacts==="function") stopCdContacts();
   dataReady = { questions:false, contests:false, assignments:false };
@@ -2314,7 +2325,7 @@ document.getElementById("mobile-tabbar").addEventListener("click", e=>{
 // the full load alone would be ~100k reads, twice the Spark plan's daily
 // 50k. This reads only: physical sessions + papers, and their questions.
 let leanUnsubs = [];
-function startLeanSubscriptions(){
+function startLeanSubscriptions(withQuestions){
   subscribeEvents();
   let physSessions = [], physContests = [], sessContests = new Map(), sessKey = "";
   let sessUnsubs = [], gotSessions = false, gotContests = false;
@@ -2327,7 +2338,12 @@ function startLeanSubscriptions(){
     contestSessions = physSessions;
     const wasReady = dataReady.contests;
     dataReady.contests = true;
-    loadLeanQuestions(!wasReady);
+    if(withQuestions) loadLeanQuestions(!wasReady);
+    else {
+      // Registration desk / coordinators: no questions needed at all.
+      dataReady.questions = true;
+      if(!wasReady && LOADING_GATED_TABS.includes(currentTab)) renderTab();
+    }
   };
   const resubSessionPapers = ()=>{
     const ids = physSessions.map(s=>s.id).sort();
@@ -2348,22 +2364,64 @@ function startLeanSubscriptions(){
     gotContests = true; recompute();
   }, err=>{ console.error(err); toast("Couldn't load papers ("+err.code+")"); }));
 }
-let leanLoading = false;
+// Questions of the papers, kept live (an edit to a paper's question shows
+// without reloading). Firestore allows 30 ids per "in" query; the queries
+// for each batch of new ids start together instead of one after another.
+let leanQIds = new Set(), leanQUnsubs = [], leanQTimer = null;
+function watchQuestions(ids){
+  const fresh = ids.filter(id=>id && !leanQIds.has(id));
+  fresh.forEach(id=>leanQIds.add(id));
+  const waits = [];
+  for(let i=0;i<fresh.length;i+=30){
+    const ch = fresh.slice(i,i+30);
+    waits.push(new Promise(res=>{
+      let first = true;
+      const u = onSnapshot(query(collection(db,"questions"), where(documentId(),"in",ch)), snap=>{
+        if(bankReady){ if(first){ first = false; res(); } return; }
+        const byId = new Map(questions.map(q=>[q.id,q]));
+        const present = new Set(snap.docs.map(d=>d.id));
+        ch.forEach(id=>{ if(!present.has(id)) byId.delete(id); });
+        snap.docs.forEach(d=>byId.set(d.id, {id:d.id, ...d.data()}));
+        questions = [...byId.values()];
+        if(first){ first = false; res(); } else leanQChanged();
+      }, err=>{ console.error(err); if(first){ first = false; res(); } toast("Couldn't load the paper's questions ("+(err.code||err.message)+")"); });
+      leanQUnsubs.push(u); leanUnsubs.push(u);
+    }));
+  }
+  return Promise.all(waits);
+}
+// A paper's question changed: redraw, but never under someone's hands.
+function leanQChanged(){
+  clearTimeout(leanQTimer);
+  leanQTimer = setTimeout(()=>{
+    if(!["dashboard","archive","postproc","quilgo","responses","verify"].includes(currentTab)) return;
+    if(reStudent || vfOpen || rdOpen || document.getElementById("modal-root").hasChildNodes()) return;
+    renderTab();
+  }, 800);
+}
+let leanLoading = false, leanAgain = false;
 async function loadLeanQuestions(firstTime){
-  if(leanLoading) return;
+  if(bankReady){ dataReady.questions = true; return; }
+  if(leanLoading){ leanAgain = true; return; }
   leanLoading = true;
   try{
-    const have = new Set(questions.map(q=>q.id));
-    const missing = [...new Set(contests.filter(c=>!isContestArchived(c)).flatMap(c=>c.questionIds||[]))].filter(id=>!have.has(id));
-    for(let i=0;i<missing.length;i+=30){
-      const snap = await getDocs(query(collection(db,"questions"), where(documentId(),"in",missing.slice(i,i+30))));
-      questions = [...questions, ...snap.docs.map(d=>({id:d.id, ...d.data()}))];
-    }
-    const wasReady = dataReady.questions;
-    dataReady.questions = true;
-    // Redraw when data first arrives, or when a new paper appeared while
-    // nobody is mid-entry (never wipe an entry being typed).
-    if(LOADING_GATED_TABS.includes(currentTab) && (!wasReady || firstTime || (missing.length && !reStudent && !vfOpen && !rdOpen))) renderTab();
+    do{
+      leanAgain = false;
+      const newOnes = [...new Set(contests.filter(c=>!isContestArchived(c)).flatMap(c=>c.questionIds||[]))].filter(id=>!leanQIds.has(id));
+      await watchQuestions(newOnes);
+      const wasReady = dataReady.questions;
+      dataReady.questions = true;
+      // Redraw when data first arrives, or when a new paper appeared while
+      // nobody is mid-entry (never wipe an entry being typed).
+      if((LOADING_GATED_TABS.includes(currentTab) || currentTab=="quilgo" || currentTab=="archive") && (!wasReady || firstTime || (newOnes.length && !reStudent && !vfOpen && !rdOpen))) renderTab();
+      firstTime = false;
+      // Contest managers: archived papers' questions next, in the background
+      // (Archive tab, older rounds' results).
+      if(leanBankUser && !staffOnlyUser && !bankReady){
+        const rest = [...new Set(contests.flatMap(c=>c.questionIds||[]))].filter(id=>!leanQIds.has(id));
+        if(rest.length){ await watchQuestions(rest); leanQChanged(); }
+      }
+    } while(leanAgain && !bankReady);
   }catch(err){ console.error(err); toast("Couldn't load the paper's questions ("+(err.code||err.message)+")"); }
   finally{ leanLoading = false; }
 }
@@ -2374,35 +2432,18 @@ function startDataSubscriptions(){
   if(staffOnlyUser){
     // Contest-day staff: only the physical papers and their questions (and a
     // coordinator-only login needs nothing at all -- Calls loads its own list).
-    if(isInvigilatorUser || isResponseReviewerUser || isRegistrationManagerUser) startLeanSubscriptions();
+    if(isInvigilatorUser || isResponseReviewerUser || isRegistrationManagerUser) startLeanSubscriptions(isInvigilatorUser || isResponseReviewerUser);
     else dataReady = {questions:true, contests:true, assignments:true};
     return;
   }
-  const qy = query(collection(db,"questions"), orderBy("createdAt","desc"), limit(5000));
-  unsubQuestions = onSnapshot(qy, snap=>{
-    questions = snap.docs.map(d=>({id:d.id, ...d.data()}));
-    const firstQ = !dataReady.questions;
-    dataReady.questions = true;
-    // Response Entry / Contest Dashboard show "Loading…" until questions AND
-    // contests are in, so they need one redraw when each first arrives (not
-    // on every later change -- that would wipe an entry being typed). Real
-    // bug fixed Dec 2026: an invigilator lands straight on Response Entry
-    // and was stuck on "Loading…" forever.
-    if(firstQ && LOADING_GATED_TABS.includes(currentTab)) renderTab();
-    // renderWorkload()'s progress cards also read `questions` (countByStatus)
-    // to show live draft/in-review/locked counts per assigned chapter.
-    if(currentTab==="bank" || currentTab==="activity" || currentTab==="contests" || currentTab==="quilgo" || currentTab==="archive" || currentTab==="workload") renderTab();
-    if(openQuestionId) renderDrawer();
-    updateActivityBadge();
-    renderGamifyBar();
-    renderInsightsRail();
-  }, err=>{ console.error(err); toast("Couldn't load questions ("+err.code+")"); });
+  if(!leanBankUser) subscribeQuestionBank();
   const cy = query(collection(db,"contests"), orderBy("createdAt","desc"), limit(200));
   unsubContests = onSnapshot(cy, snap=>{
     contests = snap.docs.map(d=>({id:d.id, ...d.data()}));
     const firstC = !dataReady.contests;
     dataReady.contests = true;
-    if(firstC && LOADING_GATED_TABS.includes(currentTab)) renderTab();
+    if(leanBankUser && !bankReady) loadLeanQuestions(firstC);
+    else if(firstC && LOADING_GATED_TABS.includes(currentTab)) renderTab();
     if(currentTab==="contests" || currentTab==="quilgo" || currentTab==="archive") renderTab();
   }, err=>{ console.error(err); toast("Couldn't load contests ("+err.code+")"); });
   const csy = query(collection(db,"contestSessions"), orderBy("createdAt","desc"), limit(100));
@@ -2410,6 +2451,7 @@ function startDataSubscriptions(){
     contestSessions = snap.docs.map(d=>({id:d.id, ...d.data()}));
     // A paper can be "physical" via its session, so the first sessions
     // snapshot can change which papers Response Entry offers.
+    if(leanBankUser && !bankReady && dataReady.contests) loadLeanQuestions(false);
     if(!sessionsLoadedOnce){ sessionsLoadedOnce = true; if(LOADING_GATED_TABS.includes(currentTab) && dataReady.questions && dataReady.contests) renderTab(); }
     // Upload reads activeContests(), which depends on each session's
     // archived flag, so it needs refreshing too.
@@ -2445,6 +2487,37 @@ function startDataSubscriptions(){
   // and for the gamify bar's team-average comparison -- renderTeachersTable()
   // already no-ops safely when the Admin tab's own table isn't in the DOM.
   subscribeTeachers();
+}
+// The whole question bank, live. Resolves true once it has arrived.
+function subscribeQuestionBank(){
+  if(bankPromise) return bankPromise;
+  bankPromise = new Promise(resolve=>{
+  const qy = query(collection(db,"questions"), orderBy("createdAt","desc"), limit(5000));
+  unsubQuestions = onSnapshot(qy, snap=>{
+    questions = snap.docs.map(d=>({id:d.id, ...d.data()}));
+    if(!bankReady){
+      bankReady = true; resolve(true);
+      // The papers' own question listeners aren't needed any more.
+      leanQUnsubs.forEach(u=>u()); leanQUnsubs = []; leanQIds = new Set();
+    }
+    const firstQ = !dataReady.questions;
+    dataReady.questions = true;
+    // Response Entry / Contest Dashboard show "Loading…" until questions AND
+    // contests are in, so they need one redraw when each first arrives (not
+    // on every later change -- that would wipe an entry being typed). Real
+    // bug fixed Dec 2026: an invigilator lands straight on Response Entry
+    // and was stuck on "Loading…" forever.
+    if(firstQ && LOADING_GATED_TABS.includes(currentTab)) renderTab();
+    // renderWorkload()'s progress cards also read `questions` (countByStatus)
+    // to show live draft/in-review/locked counts per assigned chapter.
+    if(currentTab==="bank" || currentTab==="activity" || currentTab==="contests" || currentTab==="quilgo" || currentTab==="archive" || currentTab==="workload") renderTab();
+    if(openQuestionId) renderDrawer();
+    updateActivityBadge();
+    renderGamifyBar();
+    renderInsightsRail();
+  }, err=>{ console.error(err); toast("Couldn't load questions ("+err.code+")"); unsubQuestions = null; bankPromise = null; resolve(false); });
+  });
+  return bankPromise;
 }
 
 // Real bug fixed Oct 2026: the only thing that ever kept a one-tab role
@@ -6492,6 +6565,11 @@ function openSessionResultsView(session){
 
 function renderContests(){
   const main = document.getElementById("main");
+  if(leanBankUser && !bankReady){
+    subscribeQuestionBank();
+    main.innerHTML = `<div class="pagehead"><h1>Contests</h1></div>${loadingState("Loading the question bank… (the first time on a device this can take a minute)")}`;
+    return;
+  }
   main.innerHTML = `
     <div class="pagehead"><h1>Contests</h1>
       <div style="display:flex; gap:8px;">
@@ -9456,6 +9534,7 @@ function renderCoord(){
   }
   if(!coReady){ main.innerHTML = `<div class="pagehead"><h1>Calls &amp; Attendance</h1></div>${loadingState("Loading your students…")}`; return; }
   const mineAll = [...coMap.values()];
+  if(seesAll && !eventsReady && !mineAll.length){ main.innerHTML = `<div class="pagehead"><h1>Calls &amp; Attendance</h1></div>${loadingState("Loading rounds…")}`; return; }
   const roundSet = new Set(mineAll.map(c=>c.round||c.roster).filter(Boolean));
   if(seesAll) contestEvents.filter(e=>!e.archived && e.name).forEach(e=>roundSet.add(e.name));
   const rounds = [...roundSet].sort();
@@ -11737,12 +11816,15 @@ function cdPapers(group, level){ return contests.filter(c=>c.contestLevel && pap
    group just like the papers' round name, so papers named after the event
    join it automatically. Student lists, calls and the desk work for an
    event with no papers; response entry and results still need papers. */
-let contestEvents = [], unsubEvents = null;
+let contestEvents = [], unsubEvents = null, eventsReady = false;
 function subscribeEvents(){
   if(unsubEvents) return;
   unsubEvents = onSnapshot(collection(db,"events"), snap=>{
     contestEvents = snap.docs.map(d=>({id:d.id, ...d.data()}));
-    if(["dashboard","regdesk","students"].includes(currentTab) && !rdOpen && !ctOpen && !document.getElementById("modal-root").hasChildNodes()) renderTab();
+    eventsReady = true;
+    // Calls tab too: a pre-contest manager with no students of their own
+    // picks their round from the events (was empty until a reload).
+    if(["dashboard","regdesk","students","coord"].includes(currentTab) && !rdOpen && !ctOpen && !document.getElementById("modal-root").hasChildNodes()) renderTab();
   }, err=>console.warn("events", err));
 }
 // Every round / event name: events first, then rounds that only exist as papers.
@@ -12843,7 +12925,7 @@ async function previewRoundReset(parts){
 }
 async function createDemoLogin(email, password, role, name){
   const secondaryApp = initializeApp(window.FIREBASE_CONFIG, "Secondary-demo-"+role+"-"+Date.now());
-  const secondaryAuth = getAuth(secondaryApp);
+  const secondaryAuth = initializeAuth(secondaryApp, {persistence: inMemoryPersistence});
   let note = "created";
   try{
     try{
@@ -17687,6 +17769,7 @@ async function openPaperQuestions(contestId){
   const c = contests.find(x=>x.id===contestId);
   if(!c){ toast("Paper not found"); return; }
   if(!canManageContests){ toast("Only admins and contest managers change a paper's questions"); return; }
+  if(leanBankUser && !bankReady){ toast("Loading the question bank… the window opens when it's ready"); subscribeQuestionBank().then(ok=>{ if(ok) openPaperQuestions(contestId); }); return; }
   const root = document.getElementById("modal-root");
   root.innerHTML = `<div class="overlay" id="pq-ov"><div class="drawer wide" style="width:min(980px,96vw);">${loadingState("Loading…")}</div></div>`;
   let subs = 0;
@@ -18122,6 +18205,7 @@ function abIqBankPool(cat, st){ return questions.filter(q=>abEligible(q) && q.qT
 function abPaperName(st, cat){ return `${st.test?"TEST — ":""}${st.round.trim()} — ${cat}${(+st.day!==1 || +st.slot!==1) ? ` — Day ${st.day}, Slot ${st.slot}` : ""}`; }
 function openAutoBuilder(){
   if(!canManageContests){ toast("Only admins and contest managers build papers"); return; }
+  if(leanBankUser && !bankReady){ toast("Loading the question bank… the window opens when it's ready"); subscribeQuestionBank().then(ok=>{ if(ok) openAutoBuilder(); }); return; }
   const st = abState || (abState = abDefaults());
   if(!isAdminUser) st.iqSource = "bank";
   const root = document.getElementById("modal-root");
@@ -22194,25 +22278,42 @@ async function addTeacher(){
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ toast("Enter a valid email"); return; }
   if(password.length < 6){ toast("Password must be at least 6 characters"); return; }
   const btn = document.getElementById("add-teacher-btn");
+  if(allTeachers.some(t=>t.email===email)){ toast(email+" already has an account here — change its role in the table below"); return; }
   btn.disabled = true;
+  const btnText = btn.textContent; btn.textContent = "Creating…";
   // Create the login on a throwaway secondary Firebase app instance so it
   // doesn't sign the admin out of their own session (creating a user with
   // the client SDK signs in as that user on whichever app instance did it).
+  // In-memory only (Dec 2026 load audit): nothing about the new login is
+  // written to this browser's storage.
   const secondaryApp = initializeApp(window.FIREBASE_CONFIG, "Secondary-"+Date.now());
-  const secondaryAuth = getAuth(secondaryApp);
-  try{
-    const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
-    if(name) await updateProfile(cred.user, {displayName:name});
+  const secondaryAuth = initializeAuth(secondaryApp, {persistence: inMemoryPersistence});
+  const grant = async how=>{
     await setDoc(doc(db,"teachers",email), {
       role, name: name || null, addedBy: currentUser.email, addedAt: new Date().toISOString()
     });
-    logActivity("teacher_added", `Created ${ROLE_LABEL[role]||role} account for ${email}`, email);
-    toast("Account created for "+email);
+    logActivity("teacher_added", `${how} ${ROLE_LABEL[role]||role} account for ${email}`, email);
     nameInput.value = ""; emailInput.value = ""; passwordInput.value = "";
+  };
+  try{
+    let existed = false;
+    try{
+      const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
+      if(name) await updateProfile(cred.user, {displayName:name}).catch(()=>{});
+    }catch(err){
+      if(err.code!=="auth/email-already-in-use") throw err;
+      existed = true;
+    }
+    if(!existed){ await grant("Created"); toast("Account created for "+email); }
+    else if(await confirmDialog(`A login for ${email} already exists (for example, an account that was removed earlier).\n\nGive it access again as ${ROLE_LABEL[role]||role}?\n\nIts OLD password still applies — the password typed here is not used. If they don't know it, they can press "Forgot password?" on the sign-in screen.`)){
+      await grant("Restored access for");
+      toast("Access given to "+email+" — they sign in with their existing password");
+    }
   }catch(err){
     console.error(err);
-    toast("Couldn't create account: "+err.code);
+    toast("Couldn't create account: "+(err.code||err.message));
   }finally{
+    btn.textContent = btnText;
     await signOut(secondaryAuth).catch(()=>{});
     await deleteApp(secondaryApp).catch(()=>{});
     btn.disabled = false;
