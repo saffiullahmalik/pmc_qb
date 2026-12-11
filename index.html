@@ -296,6 +296,13 @@
   .rd-bio span{ display:block; font-size:11px; color:var(--ink-dim); }
   .rd-bio b{ color:var(--ink); font-weight:600; }
   .rd-done{ text-align:center; padding:30px 10px; }
+  .rd-dob{ margin-top:10px; padding:10px; border:1px solid var(--border); border-radius:8px; font-size:14px; }
+  .rd-dob-row{ display:flex; gap:14px; flex-wrap:wrap; align-items:flex-end; margin-top:6px; }
+  .rd-dob-row > div, .rd-dob-row > label{ display:flex; flex-direction:column; gap:2px; }
+  .rd-dob-row b{ font-size:16px; min-height:30px; display:flex; align-items:center; }
+  .rd-dob-flags{ display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 4px; }
+  .rd-dob-flags .btn{ min-height:38px; }
+  .rd-dob-flags .btn.on{ background:var(--accent); color:#fff; border-color:var(--accent); }
   .rd-vss{ margin-top:10px; padding:10px; border:1px solid var(--gold); background:var(--gold-soft); border-radius:8px; font-size:14px; }
   .ceremony h2{ font-size:20px; border-bottom:2px solid #000; margin:18px 0 6px; padding-bottom:4px; }
   .cs-cat{ break-inside:avoid-page; }
@@ -8482,10 +8489,53 @@ const REG_CHECKS = [
   {k:"parentId", l:"Parent's ID (CNIC) checked"},
   {k:"face", l:"Face matches the photo"},
 ];
+/* Date of birth check at the desk (Dec 2026): the DOB on the original
+   Form-B is compared with the DOB on record; the difference is stored as a
+   flag in registration.dob = {onRecord, onDocument, flag, diffDays, diffText,
+   auto}. Merit settings can leave students out above a chosen difference. */
+const DOB_FLAGS = [["match","Matches"],["days","Days off"],["months","Months off"],["1y","1 year off"],["2y","2 years off"],["3y","3+ years off"],["norecord","No DOB on record"]];
+const DOB_SEV = {match:0, days:1, months:2, "1y":3, "2y":4, "3y":5};
+function dobFlagLabel(f){ return (DOB_FLAGS.find(x=>x[0]===f)||[,""])[1]; }
+function parseDob(v){
+  if(v==null || v==="") return null;
+  if(typeof v==="number" || /^\d{5}(\.\d+)?$/.test(String(v).trim())){ const n = +v; if(n>20000 && n<80000){ const d = new Date(Date.UTC(1899,11,30)+Math.round(n)*864e5); return d.toISOString().slice(0,10); } return null; }
+  const t = String(v).trim();
+  let m = t.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/);
+  let y, mo, d;
+  if(m){ y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else if((m = t.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})$/))){ d = +m[1]; mo = +m[2]; y = +m[3]; if(y<100) y += y>40 ? 1900 : 2000; if(mo>12 && d<=12){ const x = d; d = mo; mo = x; } }
+  else { const dt = new Date(t); if(isNaN(dt)) return null; y = dt.getFullYear(); mo = dt.getMonth()+1; d = dt.getDate(); }
+  const dt = new Date(Date.UTC(y, mo-1, d));
+  if(isNaN(dt) || dt.getUTCMonth()!==mo-1 || y<1950 || y>2100) return null;
+  return dt.toISOString().slice(0,10);
+}
+// Difference between two ISO dates: {flag, diffDays, diffText}.
+function dobDiff(a, b){
+  a = parseDob(a); b = parseDob(b);
+  if(!b) return null;
+  if(!a) return {flag:"norecord", diffDays:null, diffText:"no DOB on record"};
+  let [x, y] = a<=b ? [a, b] : [b, a];
+  const [y1,m1,d1] = x.split("-").map(Number), [y2,m2,d2] = y.split("-").map(Number);
+  const days = Math.round((Date.UTC(y2,m2-1,d2)-Date.UTC(y1,m1-1,d1))/864e5);
+  let months = (y2-y1)*12 + (m2-m1) - (d2<d1 ? 1 : 0);
+  const years = Math.floor(months/12); months -= years*12;
+  const anchor = new Date(Date.UTC(y1, m1-1+years*12+months, d1));
+  const restDays = Math.round((Date.UTC(y2,m2-1,d2)-anchor.getTime())/864e5);
+  const flag = days===0 ? "match" : (years===0 && months===0) ? "days" : years===0 ? "months" : years===1 ? "1y" : years===2 ? "2y" : "3y";
+  const parts = [years?`${years} year${years>1?"s":""}`:"", months?`${months} month${months>1?"s":""}`:"", restDays?`${restDays} day${restDays>1?"s":""}`:""].filter(Boolean);
+  return {flag, diffDays: days, diffText: days===0 ? "same date" : `${parts.join(" ")} ${a<b?"later":"earlier"} on the document`};
+}
+function dobPill(dob, short){
+  if(!dob?.flag) return "";
+  const bad = (DOB_SEV[dob.flag]||0)>=1, sev = (DOB_SEV[dob.flag]||0)>=3;
+  const st = dob.flag==="match" ? "background:var(--accent-soft);" : sev ? "background:var(--red-soft); color:var(--red);" : bad ? "background:var(--gold-soft); color:var(--gold);" : "";
+  const t = `DOB on record ${dob.onRecord||"—"} · on Form-B ${dob.onDocument||"—"}${dob.diffText?` · ${dob.diffText}`:""}`;
+  return `<span class="pill" style="${st}" title="${escapeHtml(t)}">${dob.flag==="match"?"DOB ✓":"DOB ⚑ "+escapeHtml(dobFlagLabel(dob.flag))}${short||!dob.diffText||dob.flag==="match"?"":` <span class="hint">(${escapeHtml(dob.diffText)})</span>`}</span>`;
+}
 function auditText(r){
   if(r.kind==="registration"){
     const ch = REG_CHECKS.map(c=>`${c.l.split(" —")[0]}: ${r.checks?.[c.k]==="ok"?"✓":r.checks?.[c.k]==="no"?"✗":"—"}`).join(", ");
-    return `${r.status==="verified"?"Verified":"Not verified"} at the desk (${r.round||r.roster})${r.rollNo?` — roll no ${r.rollNo}`:""}. ${ch}${r.vssClasses!=null?`. VSS classes taken: ${r.vssClasses}`:""}${r.remark?`. Remark: ${r.remark}`:""}`;
+    return `${r.status==="verified"?"Verified":"Not verified"} at the desk (${r.round||r.roster})${r.rollNo?` — roll no ${r.rollNo}`:""}. ${ch}${r.vssClasses!=null?`. VSS classes taken: ${r.vssClasses}`:""}${r.dob?.flag?`. Date of birth: ${dobFlagLabel(r.dob.flag)} (record ${r.dob.onRecord||"—"}, Form-B ${r.dob.onDocument||"—"})`:""}${r.remark?`. Remark: ${r.remark}`:""}`;
   }
   if(r.kind==="photo") return `Photo ${r.source==="registration desk"?"captured at the registration desk":"changed"} (${r.source||""})`;
   return r.summary || r.kind;
@@ -8573,7 +8623,7 @@ function renderRdList(){
     ${rdStation==="photo" ? `<p class="hint" style="margin:4px 2px;">Photo station: find the student, tap them, and the camera opens. The photo is taken when the face is straight and in the oval; check it and Save.</p>`
       : rdStation==="slip" ? `<p class="hint" style="margin:4px 2px;">Slip station: tap a verified student to print their admit slip, or print everyone waiting at once (8 per page).${groups.slipwait?.length ? ` <button class="btn small" id="rd-slip-all">🖨 Print all ${groups.slipwait.length} (8 per page)</button>` : ""}</p>` : ""}
     <input type="search" id="rd-q" placeholder="Form B (13 digits), roll no or name" value="${escapeHtml(rdQuery)}" inputmode="search" autocomplete="off" style="font-size:16px;" />
-    <div id="rd-results">${list.length ? list.slice(0,80).map(s=>`<button type="button" class="re-card" data-rd-open="${escapeHtml(s.formB)}">${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}<div class="re-card-main"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span><div class="hint">${escapeHtml([s.fatherName?"s/o "+s.fatherName:"", s.category, s.center].filter(Boolean).join(" · "))}</div>${s.vssFlag?`<div class="hint" style="color:var(--gold); font-weight:600;">⚑ Already in VSS — ask how many classes${s.registration?.vssClasses!=null?` (said ${s.registration.vssClasses})`:""}</div>`:""}</div><div class="re-card-status">${regStatusPill(s)}<div class="hint" style="margin-top:3px;">${s.deskPhoto?"📷 ✓":"📷 —"} ${s.deskSlip?"🎫 ✓":""}</div></div></button>`).join("")
+    <div id="rd-results">${list.length ? list.slice(0,80).map(s=>`<button type="button" class="re-card" data-rd-open="${escapeHtml(s.formB)}">${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}<div class="re-card-main"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span><div class="hint">${escapeHtml([s.fatherName?"s/o "+s.fatherName:"", s.category, s.center].filter(Boolean).join(" · "))}</div>${s.vssFlag?`<div class="hint" style="color:var(--gold); font-weight:600;">⚑ Already in VSS — ask how many classes${s.registration?.vssClasses!=null?` (said ${s.registration.vssClasses})`:""}</div>`:""}${s.registration?.dob?.flag && s.registration.dob.flag!=="match" ? `<div>${dobPill(s.registration.dob, true)}</div>` : ""}</div><div class="re-card-status">${regStatusPill(s)}<div class="hint" style="margin-top:3px;">${s.deskPhoto?"📷 ✓":"📷 —"} ${s.deskSlip?"🎫 ✓":""}</div></div></button>`).join("")
       : `<div class="hint" style="margin:12px 2px;">${qv ? (d.length===13 && rdStation!=="slip" && rdStation!=="photo" ? `Form B ${d} is not enrolled in this round${rdCenter?" at this centre":""}. <button class="btn small" id="rd-walkin">Look up the profile</button>` : "No match. Type all 13 digits of the Form B to look the student up.") : (rdTab==="waiting" || rdTab==="needphoto" || rdTab==="slipwait") ? "Nobody waiting. 🎉" : "None."}</div>`}</div>`;
   body.querySelectorAll("[data-rd-tab]").forEach(b=>b.addEventListener("click", ()=>{ rdTab = b.dataset.rdTab; rdQuery = ""; renderRdList(); }));
   const q = document.getElementById("rd-q");
@@ -8815,7 +8865,7 @@ async function printDeskSlips(list){
   const deskSlip = {at:new Date().toISOString(), by:currentUser.email, byName:currentUser.displayName||currentUser.email};
   for(const s of list){ try{ await updateDoc(doc(db,"students",s.id), {deskSlip, updatedAt:deskSlip.at}); s.deskSlip = deskSlip; }catch(err){ console.warn("slip mark", err); } }
 }
-let rdChecks = {}, rdRemark = "";
+let rdChecks = {}, rdRemark = "", rdDob = {};
 async function openRdStudent(formB){
   rdOpen = formB;
   const body = document.getElementById("rd-body"); if(!body) return;
@@ -8823,6 +8873,7 @@ async function openRdStudent(formB){
   if(!s){ rdOpen = null; renderRdList(); return; }
   const prev = s.registration;
   rdChecks = prev ? {...prev.checks} : {}; rdRemark = "";
+  rdDob = prev?.dob ? {...prev.dob} : {onRecord: parseDob(s.dob)||null, onDocument:"", flag:"", auto:true};
   body.innerHTML = `
     <div class="re-entry">
       <div class="re-entry-top"><button class="btn small ghost" id="rd-back">←</button>${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}
@@ -8837,6 +8888,12 @@ async function openRdStudent(formB){
         ${REG_CHECKS.map(c=>`<div class="rd-check" data-rd-check="${c.k}"><span class="rd-check-l">${escapeHtml(c.l)}</span><button type="button" class="btn rd-yes" data-v="ok">✓</button><button type="button" class="btn rd-no" data-v="no">✗</button></div>`).join("")}
         ${s.vssFlag ? `<div class="rd-vss"><div><b>⚑ Already in VSS.</b> Ask the student: <b>“How many VSS classes did you take?”</b></div>
           <div style="display:flex; gap:8px; align-items:center; margin-top:6px;"><input type="number" id="rd-vss-classes" inputmode="numeric" min="0" max="999" step="1" placeholder="Number of classes" value="${prev?.vssClasses ?? ""}" style="width:170px; min-height:44px; font-size:16px;" /><span class="hint">Enter 0 if none. Needed to verify.</span></div></div>` : ""}
+        <div class="rd-dob" id="rd-dob-box"><div><b>Date of birth</b> — compare with the original Form-B</div>
+          <div class="rd-dob-row"><div><span class="hint">On record</span><b id="rd-dob-rec">${escapeHtml(rdDob.onRecord||"…")}</b></div>
+            <label><span class="hint">On the original Form-B</span><input type="date" id="rd-dob-doc" value="${escapeHtml(rdDob.onDocument||"")}" style="min-height:44px; font-size:16px;" /></label></div>
+          <div id="rd-dob-res" class="hint" style="margin:4px 0;"></div>
+          <div class="rd-dob-flags">${DOB_FLAGS.map(([k,l])=>`<button type="button" class="btn small" data-rd-dob="${k}">${l}</button>`).join("")}</div>
+          <div class="hint">Enter the date on the Form-B; the difference is worked out by itself. Or tap the right flag. Needed to verify.</div></div>
         <div class="field" style="margin-top:8px;"><label>Remark (optional; required if something is ✗)</label><textarea id="rd-remark" rows="2" placeholder="e.g. Smart card forgotten, father's CNIC copy seen"></textarea></div>
       </div>
       <div class="hint" id="rd-need-photo" style="color:var(--red); margin:4px 2px;">Take the live photo first — Verify stays off until there is one.</div>
@@ -8849,13 +8906,23 @@ async function openRdStudent(formB){
     body.querySelectorAll("[data-rd-check]").forEach(row=>{ const v = rdChecks[row.dataset.rdCheck]; row.querySelector(".rd-yes").classList.toggle("on", v==="ok"); row.querySelector(".rd-no").classList.toggle("on", v==="no"); row.classList.toggle("bad", v==="no"); });
     const vssIn = document.getElementById("rd-vss-classes");
     const vssOk = !vssIn || /^\d{1,3}$/.test(vssIn.value.trim());
-    const allOk = REG_CHECKS.every(c=>rdChecks[c.k]==="ok") && vssOk && !!rdList.get(formB)?.deskPhoto;
+    const hasPhoto = !!rdList.get(formB)?.deskPhoto;
+    const allOk = REG_CHECKS.every(c=>rdChecks[c.k]==="ok") && vssOk && hasPhoto && !!rdDob.flag;
     document.getElementById("rd-verify").disabled = !allOk;
-    const ph = document.getElementById("rd-need-photo"); if(ph) ph.hidden = !!rdList.get(formB)?.deskPhoto;
+    body.querySelectorAll("[data-rd-dob]").forEach(b=>b.classList.toggle("on", b.dataset.rdDob===rdDob.flag));
+    const res = document.getElementById("rd-dob-res");
+    if(res) res.innerHTML = rdDob.flag ? `${dobPill(rdDob)}${(DOB_SEV[rdDob.flag]||0)>=1?` <span style="color:var(--red);">Write in the remark what the Form-B says.</span>`:""}${rdDob.auto===false?` <span class="hint">(set by hand)</span>`:""}` : `<span style="color:var(--gold);">Not checked yet.</span>`;
+    const ph = document.getElementById("rd-need-photo");
+    if(ph){ const need = [!hasPhoto?"take the live photo":"", !rdDob.flag?"check the date of birth":""].filter(Boolean); ph.hidden = !need.length; ph.textContent = need.length ? `Still to do before Verify: ${need.join(" and ")}.` : ""; }
   };
   body.querySelectorAll("[data-rd-check] button").forEach(b=>b.addEventListener("click", ()=>{ const k = b.closest("[data-rd-check]").dataset.rdCheck; rdChecks[k] = rdChecks[k]===b.dataset.v ? undefined : b.dataset.v; paintChecks(); }));
   document.getElementById("rd-remark").addEventListener("input", e=>{ rdRemark = e.target.value; });
   document.getElementById("rd-vss-classes")?.addEventListener("input", ()=>paintChecks());
+  const dobAuto = ()=>{ const v = document.getElementById("rd-dob-doc")?.value||""; rdDob.onDocument = v; const d = v ? dobDiff(rdDob.onRecord, v) : null;
+    if(d){ Object.assign(rdDob, d, {auto:true}); } else if(rdDob.auto!==false){ rdDob.flag = ""; rdDob.diffDays = null; rdDob.diffText = ""; } paintChecks(); };
+  document.getElementById("rd-dob-doc").addEventListener("change", dobAuto);
+  document.getElementById("rd-dob-doc").addEventListener("input", dobAuto);
+  body.querySelectorAll("[data-rd-dob]").forEach(b=>b.addEventListener("click", ()=>{ const k = b.dataset.rdDob; if(rdDob.flag===k && rdDob.auto===false){ rdDob.flag = ""; } else { rdDob.flag = k; rdDob.auto = false; const d = rdDob.onDocument ? dobDiff(rdDob.onRecord, rdDob.onDocument) : null; rdDob.diffDays = d?.diffDays ?? null; rdDob.diffText = d && d.flag!==k ? `${d.diffText} (worked out: ${dobFlagLabel(d.flag)})` : (d?.diffText||""); } paintChecks(); }));
   document.getElementById("rd-back").addEventListener("click", ()=>{ rdOpen = null; renderRdList(); });
   document.getElementById("rd-verify").addEventListener("click", ()=>rdSave(s, "verified"));
   document.getElementById("rd-reject").addEventListener("click", ()=>{ if(!document.getElementById("rd-remark").value.trim()){ toast("Write a remark saying what is wrong"); document.getElementById("rd-remark").focus(); return; } rdSave(s, "rejected"); });
@@ -8873,6 +8940,10 @@ async function openRdStudent(formB){
   const parts = photoParts(phDoc);
   showPhoto(parts.profile?.photo || null); showLive(s.deskPhoto ? (parts.desk?.photo || null) : null);
   const P = {...s, ...(prof||{})};
+  const recDob = parseDob(P.dob);
+  if(recDob!==rdDob.onRecord && !prev?.dob){ rdDob.onRecord = recDob; if(rdDob.onDocument && rdDob.auto!==false){ const d = dobDiff(recDob, rdDob.onDocument); if(d) Object.assign(rdDob, d); } }
+  const recEl = document.getElementById("rd-dob-rec"); if(recEl) recEl.textContent = rdDob.onRecord || "not on record";
+  paintChecks();
   const bio = document.getElementById("rd-bio");
   if(bio) bio.innerHTML = `<div class="rd-bio">${[["Name",P.name],["Father",P.fatherName],["Form B",formB],["Date of birth",P.dob],["Gender",P.gender],["Category",s.category],["School",P.school],["District",P.district||P.city],["Phone",P.phone],["Parent CNIC",P.parentCnic]].filter(([,v])=>v).map(([k,v])=>`<div><span>${k}</span><b>${escapeHtml(String(v))}</b></div>`).join("")}</div>${s.walkIn?`<div class="callout warn" style="margin-top:6px;">Walk-in — was not on the original list.</div>`:""}`;
 }
@@ -8894,6 +8965,8 @@ async function rdSave(s, status){
   const vssRaw = (document.getElementById("rd-vss-classes")?.value||"").trim();
   const vssClasses = /^\d{1,3}$/.test(vssRaw) ? +vssRaw : null;
   if(s.vssFlag && status==="verified" && vssClasses==null){ toast("Enter how many VSS classes the student took"); btns.forEach(b=>b && (b.disabled = false)); return; }
+  if(status==="verified" && !rdDob.flag){ toast("Check the date of birth first"); btns.forEach(b=>b && (b.disabled = false)); return; }
+  const dob = rdDob.flag ? {onRecord: rdDob.onRecord||null, onDocument: rdDob.onDocument||null, flag: rdDob.flag, diffDays: rdDob.diffDays ?? null, diffText: rdDob.diffText||"", auto: rdDob.auto!==false} : null;
   try{
     const res = await runTransaction(db, async tx=>{
       const cur = (await tx.get(ref)).data() || {};
@@ -8904,11 +8977,11 @@ async function rdSave(s, status){
         tx.set(cref, {next:roll+1, updatedAt:now, updatedBy:by}, {merge:true});
         assigned = true;
       }
-      const reg = {status, checks, remark, by, byName, at:now, ...(roll!=null?{rollNo:roll}:{}), ...(vssClasses!=null?{vssClasses}:{})};
+      const reg = {status, checks, remark, by, byName, at:now, ...(roll!=null?{rollNo:roll}:{}), ...(vssClasses!=null?{vssClasses}:{}), ...(dob?{dob}:{})};
       tx.update(ref, {registration:reg, ...(assigned?{rollNo:roll, rollFromDesk:true}:{}), updatedAt:now, regHistory:[...(cur.regHistory||[]).slice(-9), reg]});
       return {roll, assigned};
     });
-    auditStudent({kind:"registration", formB:s.formB, roster, round:rdGroup, center:s.center||rdCenter||"", status, checks, remark, rollNo:res.roll, rollAssigned:res.assigned, ...(vssClasses!=null?{vssClasses}:{})});
+    auditStudent({kind:"registration", formB:s.formB, roster, round:rdGroup, center:s.center||rdCenter||"", status, checks, remark, rollNo:res.roll, rollAssigned:res.assigned, ...(vssClasses!=null?{vssClasses}:{}), ...(dob?{dob}:{})});
     if(status!=="verified"){ toast("Saved as not verified"); rdOpen = null; renderRdList(); return; }
     const body = document.getElementById("rd-body");
     body.innerHTML = `<div class="rd-done"><div class="hint">Roll number for</div><div style="font-size:18px; font-weight:700;">${escapeHtml(s.name||s.formB)}</div><div class="rd-big-roll mono">${res.roll}</div>
@@ -10142,24 +10215,24 @@ function renderDashRegistration(body){
   all.forEach(s=>{ const k = s.center||"(no centre)"; const r = byCenter[k] || (byCenter[k] = {total:0, verified:0, rejected:0, waiting:0}); r.total++; r[regOf(s)]++;
     if(s.registration?.by){ const who = s.registration.byName||s.registration.by; byDesk[who] = (byDesk[who]||0)+1; } });
   const qv = rgQuery.trim().toLowerCase(), qd = qv.replace(/\D/g,"");
-  const list = all.filter(s=>(!rgFilter || regOf(s)===rgFilter || (rgFilter==="confirmed_waiting" && regOf(s)==="waiting" && contactsBy.get(s.formB)?.status==="confirmed"))
+  const list = all.filter(s=>(!rgFilter || regOf(s)===rgFilter || (rgFilter==="dob" && (DOB_SEV[s.registration?.dob?.flag]||0)>=1) || (rgFilter==="confirmed_waiting" && regOf(s)==="waiting" && contactsBy.get(s.formB)?.status==="confirmed"))
       && (!qv || String(s.name||"").toLowerCase().includes(qv) || (qd && (String(s.formB).includes(qd) || String(s.rollNo||"")===qd))))
     .sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name||"").localeCompare(String(b.name||"")));
   const checks = s=>REG_CHECKS.map(c=>s.registration?.checks?.[c.k]==="ok"?"✓":s.registration?.checks?.[c.k]==="no"?"✗":"·").join(" ");
   body.innerHTML = `
-    <div class="cd-kpis">${cdKpi(all.length,"On the student list")}${cdKpi(n.verified,"Verified at the desk","good")}${cdKpi(all.filter(s=>s.deskPhoto).length,"Live photo taken")}${cdKpi(all.filter(s=>s.deskSlip).length,"Slip given")}${cdKpi(n.rejected,"Not verified",n.rejected?"bad":"")}${cdKpi(n.waiting,"Not at the desk yet",n.waiting?"warn":"")}${cdContacts.size?cdKpi(confirmedWaiting,"Confirmed attending, not yet arrived",confirmedWaiting?"warn":""):""}</div>
+    <div class="cd-kpis">${cdKpi(all.length,"On the student list")}${cdKpi(n.verified,"Verified at the desk","good")}${cdKpi(all.filter(s=>s.deskPhoto).length,"Live photo taken")}${cdKpi(all.filter(s=>s.deskSlip).length,"Slip given")}${cdKpi(n.rejected,"Not verified",n.rejected?"bad":"")}${(()=>{ const k = all.filter(s=>(DOB_SEV[s.registration?.dob?.flag]||0)>=1).length; return cdKpi(k,"Date of birth differs",k?"warn":""); })()}${cdKpi(n.waiting,"Not at the desk yet",n.waiting?"warn":"")}${cdContacts.size?cdKpi(confirmedWaiting,"Confirmed attending, not yet arrived",confirmedWaiting?"warn":""):""}</div>
     ${Object.keys(byCenter).length ? `<div class="cd-card"><div class="cd-card-title">By centre</div><div class="table-wrap"><table class="data cd-table"><thead><tr><th>Centre</th><th>On list</th><th>Verified</th><th>Not verified</th><th>Waiting</th><th>Progress</th></tr></thead><tbody>
       ${Object.entries(byCenter).sort((a,b)=>a[0].localeCompare(b[0])).map(([k,r])=>{ const pct = r.total?Math.round(r.verified/r.total*100):0; return `<tr><td>${escapeHtml(k)}</td><td class="mono">${r.total}</td><td class="mono">${r.verified}</td><td class="mono ${r.rejected?"cd-bad":""}">${r.rejected}</td><td class="mono">${r.waiting}</td><td><div class="cd-bar"><span style="width:${pct}%"></span></div><span class="hint mono">${pct}%</span></td></tr>`; }).join("")}
     </tbody></table></div></div>` : ""}
     ${Object.keys(byDesk).length ? `<div class="cd-card"><div class="cd-card-title">Registrations by desk person</div><div class="cd-people">${Object.entries(byDesk).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<span class="pill">${escapeHtml(k)} · <b>${v}</b></span>`).join(" ")}</div></div>` : ""}
     <div class="cd-filters" style="margin-bottom:6px;">
       <input type="search" id="rg-q" placeholder="Search name, Form B, roll no" value="${escapeHtml(rgQuery)}" style="min-width:220px;" />
-      <select id="rg-filter">${[["","Everyone"],["waiting","Not at the desk yet"],["verified","Verified"],["rejected","Not verified"],["confirmed_waiting","Confirmed attending, not yet arrived"]].map(([k,l])=>`<option value="${k}" ${rgFilter===k?"selected":""}>${l}</option>`).join("")}</select>
+      <select id="rg-filter">${[["","Everyone"],["waiting","Not at the desk yet"],["verified","Verified"],["rejected","Not verified"],["confirmed_waiting","Confirmed attending, not yet arrived"],["dob","Date of birth differs"]].map(([k,l])=>`<option value="${k}" ${rgFilter===k?"selected":""}>${l}</option>`).join("")}</select>
       <span class="hint">${list.length} shown · click a row to edit the student</span></div>
     ${list.length===0 ? emptyState(all.length ? "Nobody matches." : "No student list for this round yet.") : `
     <div class="cd-card" style="padding:0;"><div class="table-wrap"><table class="data cd-table">
-      <thead><tr><th>Roll</th><th>Name</th><th>Form B</th><th>Category</th><th>Centre</th><th>Desk</th><th title="${escapeHtml(REG_CHECKS.map(c=>c.l).join(" · "))}">Checks</th><th>Remark</th><th>By</th><th>When</th>${cdContacts.size?"<th>Attendance call</th>":""}</tr></thead>
-      <tbody>${list.slice(0,rgShow).map(s=>`<tr data-cd-edit="${escapeHtml(s.formB)}" style="cursor:pointer;"><td class="mono">${s.rollNo??""}</td><td><b>${escapeHtml(s.name||"")}</b></td><td class="mono">${escapeHtml(s.formB)}</td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.center||"")}</td><td>${regStatusPill(s)}</td><td class="mono">${s.registration?checks(s):""}</td><td class="hint">${s.vssFlag?`<b style="color:var(--gold);">⚑ VSS${s.registration?.vssClasses!=null?` · ${s.registration.vssClasses} classes`:""}</b> `:""}${escapeHtml(s.registration?.remark||"")}</td><td>${escapeHtml(s.registration?.byName||s.registration?.by||"")}</td><td class="mono hint">${s.registration?.at?fmtDate(s.registration.at):""}</td>${cdContacts.size?`<td>${contactsBy.get(s.formB)?attPill(contactsBy.get(s.formB)):`<span class="hint">—</span>`}</td>`:""}</tr>`).join("")}</tbody>
+      <thead><tr><th>Roll</th><th>Name</th><th>Form B</th><th>Category</th><th>Centre</th><th>Desk</th><th title="${escapeHtml(REG_CHECKS.map(c=>c.l).join(" · "))}">Checks</th><th>DOB / remark</th><th>By</th><th>When</th>${cdContacts.size?"<th>Attendance call</th>":""}</tr></thead>
+      <tbody>${list.slice(0,rgShow).map(s=>`<tr data-cd-edit="${escapeHtml(s.formB)}" style="cursor:pointer;"><td class="mono">${s.rollNo??""}</td><td><b>${escapeHtml(s.name||"")}</b></td><td class="mono">${escapeHtml(s.formB)}</td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.center||"")}</td><td>${regStatusPill(s)}</td><td class="mono">${s.registration?checks(s):""}</td><td class="hint">${s.registration?.dob?.flag?dobPill(s.registration.dob, true)+" ":""}${s.vssFlag?`<b style="color:var(--gold);">⚑ VSS${s.registration?.vssClasses!=null?` · ${s.registration.vssClasses} classes`:""}</b> `:""}${escapeHtml(s.registration?.remark||"")}</td><td>${escapeHtml(s.registration?.byName||s.registration?.by||"")}</td><td class="mono hint">${s.registration?.at?fmtDate(s.registration.at):""}</td>${cdContacts.size?`<td>${contactsBy.get(s.formB)?attPill(contactsBy.get(s.formB)):`<span class="hint">—</span>`}</td>`:""}</tr>`).join("")}</tbody>
     </table></div></div>
     ${list.length>rgShow ? `<button class="btn small" id="rg-more" style="margin-top:6px;">Show more (${list.length-rgShow})</button>` : ""}`}`;
   const q = document.getElementById("rg-q");
@@ -10671,8 +10744,8 @@ async function exportRegistrationExcel(){
   const all = (studentsCache||[]).filter(s=>!cdLevel || s.category===cdLevel).sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name).localeCompare(String(b.name)));
   const contactsBy = new Map([...cdContacts.values()].map(c=>[c.formB, c]));
   const st = s=>s.registration?.status==="verified" ? "Verified" : s.registration ? "Not verified" : "Not at the desk yet";
-  const ws = XLSX.utils.aoa_to_sheet([["Roll No","Form B","Name","Father Name","Category","Test Center","School","Desk status",...REG_CHECKS.map(c=>c.l),"Already in VSS","VSS classes taken","Remark","By","When","Attendance call"],
-    ...all.map(s=>[s.rollNo??"", s.formB, s.name||"", s.fatherName||"", s.category||"", s.center||"", s.school||"", st(s), ...REG_CHECKS.map(c=>s.registration?.checks?.[c.k]==="ok"?"✓":s.registration?.checks?.[c.k]==="no"?"✗":""), s.vssFlag?"Yes":"", s.vssFlag?(s.registration?.vssClasses??""):"", s.registration?.remark||"", s.registration?.byName||s.registration?.by||"", s.registration?.at||"", contactsBy.get(s.formB)?attLabel(contactsBy.get(s.formB).status):""])]);
+  const ws = XLSX.utils.aoa_to_sheet([["Roll No","Form B","Name","Father Name","Category","Test Center","School","Desk status",...REG_CHECKS.map(c=>c.l),"Already in VSS","VSS classes taken","DOB on record","DOB on Form-B","DOB check","DOB difference","Remark","By","When","Attendance call"],
+    ...all.map(s=>[s.rollNo??"", s.formB, s.name||"", s.fatherName||"", s.category||"", s.center||"", s.school||"", st(s), ...REG_CHECKS.map(c=>s.registration?.checks?.[c.k]==="ok"?"✓":s.registration?.checks?.[c.k]==="no"?"✗":""), s.vssFlag?"Yes":"", s.vssFlag?(s.registration?.vssClasses??""):"", s.registration?.dob?.onRecord||"", s.registration?.dob?.onDocument||"", dobFlagLabel(s.registration?.dob?.flag), s.registration?.dob?.diffText||"", s.registration?.remark||"", s.registration?.byName||s.registration?.by||"", s.registration?.at||"", contactsBy.get(s.formB)?attLabel(contactsBy.get(s.formB).status):""])]);
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Registration");
   XLSX.writeFile(wb, xlsxName("registration_status"));
 }
@@ -10792,7 +10865,11 @@ function itemStatsFromSubs(subs){
 const MERIT_COMPS = [["r1","Round 1"],["r2","Round 2"],["r3","Round 3"],["vss","VSS final"]];
 const MERIT_TIES = [["r3","Round 3 score"],["hardest","Hardest questions solved"],["discr","Discrimination of questions solved"],["r2","Round 2 score"],["r1","Round 1 score"]];
 const MERIT_NORMS = [["pct","% of maximum marks"],["pctile","Percentile within the category"],["raw","Marks added (raw)"]];
-const DEFAULT_MERIT = {w:{r1:0,r2:0,r3:100,vss:0}, norm:"pct", max:{r1:{},r2:{},vss:{}}, missing:"rescale", diffW:{medium:1,hard:1,very_hard:1}, tie:["r3","hardest","r2","r1"]};
+const DEFAULT_MERIT = {w:{r1:0,r2:0,r3:100,vss:0}, norm:"pct", max:{r1:{},r2:{},vss:{}}, missing:"rescale", diffW:{medium:1,hard:1,very_hard:1}, tie:["r3","hardest","r2","r1"], flags:{dob:"none", vss:"decide", cheat:"manual"}};
+// Flag rules (Dec 2026): who is left out of the merit list because of a flag.
+const MERIT_FLAG_DOB = [["none","Count everyone — only show the flag"],["days","Leave out any difference (days or more)"],["months","Leave out a difference of months or more"],["1y","Leave out 1 year or more"],["2y","Leave out 2 years or more"],["3y","Leave out 3 years or more"]];
+const MERIT_FLAG_VSS = [["decide","Decide per student (Count / Don't count)"],["count","Count all of them"],["exclude","Leave all of them out"]];
+const MERIT_FLAG_CHEAT = [["manual","Decide per student (Exclude / Count again)"],["exclude","Leave out everyone reported"]];
 function meritNum(v){ if(v===""||v==null) return null; const n = +v; return isFinite(n) ? n : null; }
 function normMeritCfg(c){
   c = c||{};
@@ -10801,7 +10878,9 @@ function normMeritCfg(c){
   const max = {}; ["r1","r2","vss"].forEach(k=>{ max[k] = {}; Object.keys(c.max?.[k]||{}).sort().forEach(cat=>{ const n = parseFloat(c.max[k][cat]); if(isFinite(n) && n>0) max[k][cat] = n; }); });
   const diffW = {}; DIFFS.forEach(d=>{ diffW[d.v] = num(c.diffW?.[d.v], 1); });
   const tie = (Array.isArray(c.tie) ? c.tie : DEFAULT_MERIT.tie).filter((k,i,a)=>MERIT_TIES.some(t=>t[0]===k) && a.indexOf(k)===i);
-  return {w, norm: MERIT_NORMS.some(n=>n[0]===c.norm) ? c.norm : "pct", max, missing: c.missing==="zero" ? "zero" : "rescale", diffW, tie};
+  const f = c.flags||{};
+  const flags = {dob: MERIT_FLAG_DOB.some(x=>x[0]===f.dob) ? f.dob : "none", vss: MERIT_FLAG_VSS.some(x=>x[0]===f.vss) ? f.vss : "decide", cheat: f.cheat==="exclude" ? "exclude" : "manual"};
+  return {w, norm: MERIT_NORMS.some(n=>n[0]===c.norm) ? c.norm : "pct", max, missing: c.missing==="zero" ? "zero" : "rescale", diffW, tie, flags};
 }
 // Rounds saved before Dec 2026 used basis/w1/w2/w3/r1Max/r2Max/tieBreak.
 function meritCfgFrom(st){
@@ -10824,7 +10903,8 @@ function meritCfgText(c){
   const diff = DIFFS.every(d=>c.diffW[d.v]===c.diffW.medium) ? "" : ` · Round 3 points ${DIFFS.map(d=>`${d.l} ${c.diffW[d.v]}`).join(" / ")}`;
   const ties = c.tie.length ? ` · ties: ${c.tie.map(k=>MERIT_TIES.find(t=>t[0]===k)[1]).join(" → ")}` : " · ties kept";
   const usesR12 = c.w.r1>0 || c.w.r2>0 || c.w.vss>0;
-  return `${parts.join(" + ")||"no weights"} · ${MERIT_NORMS.find(n=>n[0]===c.norm)[1]}${usesR12 ? (c.missing==="zero" ? " · missing score = 0" : " · missing score: other weights scaled up") : ""}${diff}${ties}`;
+  const fl = [c.flags.dob!=="none" ? `DOB ${dobFlagLabel(c.flags.dob).replace(" off","").toLowerCase()}+ left out` : "", c.flags.vss==="count" ? "all VSS counted" : c.flags.vss==="exclude" ? "all VSS left out" : "", c.flags.cheat==="exclude" ? "cheating reports left out" : ""].filter(Boolean);
+  return `${parts.join(" + ")||"no weights"} · ${MERIT_NORMS.find(n=>n[0]===c.norm)[1]}${usesR12 ? (c.missing==="zero" ? " · missing score = 0" : " · missing score: other weights scaled up") : ""}${diff}${ties}${fl.length?` · ${fl.join(", ")}`:""}`;
 }
 // Competition ranking (1, 2, 2, 4) of a list with a comparator.
 function meritRankList(list, cmp, field){
@@ -10874,7 +10954,7 @@ function computeMerit(group, cfgIn, subsAll){
       const vssFlag = !!sd?.vssFlag, decision = sd?.meritDecision || "";
       return {...r, enteredBy:[...r.enteredBy].join(", "), studentId: sd?.id||null, onList: !!sd, rollNo: sd?.rollNo ?? null, fatherName: sd?.fatherName||"",
         name: sd?.name||r.name, school: sd?.school||r.school, city: sd?.city||r.city, district: sd?.district||r.district, testCity: sd?.testCity||r.testCity||"", center: sd?.center||r.center||"", testDay: sd?.testDay||"",
-        phone: sd?.phone||"", vssFlag, decision, vssClasses: sd?.registration?.vssClasses ?? null, notCounted: decision==="exclude",
+        phone: sd?.phone||"", vssFlag, decision, vssClasses: sd?.registration?.vssClasses ?? null, notCounted: decision==="exclude", dob: sd?.registration?.dob || null, dobFlag: sd?.registration?.dob?.flag || "",
         r1: meritNum(sd?.round1Score), r2: meritNum(sd?.round2Score), vssFinal: meritNum(sd?.vssFinalScore),
         catchment: sd?.catchment||"", catchmentArea: sd?.catchmentArea||"", admission: sd?.admission||null};
     });
@@ -10909,7 +10989,11 @@ function computeMerit(group, cfgIn, subsAll){
       const f = cfg.norm==="raw" ? (num/100)*(cfg.missing==="rescale" && den>0 ? wAll/den : 1) : (den>0 ? num/den : 0);
       r.final = Math.round(f*100)/100;
       r.r3pct = r3Max ? Math.round((uniform ? r.r3/r3Max : r.r3w/(r3WMax||1))*10000)/100 : 0;
-      r.status = r.excluded ? "excluded" : r.notCounted ? "notcounted" : (r.vssFlag && !r.decision) ? "provisional" : "ranked";
+      const fl = cfg.flags; r.flagOut = [];
+      if(fl.cheat==="exclude" && r.cheats?.length) r.flagOut.push("cheating reported");
+      if(fl.dob!=="none" && DOB_SEV[r.dobFlag]!=null && DOB_SEV[r.dobFlag]>=DOB_SEV[fl.dob]) r.flagOut.push("date of birth: "+dobFlagLabel(r.dobFlag).toLowerCase());
+      if(fl.vss==="exclude" && r.vssFlag) r.flagOut.push("already in VSS");
+      r.status = r.excluded ? "excluded" : r.flagOut.length ? "flagout" : (fl.vss==="decide" && r.notCounted) ? "notcounted" : (fl.vss==="decide" && r.vssFlag && !r.decision) ? "provisional" : "ranked";
       r.rankable = r.status==="ranked" || r.status==="provisional";
     });
     const listed = studentsForLevel(level);
@@ -11024,7 +11108,7 @@ function meritAskText(title, label, required){
 /* ---------- Results tab: the merit table ---------- */
 let mtSort = {k:"rank", dir:1}, mtF = {district:"", school:"", center:"", status:"", q:"", top:""}, mtRankBy = "cat", mtTrial = null, mtShow = 200, mtFormulaOpen = false;
 const MT_RANKS = [["cat","Category (national)","catRank"],["district","District","distRank"],["school","School","schoolRank"],["centre","Centre","centreRank"],["all","All categories together","combRank"]];
-const MT_STATUS = [["","Everyone with a result"],["ranked","Ranked"],["provisional","Provisional — VSS decision pending"],["missing","Missing a Round 1/2/VSS score"],["excluded","Excluded (cheating / integrity)"],["notcounted","Not counted (VSS)"],["vss","⚑ Already in VSS (all of them)"],["absent","No result (absent)"]];
+const MT_STATUS = [["","Everyone with a result"],["ranked","Ranked"],["provisional","Provisional — VSS decision pending"],["missing","Missing a Round 1/2/VSS score"],["excluded","Excluded (cheating / integrity)"],["notcounted","Not counted (VSS)"],["flagout","Left out by a flag rule"],["vss","⚑ Already in VSS (all of them)"],["dob","⚑ Date of birth differs"],["cheat","🚩 Cheating reported"],["absent","No result (absent)"]];
 function mtGroupOf(r){ return mtRankBy==="district" ? (r.district||r.city||"") : mtRankBy==="school" ? (r.school||"") : mtRankBy==="centre" ? (r.center||r.testCity||"") : ""; }
 function meritFormulaHtml(cfg, M){
   const levels = M.levels.filter(l=>M.byLevel[l]?.papers.length || (studentsCache||[]).some(s=>s.category===l));
@@ -11043,8 +11127,13 @@ function meritFormulaHtml(cfg, M){
     <div><div class="mf-h">5. When final scores are equal, decide by</div>
       <div class="mf-row" style="flex-direction:column; align-items:stretch;">${[0,1,2,3,4].map(i=>i===0||cfg.tie[i-1] ? `<label class="mf-tie"><span>${i+1}.</span>${tieSel(i)}</label>` : "").join("")}</div>
       <p class="hint" style="margin:4px 0 0;">Still equal after all of these = same rank (1, 2, 2, 4).</p></div>
+    <div><div class="mf-h">6. Flags — who is left out of the merit</div>${(()=>{ const rs = M.rows; const nDob = k=>rs.filter(r=>DOB_SEV[r.dobFlag]!=null && DOB_SEV[r.dobFlag]>=DOB_SEV[k]).length;
+      return `<label class="mf-tie" style="display:block;"><span class="hint">Date of birth differs at the desk</span><select id="mf-flag-dob" style="width:100%;">${MERIT_FLAG_DOB.map(([k,l])=>`<option value="${k}" ${cfg.flags.dob===k?"selected":""}>${l}${k==="none"?"":` (${nDob(k)})`}</option>`).join("")}</select></label>
+      <label class="mf-tie" style="display:block; margin-top:4px;"><span class="hint">Already in VSS / reappeared in PMC (${rs.filter(r=>r.vssFlag).length})</span><select id="mf-flag-vss" style="width:100%;">${MERIT_FLAG_VSS.map(([k,l])=>`<option value="${k}" ${cfg.flags.vss===k?"selected":""}>${l}</option>`).join("")}</select></label>
+      <label class="mf-tie" style="display:block; margin-top:4px;"><span class="hint">🚩 Cheating reported by response entry (${rs.filter(r=>r.cheats?.length).length})</span><select id="mf-flag-cheat" style="width:100%;">${MERIT_FLAG_CHEAT.map(([k,l])=>`<option value="${k}" ${cfg.flags.cheat===k?"selected":""}>${l}</option>`).join("")}</select></label>`; })()}
+      <p class="hint" style="margin:4px 0 0;">A student left out keeps the result and is listed as “Left out”, not deleted.</p></div>
   </div>
-  ${cfg.norm==="pct" && (cfg.w.r1>0||cfg.w.r2>0||cfg.w.vss>0) ? `<div class="mf-h" style="margin-top:10px;">6. Maximum marks (100%) per category <span class="hint" style="font-weight:400;">— blank = the top score in that category. Round 3 = number of questions.</span></div>
+  ${cfg.norm==="pct" && (cfg.w.r1>0||cfg.w.r2>0||cfg.w.vss>0) ? `<div class="mf-h" style="margin-top:10px;">7. Maximum marks (100%) per category <span class="hint" style="font-weight:400;">— blank = the top score in that category. Round 3 = number of questions.</span></div>
   <div class="table-wrap"><table class="data cd-table" style="width:auto;"><thead><tr><th>Category</th>${MERIT_COMPS.filter(([k])=>k!=="r3" && cfg.w[k]>0).map(([k,l])=>`<th>${l}</th>`).join("")}<th>Round 3</th></tr></thead><tbody>
     ${levels.map(l=>{ const L = M.byLevel[l]; return `<tr><td>${escapeHtml(l)}</td>${MERIT_COMPS.filter(([k])=>k!=="r3" && cfg.w[k]>0).map(([k])=>`<td><input type="number" min="0" step="any" data-mf-max="${k}|${escapeHtml(l)}" value="${cfg.max[k][l]??""}" placeholder="${cfg.max[k]["*"] ?? (L?.guessed[k] ? "top "+L.guessed[k] : "")}" style="width:80px;" /></td>`).join("")}<td class="mono">${L ? (L.uniform ? L.r3Max : `${L.r3WMax} pts`) : "—"}</td></tr>`; }).join("")}
   </tbody></table></div>` : ""}`;
@@ -11055,6 +11144,8 @@ function readMeritForm(box, base){
   box.querySelectorAll("[data-mf-diff]").forEach(i=>{ const v = parseFloat(i.value); cfg.diffW[i.dataset.mfDiff] = isFinite(v)&&v>=0 ? v : 1; });
   const n = box.querySelector("#mf-norm"); if(n) cfg.norm = n.value;
   const m = box.querySelector("#mf-missing"); if(m) cfg.missing = m.value;
+  cfg.flags = cfg.flags || {};
+  [["dob","#mf-flag-dob"],["vss","#mf-flag-vss"],["cheat","#mf-flag-cheat"]].forEach(([k,sel])=>{ const e = box.querySelector(sel); if(e) cfg.flags[k] = e.value; });
   box.querySelectorAll("[data-mf-max]").forEach(i=>{ const [k, l] = i.dataset.mfMax.split("|"); const v = parseFloat(i.value); if(isFinite(v) && v>0) cfg.max[k][l] = v; else delete cfg.max[k][l]; });
   const ties = [...box.querySelectorAll("[data-mf-tie]")].sort((a,b)=>a.dataset.mfTie-b.dataset.mfTie).map(s=>s.value);
   const cut = ties.indexOf(""); cfg.tie = (cut<0 ? ties : ties.slice(0,cut)).filter((k,i,a)=>k && a.indexOf(k)===i);
@@ -11081,7 +11172,7 @@ function renderDashMerit(body){
   const q = mtF.q.trim().toLowerCase();
   let list = pool.filter(r=>(!mtF.district || (r.district||r.city)===mtF.district) && (!mtF.school || r.school===mtF.school) && (!mtF.center || (r.center||r.testCity)===mtF.center)
     && (!q || [r.name, r.formB, String(r.rollNo??""), r.school].some(v=>String(v||"").toLowerCase().includes(q))));
-  if(mtF.status && mtF.status!=="absent") list = list.filter(r=>mtF.status==="missing" ? r.missing.length : mtF.status==="vss" ? r.vssFlag : r.status===mtF.status);
+  if(mtF.status && mtF.status!=="absent") list = list.filter(r=>mtF.status==="missing" ? r.missing.length : mtF.status==="vss" ? r.vssFlag : mtF.status==="dob" ? (DOB_SEV[r.dobFlag]||0)>=1 : mtF.status==="cheat" ? !!r.cheats?.length : r.status===mtF.status);
   if(mtF.top && mtF.status!=="absent") list = list.filter(r=>r[rankField]!=null && r[rankField]<=+mtF.top);
   const SORT = {rank:r=>r[rankField], roll:r=>meritNum(r.rollNo), name:r=>r.name, cat:r=>r.level, district:r=>r.district||r.city, school:r=>r.school, centre:r=>r.center||r.testCity,
     r1:r=>r.r1, r2:r=>r.r2, r3:r=>r.status==="absent"?null:r.r3pct, vss:r=>r.vssFinal, final:r=>r.final, tie:r=>r.status==="absent"?null:r.hard,
@@ -11156,14 +11247,14 @@ function renderDashMerit(body){
         ${th("catRank","Cat #","Rank in the category (national)")}${th("distRank","Dist #","Rank in the district, within the category")}${th("schoolRank","Sch #","Rank in the school, within the category")}${th("centreRank","Ctr #","Rank at the centre, within the category")}${th("combRank","All #","Rank across all categories together")}
         <th>VSS / notes</th><th>Scan</th></tr></thead>
       <tbody>${shown.map(r=>{ const d = deltaOf(r); return `<tr class="${r.rankable===false||r.status==="absent"?"mt-off":""}">
-        <td class="mono">${r.status==="absent" ? `<span class="pill">No result</span>` : r.status==="excluded" ? `<span class="pill" style="background:var(--red-soft); color:var(--red);">Excluded</span>` : r.status==="notcounted" ? `<span class="pill" style="background:var(--red-soft); color:var(--red);">Not counted</span>` : `<b>${rk(r, rankField)}</b>${r.status==="provisional"?` <span title="Provisional: VSS decision pending" class="cd-warn">⚑</span>`:""}`}</td>
+        <td class="mono">${r.status==="absent" ? `<span class="pill">No result</span>` : r.status==="excluded" ? `<span class="pill" style="background:var(--red-soft); color:var(--red);">Excluded</span>` : r.status==="notcounted" ? `<span class="pill" style="background:var(--red-soft); color:var(--red);">Not counted</span>` : r.status==="flagout" ? `<span class="pill" style="background:var(--red-soft); color:var(--red);" title="${escapeHtml("Left out: "+r.flagOut.join(", "))}">Left out</span>` : `<b>${rk(r, rankField)}</b>${r.status==="provisional"?` <span title="Provisional: VSS decision pending" class="cd-warn">⚑</span>`:""}`}</td>
         ${trialOn ? `<td class="mono">${d==null?"—":d>0?`<span style="color:var(--accent);">▲${d}</span>`:d<0?`<span style="color:var(--red);">▼${-d}</span>`:"·"}</td>` : ""}
         <td class="mono">${r.rollNo??""}</td><td><a href="#" data-cd-edit="${escapeHtml(r.formB)}">${escapeHtml(r.name||"—")}</a>${(r.cheats||[]).map(ch=>`<div class="cheat-tag">🚩 Cheating: ${escapeHtml((ch.reasons||[]).join(", "))} — ${escapeHtml(ch.remark||"")} <span class="hint">(${escapeHtml(ch.byName||ch.by||"")})</span>${canManageContests?` <button class="btn small" data-cheat-merit="${escapeHtml(ch.subId)}" data-v="${ch.meritStatus==="excluded"?"eligible":"excluded"}">${ch.meritStatus==="excluded"?"Count again":"Exclude from merit"}</button>`:""}</div>`).join("")}</td>
         ${cdLevel?"":`<td>${escapeHtml(r.level)}</td>`}<td>${escapeHtml(r.district||r.city||"")}</td><td>${escapeHtml(r.school||"")}</td><td>${escapeHtml(r.center||r.testCity||"")}</td>
         <td class="mono">${fmt(r.r1)}${miss(r,"r1")}</td><td class="mono">${fmt(r.r2)}${miss(r,"r2")}</td><td class="mono">${r.status==="absent"?"—":`${r.r3pct}<span class="hint"> (${r.r3})</span>`}</td><td class="mono">${fmt(r.vssFinal)}${miss(r,"vss")}</td>
         <td class="mono"><b>${fmt(r.final)}</b></td><td class="mono">${r.status==="absent"?"—":fmt(r.hard)}</td>
         <td class="mono">${rk(r,"catRank")}</td><td class="mono">${rk(r,"distRank")}</td><td class="mono">${rk(r,"schoolRank")}</td><td class="mono">${rk(r,"centreRank")}</td><td class="mono">${rk(r,"combRank")}</td>
-        <td>${r.vssFlag && r.vssClasses!=null ? `<div class="hint" style="white-space:nowrap;">${r.vssClasses} VSS class${r.vssClasses===1?"":"es"}</div>` : r.vssFlag ? `<div class="hint">classes not asked</div>` : ""}${r.vssFlag ? (canManageContests ? `<select data-vss-decision="${escapeHtml(r.formB)}" style="font-size:12px; ${r.decision?"":"border-color:var(--gold);"}"><option value="" ${!r.decision?"selected":""}>⚑ Decide…</option><option value="count" ${r.decision==="count"?"selected":""}>Count</option><option value="exclude" ${r.decision==="exclude"?"selected":""}>Don't count</option></select>` : (r.decision==="count"?"Counted":r.decision==="exclude"?"Not counted":"⚑ Pending")) : ""}${r.onList===false?`<div class="hint">not on the round list</div>`:""}</td>
+        <td>${r.flagOut?.length?`<div class="hint" style="color:var(--red);">Left out: ${escapeHtml(r.flagOut.join(", "))}</div>`:""}${r.dob?.flag && r.dob.flag!=="match" ? `<div>${dobPill(r.dob, true)}</div>` : ""}${r.vssFlag && r.vssClasses!=null ? `<div class="hint" style="white-space:nowrap;">${r.vssClasses} VSS class${r.vssClasses===1?"":"es"}</div>` : r.vssFlag ? `<div class="hint">classes not asked</div>` : ""}${r.vssFlag ? (canManageContests ? `<select data-vss-decision="${escapeHtml(r.formB)}" style="font-size:12px; ${r.decision?"":"border-color:var(--gold);"}"><option value="" ${!r.decision?"selected":""}>⚑ Decide…</option><option value="count" ${r.decision==="count"?"selected":""}>Count</option><option value="exclude" ${r.decision==="exclude"?"selected":""}>Don't count</option></select>` : (r.decision==="count"?"Counted":r.decision==="exclude"?"Not counted":"⚑ Pending")) : ""}${r.onList===false?`<div class="hint">not on the round list</div>`:""}</td>
         <td>${(r.scans||[]).map(cid=>{ const p = (M.byLevel[r.level]?.papers||[]).find(x=>x.id===cid); return `<button class="btn small" data-scan-proof="${escapeHtml(cid)}|${escapeHtml(r.formB)}" title="View the scanned sheet">📄${p&&(M.byLevel[r.level].papers.length>1)?` D${p.day}S${p.slot}`:""}</button>`; }).join(" ")}</td>
       </tr>`; }).join("")}</tbody></table></div></div>
     ${list.length>mtShow ? `<button class="btn small" id="mt-more" style="margin-top:6px;">Show all ${list.length}</button>` : ""}`}`;
@@ -11255,11 +11346,11 @@ async function exportMeritTable(list, cfg, rankField, deltaOf){
     const XLSX = await loadSheetJS();
     const lab = MT_RANKS.find(x=>x[2]===rankField)?.[1] || "Category";
     const head = ["Rank ("+lab+")", ...(deltaOf?["Moved (vs saved)"]:[]), "Tied", "Status", "Roll no","Name","Father","Form B","Category","District","City","School","Centre","Test day","Phone",
-      "Round 1","Round 2","Round 3 marks","Round 3 %","VSS final","Final score","Tie-break points","Category rank","District rank","School rank","Centre rank","All-categories rank","Missing scores","Already in VSS","VSS decision","Lahore catchment"];
-    const st = {ranked:"Ranked", provisional:"Provisional (VSS decision pending)", excluded:"Excluded", notcounted:"Not counted (VSS)", absent:"No result"};
+      "Round 1","Round 2","Round 3 marks","Round 3 %","VSS final","Final score","Tie-break points","Category rank","District rank","School rank","Centre rank","All-categories rank","Missing scores","Already in VSS","VSS decision","Lahore catchment","DOB check","DOB difference","Cheating reported","Left out because"];
+    const st = {ranked:"Ranked", provisional:"Provisional (VSS decision pending)", excluded:"Excluded", notcounted:"Not counted (VSS)", flagout:"Left out (flag rule)", absent:"No result"};
     const rows = list.map(r=>[r[rankField]??"", ...(deltaOf?[deltaOf(r)??""]:[]), r[rankField+"Tied"]?"tie":"", st[r.status]||"", r.rollNo??"", r.name||"", r.fatherName||"", r.formB, r.level, r.district||"", r.city||"", r.school||"", r.center||r.testCity||"", r.testDay||"", r.phone||"",
       r.r1??"", r.r2??"", r.status==="absent"?"":r.r3, r.status==="absent"?"":r.r3pct, r.vssFinal??"", r.final??"", r.status==="absent"?"":Math.round(r.hard*100)/100, r.catRank??"", r.distRank??"", r.schoolRank??"", r.centreRank??"", r.combRank??"",
-      (r.missing||[]).map(k=>MERIT_COMPS.find(c=>c[0]===k)[1]).join(", "), r.vssFlag?"Yes":"", r.vssFlag?(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending"):"", r.catchment?"Yes":""]);
+      (r.missing||[]).map(k=>MERIT_COMPS.find(c=>c[0]===k)[1]).join(", "), r.vssFlag?"Yes":"", r.vssFlag?(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending"):"", r.catchment?"Yes":"", dobFlagLabel(r.dobFlag), r.dob?.diffText||"", (r.cheats||[]).map(c=>`${(c.reasons||[]).join(", ")} — ${c.remark||""}`).join("; "), (r.flagOut||[]).join(", ")]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...rows]), "Merit");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Round", cdGroup],["Category", cdLevel||"All"],["Formula", meritCfgText(cfg)],["Ranked within", lab],["Filters", Object.entries(mtF).filter(([,v])=>v).map(([k,v])=>`${k}: ${v}`).join("; ")||"none"],["Downloaded", new Date().toLocaleString()],["By", currentUser.email]]), "How ranked");
@@ -13125,7 +13216,7 @@ async function exportResultsExcel(levels){
       const R = computeCategoryResults(cdGroup, level, cdSubs, cdSettings);
       if(!R.papers.length) return;
       const merit = [["Rank","Tied","Roll no","Name","Form B","School","City","District","Test center","Test city","Phone","Already in VSS","VSS classes taken","VSS decision","Round 1","Round 2","VSS semester final",`Round 3 (of ${R.r3Max})`,"Final score","Tie-break points","District rank","School rank","Centre rank","All-categories rank","Missing scores","Status","Entered by","Scanned copy"],
-        ...R.rows.map(r=>[r.rank??"", r.tied?"tie":"", r.rollNo??"", r.name, r.formB, r.school, r.city, r.district, r.center||"", r.testCity||"", r.phone, r.vssFlag?"Yes":"", r.vssFlag?(r.vssClasses??""):"", r.vssFlag?(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending"):"", r.r1??"", r.r2??"", r.vssFinal??"", r.r3, r.final, Math.round(r.hard*100)/100, r.distRank??"", r.schoolRank??"", r.centreRank??"", r.combRank??"", (r.missing||[]).map(k=>MERIT_COMPS.find(c=>c[0]===k)[1]).join(", "), r.excluded?"Excluded":r.notCounted?"Not counted (VSS)":r.status==="provisional"?"Provisional (VSS decision pending)":"", r.enteredBy, (r.scans||[]).length?"Yes":""])];
+        ...R.rows.map(r=>[r.rank??"", r.tied?"tie":"", r.rollNo??"", r.name, r.formB, r.school, r.city, r.district, r.center||"", r.testCity||"", r.phone, r.vssFlag?"Yes":"", r.vssFlag?(r.vssClasses??""):"", r.vssFlag?(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending"):"", r.r1??"", r.r2??"", r.vssFinal??"", r.r3, r.final, Math.round(r.hard*100)/100, r.distRank??"", r.schoolRank??"", r.centreRank??"", r.combRank??"", (r.missing||[]).map(k=>MERIT_COMPS.find(c=>c[0]===k)[1]).join(", "), r.excluded?"Excluded":r.status==="flagout"?"Left out: "+r.flagOut.join(", "):r.status==="notcounted"?"Not counted (VSS)":r.status==="provisional"?"Provisional (VSS decision pending)":"", r.enteredBy, (r.scans||[]).length?"Yes":""])];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(merit), `${level} Merit`);
       const items = [["#","Section","Question","Chapter","Difficulty","Attempts","Correct","p-value","Discrimination","Quality"],
         ...R.items.map((it,i)=>[i+1, it.section||"", it.q.titleEn||"", it.q.unit||"", it.q.difficulty||"", it.attempts, it.correct, it.p==null?"":Math.round(it.p*100)/100, it.d==null?"":Math.round(it.d*100)/100, it.p!=null?qualityLabel(it.p,it.d).l:""])];
