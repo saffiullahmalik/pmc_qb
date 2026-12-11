@@ -375,3 +375,4 @@ Changing anything in the formula shows a **trial ranking**. A Δ column shows ho
   - **Teachers and admins** still download the whole bank. The first sign-in on a new device can still take a while.
 - **Re-creating a removed person:** "Remove" takes away access but keeps their login. If you create the same email again, the portal now asks "A login already exists — give it access again?" and does it. They keep their **old** password; if they've forgotten it, they press "Forgot password?" on the sign-in screen.
 - **Pre-contest managers** no longer see an empty Calls tab on their first sign-in.
+- **Opening the portal** now shows a short loading screen (logo and spinner) until it knows who you are, then either the sign-in screen or only your own tabs. It no longer shows every tab first and then hides them. If the internet drops during this step, the loading screen says so and has a "Try again" button.
