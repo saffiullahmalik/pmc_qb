@@ -295,3 +295,59 @@ This whole app is one file, `index.html`, with no build step — anyone with rep
 - **Answer lines on the printed paper**: in Print / Export PDF, "Answer lines" chooses lines on the question paper, a short "write your answer on the response sheet" note instead (the default for papers held on paper), or nothing. Working space still follows each teacher's setting.
 
 - **Auto-build papers uses only the round you name.** By default it takes only questions tagged for that round. If there aren't enough, it tells you, instead of filling the gap from older rounds. To allow older questions, choose "this round first, then older rounds". Questions written without an assignment have no round tag; tag them in Admin & Analytics → Round report. In a paper's ✎ Questions screen, the Round column marks any question from another round with ⚠.
+
+## Merit, prizes and scholarship admission (Dec 2026)
+Contest Dashboard has three result tabs. All three use the same calculation, so a student's score and rank always match across tabs, the ceremony sheet and every download.
+
+**Results (the merit table).**
+- Every student with a result, in one table. Click a column heading to sort.
+- Filter by category (buttons at the top, or **All**), district, school, centre, status, or search.
+- **Show top N** keeps only the first N of each group.
+- **Rank within** chooses which rank to sort by: category (national), district, school, centre, or all categories together. All of these ranks are also shown as their own columns.
+- Ranks are always worked out over the whole category, never only over the rows you filtered.
+- Not ranked:
+  - students excluded for cheating;
+  - "already in VSS" students marked Don't count;
+  - students with no result (status "No result").
+- "Already in VSS" students with no decision yet are ranked provisionally, marked ⚑.
+
+**⚖ Ranking formula** (open it on the Results tab).
+1. **Weight of each score**: Round 1, Round 2, Round 3 and the VSS semester final, e.g. 20 / 30 / 50 / 0.
+2. **How scores are made comparable**:
+   - **% of maximum marks**: set each round's maximum per category. A blank maximum uses the category's top score, and a warning says so.
+   - **Percentile within the category**: the fairest way to compare PMC-4 with PMC-6.
+   - **Marks added**.
+3. **A missing Round 1 / 2 score**: either leave it out and scale the other weights up, or count it as 0. Affected scores are marked *.
+4. **Round 3 points by difficulty**: e.g. Medium 1, Hard 1.5, Very Hard 2. All 1 = plain marks.
+5. **Tie-breakers, in order**: Round 3 score, hardest questions solved, and so on. If students are still equal after all of them, they share the rank (1, 2, 2, 4).
+
+Changing anything in the formula shows a **trial ranking**. A Δ column shows how far each student moved, and a card lists who enters or leaves the top places. Nothing changes for anyone else until you click **Save for Results**, **Use for Prizes** or **Use for Admissions**. So Prizes and Admissions can use a different formula from the Results tab. **⬇ This table** downloads exactly what is shown, with every rank.
+
+**Prizes.**
+- Per category, set a **cut-off**: top N positions, or a minimum final score. Everyone above it gets a certificate.
+- Students tied at the last position are all included, and the page says so.
+- The page also shows:
+  - who is next below the cut-off;
+  - any cash-prize winner who falls below the cut-off.
+- **Toppers**: top K in each district, test centre or school, within each category.
+- The cash prizes per position are set at the bottom of this tab.
+- **🔒 Finalize prize list** records the list, the formula, who finalized it and when. If results, decisions or the formula change later, the page lists every change. The finalized list is never changed silently.
+- **⬇ Prize lists** gives one Excel file with sheets for cash prizes, certificates, and district, centre and school toppers.
+
+**Admissions.**
+- Merit here is across all categories together. Use the percentile formula for fair open merit.
+- **⚙ Campuses, seats & cut-offs** sets up each campus. Campuses are filled in the order they are listed, so the main campus picks first.
+  - **Main campus (boarding)**: open merit from anywhere. Set the categories it takes and, if needed, a maximum per category (e.g. PMC-6 mostly).
+  - **Micro Campus Lahore (day)**: "local" means the student is on the **Lahore catchment list**. Upload a file of Form B numbers (and an optional Area column), or use "+ catchment" on a row. Students who sat at Lahore can be included as "would relocate".
+  - **Micro Campus Multan (day)**: "local" means the student's home city is Multan. Everyone else who sat at the Multan centre is "would relocate".
+- The summary table shows, per campus:
+  - seats, accepted, offered (waiting for a reply) and free seats;
+  - how many eligible students are local and how many would relocate.
+- **Suggested** = the next students in merit order for the free seats. **Offer to these** makes the offers.
+- On each student's row:
+  - mark **✓ Accepted**, **✗ Declined** (with a reason), **↔ Switch** to another campus, or **Withdraw**;
+  - a student has only one active offer at a time;
+  - when someone declines, their seat is freed and the next student in line is suggested;
+  - a tie at the last seat is pointed out for you to decide.
+- If someone else changed the same student a moment ago, saving stops and the page refreshes rather than overwriting their change.
+- **⬇ Admissions** downloads an Excel file with a summary, one sheet per campus, and the full offer history.

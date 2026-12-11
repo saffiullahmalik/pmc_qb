@@ -630,6 +630,28 @@
   .cd-bar span{ display:block; height:100%; background:var(--accent); }
   .cd-warn{ color:var(--gold); font-weight:600; } .cd-bad{ color:var(--red); font-weight:600; }
   .cd-people{ display:flex; gap:6px; flex-wrap:wrap; }
+  /* Merit table, Prizes, Admissions (Dec 2026) */
+  .mt-th{ cursor:pointer; white-space:nowrap; user-select:none; } .mt-th.on{ color:var(--accent); }
+  .mt-table td{ white-space:nowrap; } .mt-table td .cheat-tag{ white-space:normal; min-width:260px; }
+  tr.mt-off td{ opacity:.55; }
+  .mt-filters{ align-items:flex-end; gap:6px; }
+  .mt-lab{ display:flex; flex-direction:column; font-size:11px; color:var(--ink-dim); gap:2px; }
+  .mt-lab select, .mt-lab input{ font-size:13px; }
+  .mf-card summary{ line-height:1.5; }
+  .mf-grid{ display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:12px; }
+  .mf-h{ font-size:12px; font-weight:600; margin-bottom:4px; }
+  .mf-row{ display:flex; gap:6px; flex-wrap:wrap; }
+  .mf-w{ display:flex; flex-direction:column; font-size:11px; color:var(--ink-dim); } .mf-w input{ width:72px; }
+  .mf-tie{ display:flex; gap:6px; align-items:center; font-size:12px; } .mf-tie select{ flex:1; }
+  .pz-head{ display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px; }
+  .pz-cut{ display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .pz-count{ color:var(--accent); font-family:'IBM Plex Mono',monospace; }
+  .adm-acc{ background:var(--accent-soft); color:var(--accent); } .adm-off{ background:var(--gold-soft); color:var(--gold); }
+  .adm-sug{ background:var(--accent-soft); } .adm-rel{ background:var(--gold-soft); }
+  tr.adm-cur td{ background:var(--surface-2); }
+  .adm-set{ border:1px solid var(--border); border-radius:10px; padding:8px 10px; margin-bottom:8px; }
+  .adm-set-row{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:4px 0; font-size:13px; }
+  .adm-cat{ display:inline-flex; gap:4px; align-items:center; border:1px solid var(--border); border-radius:8px; padding:2px 6px; }
   /* Response Entry, phone-first (Dec 2026) */
   .re-head{ position:sticky; top:0; z-index:5; background:var(--bg); padding:6px 0 8px; margin-bottom:6px; border-bottom:1px solid var(--border); }
   .re-head-row{ display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; }
@@ -10289,6 +10311,8 @@ function openDashDownloads(){
     ["registration","Registration status","Desk checks, remarks, who verified", exportRegistrationExcel],
     ["responses","Responses","Every entered answer, who entered it, check status", exportResponsesExcel],
     ["merit","Results","Merit list, item analysis, students with no result", ()=>exportResultsExcel(cdLevel ? [cdLevel] : levels)],
+    ["prizes","Prizes","Cash prize winners, certificates above the cut-off, district / centre / school toppers", exportPrizesExcel],
+    ["admissions","Admissions","Campus merit lists, local vs relocating, offers and their history", exportAdmissionsExcel],
   ];
   const cur = cdTab==="items" ? "merit" : cdTab;
   const root = document.getElementById("confirm-root");
@@ -10338,65 +10362,960 @@ function itemStatsFromSubs(subs){
   });
   return stats;
 }
-// Merit for one round group + category. Final score per the dashboard
-// setting: Round 3 only, Rounds 1+2+3 added, or weighted percentages
-// (a round's maximum turns its raw score into a percentage; with no
-// maximum the raw score is used). Tie-break "hardest": among equal final
-// scores, more "hardness points" (sum of 1−p over questions answered
-// correctly, i.e. solving questions few others solved) ranks higher, then
-// the sum of discrimination over those questions; still equal = same
-// rank. Excluded students (Post Processing integrity) are listed unranked.
-function computeCategoryResults(group, level, subsAll, settings){
-  const st = {...DEFAULT_RESULT_SETTINGS, ...(settings||{})};
-  const papers = contests.filter(c=>paperRoundGroup(c)===group && c.contestLevel===level);
-  const ids = new Set(papers.map(c=>c.id));
-  const subs = (subsAll||[]).filter(s=>ids.has(s.contestId));
-  const r3Max = papers.reduce((t,c)=>t+paperQuestions(c).length, 0);
-  const stats = itemStatsFromSubs(subs);
-  const studentMap = new Map((studentsCache||[]).map(s=>[s.formB, s]));
-  const byF = new Map();
-  subs.forEach(s=>{
-    const r = byF.get(s.formB) || {formB:s.formB, name:s.name||"", school:s.school||"", city:s.city||"", district:s.district||"", testCity:s.testCity||"", center:s.center||"", r3:0, hard:0, dsum:0, excluded:false, enteredBy:new Set()};
-    r.r3 += s.score||0;
-    if(s.hasScan) (r.scans = r.scans||[]).push(s.contestId);
-    if(s.meritStatus==="excluded") r.excluded = true;
-    if(s.cheating) (r.cheats = r.cheats||[]).push({...s.cheating, subId: s.id || `${s.contestId}_${s.formB}`, meritStatus: s.meritStatus||"eligible"});
-    r.enteredBy.add(s.source==="manual_entry" ? (s.updatedByName||s.enteredByName||"—") : "Quilgo import");
-    (s.answers||[]).forEach(a=>{
-      if(a.result!=="Correct") return;
-      const q = stats.get(a.questionId);
-      if(q && q.p!=null){ r.hard += 1-q.p; r.dsum += q.d||0; }
-    });
-    byF.set(s.formB, r);
-  });
-  const pct = (v, max)=>v==null ? 0 : (max ? v/max*100 : v);
-  const rows = [...byF.values()].map(r=>{
-    const sd = studentMap.get(r.formB);
-    const r1 = sd?.round1Score ?? null, r2 = sd?.round2Score ?? null;
-    let final;
-    if(st.basis==="total") final = (r1||0)+(r2||0)+r.r3;
-    else if(st.basis==="weighted") final = (pct(r1, st.r1Max)*(st.w1||0) + pct(r2, st.r2Max)*(st.w2||0) + pct(r.r3, r3Max)*(st.w3||0))/100;
-    else final = r.r3;
-    // "Already in VSS" students count only if an admin decides so; until
-    // then they're ranked provisionally and marked as needing a decision.
-    const vssFlag = !!sd?.vssFlag, decision = sd?.meritDecision || "";
-    return {...r, rollNo: sd?.rollNo ?? null, studentId: sd?.id || null, fatherName: sd?.fatherName || "", enteredBy:[...r.enteredBy].join(", "), name: sd?.name||r.name, school: sd?.school||r.school, city: sd?.city||r.city, district: sd?.district||r.district, testCity: sd?.testCity||r.testCity||"", center: sd?.center||r.center||"", phone: sd?.phone||"", vssFlag, decision, vssClasses: sd?.registration?.vssClasses ?? null, notCounted: decision==="exclude", r1, r2, vssFinal: sd?.vssFinalScore ?? null, final: Math.round(final*100)/100};
-  });
-  const key = r=>[Math.round(r.final*1000), st.tieBreak==="hardest" ? Math.round(r.hard*10000) : 0, st.tieBreak==="hardest" ? Math.round(r.dsum*10000) : 0];
-  const cmp = (a,b)=>{ const ka=key(a), kb=key(b); for(let i=0;i<3;i++){ if(ka[i]!==kb[i]) return kb[i]-ka[i]; } return 0; };
-  const ranked = rows.filter(r=>!r.excluded && !r.notCounted).sort((a,b)=>cmp(a,b) || a.name.localeCompare(b.name));
-  ranked.forEach((r,i)=>{ r.rank = (i>0 && cmp(ranked[i-1], r)===0) ? ranked[i-1].rank : i+1; });
-  const tied = new Set();
-  ranked.forEach((r,i)=>{ if(i>0 && ranked[i-1].rank===r.rank){ tied.add(r.formB); tied.add(ranked[i-1].formB); } });
-  ranked.forEach(r=>{ r.tied = tied.has(r.formB); });
-  const excluded = rows.filter(r=>r.excluded || r.notCounted).map(r=>({...r, rank:null}));
-  const listed = studentsForLevel(level);
-  const absent = listed.filter(s=>!byF.has(s.formB));
-  const seenQ = new Set(), items = [];
-  papers.forEach(c=>{ const heads = paperSectionHeads(c); paperQuestions(c).forEach((q,qi)=>{ if(seenQ.has(q.id)) return; seenQ.add(q.id); const h = sectionForIndex(c, qi, heads); items.push({q, section: h ? `${h.letter}${h.title?` — ${h.title}`:""}` : "", ...(stats.get(q.id)||{attempts:0,correct:0,p:null,d:null})}); }); });
-  const vssPending = rows.filter(r=>r.vssFlag && !r.decision).length;
-  return {settings:st, papers, r3Max, rows:[...ranked, ...excluded], absent, items, listedCount: listed.length, enteredCount: byF.size, vssPending, vssTotal: rows.filter(r=>r.vssFlag).length};
+/* ===== Merit engine (Dec 2026) =====
+   Real request: "rank students combining all scores, a different weight for
+   every score, compare rankings with different weights (also difficulty
+   levels), finalize district-wise, school-wise, centre-wise and overall
+   merit, for the ceremony and prizes, and for scholarship admission".
+   ONE calculation serves the Results table, Prizes, Admissions, the ceremony
+   sheet and every Excel download, so they can never disagree.
+   Formula (resultSettings/{round}.merit, plus optional meritPrize /
+   meritAdmission for a different formula there):
+   - w: weight of Round 1, Round 2, Round 3 and the VSS semester final.
+   - norm: "pct" = each score as % of its maximum marks (R3 = the paper's
+     questions; R1/R2/VSS = the maximum set per category, or, if not set, the
+     top score in that category, shown as a warning); "pctile" = percentile
+     within the category (fair across categories with different papers);
+     "raw" = marks × weight% added (the old "Round 1 + 2 + 3" and "Round 3
+     only" settings map to this).
+   - missing: a student with no Round 1/2 score: "rescale" = that score is
+     left out and the other weights scaled up; "zero" = counts as 0.
+   - diffW: Round 3 points per correct answer by difficulty (all 1 = marks).
+   - tie: order of tie-breakers after equal final scores (2 decimals, what is
+     shown); still equal = same rank (1, 2, 2, 4).
+   Not ranked: excluded for cheating/integrity, "already in VSS" marked
+   Don't count, and students with no Round 3 result. "Already in VSS" with no
+   decision yet are ranked provisionally (marked). Ranks: within category
+   (national), district, school and centre (each within the category), and
+   one rank across all categories (for open-merit admission). */
+const MERIT_COMPS = [["r1","Round 1"],["r2","Round 2"],["r3","Round 3"],["vss","VSS final"]];
+const MERIT_TIES = [["r3","Round 3 score"],["hardest","Hardest questions solved"],["discr","Discrimination of questions solved"],["r2","Round 2 score"],["r1","Round 1 score"]];
+const MERIT_NORMS = [["pct","% of maximum marks"],["pctile","Percentile within the category"],["raw","Marks added (raw)"]];
+const DEFAULT_MERIT = {w:{r1:0,r2:0,r3:100,vss:0}, norm:"pct", max:{r1:{},r2:{},vss:{}}, missing:"rescale", diffW:{medium:1,hard:1,very_hard:1}, tie:["r3","hardest","r2","r1"]};
+function meritNum(v){ if(v===""||v==null) return null; const n = +v; return isFinite(n) ? n : null; }
+function normMeritCfg(c){
+  c = c||{};
+  const num = (v,d)=>{ const n = parseFloat(v); return isFinite(n) && n>=0 ? n : d; };
+  const w = {}; MERIT_COMPS.forEach(([k])=>{ w[k] = num(c.w?.[k], DEFAULT_MERIT.w[k]); });
+  const max = {}; ["r1","r2","vss"].forEach(k=>{ max[k] = {}; Object.keys(c.max?.[k]||{}).sort().forEach(cat=>{ const n = parseFloat(c.max[k][cat]); if(isFinite(n) && n>0) max[k][cat] = n; }); });
+  const diffW = {}; DIFFS.forEach(d=>{ diffW[d.v] = num(c.diffW?.[d.v], 1); });
+  const tie = (Array.isArray(c.tie) ? c.tie : DEFAULT_MERIT.tie).filter((k,i,a)=>MERIT_TIES.some(t=>t[0]===k) && a.indexOf(k)===i);
+  return {w, norm: MERIT_NORMS.some(n=>n[0]===c.norm) ? c.norm : "pct", max, missing: c.missing==="zero" ? "zero" : "rescale", diffW, tie};
 }
+// Rounds saved before Dec 2026 used basis/w1/w2/w3/r1Max/r2Max/tieBreak.
+function meritCfgFrom(st){
+  if(st?.merit) return normMeritCfg(st.merit);
+  const tie = st?.tieBreak==="none" ? [] : ["hardest","discr"];
+  if(st?.basis==="total") return normMeritCfg({w:{r1:100,r2:100,r3:100,vss:0}, norm:"raw", missing:"zero", tie});
+  if(st?.basis==="weighted") return normMeritCfg({w:{r1:st.w1||0,r2:st.w2||0,r3:st.w3||0,vss:0}, norm:"pct", max:{r1:st.r1Max?{"*":st.r1Max}:{}, r2:st.r2Max?{"*":st.r2Max}:{}}, missing:"zero", tie});
+  return normMeritCfg({w:{r1:0,r2:0,r3:100,vss:0}, norm:"raw", tie});
+}
+function meritCfgFor(use){
+  const st = cdSettings||{};
+  const own = use==="prize" ? st.meritPrize : use==="admission" ? st.meritAdmission : null;
+  return own ? normMeritCfg(own) : meritCfgFrom(st);
+}
+function meritCfgOwn(use){ const st = cdSettings||{}; return !!(use==="prize" ? st.meritPrize : use==="admission" ? st.meritAdmission : null); }
+function meritCfgKey(c){ return JSON.stringify(normMeritCfg(c)); }
+function meritCfgText(c){
+  c = normMeritCfg(c);
+  const parts = MERIT_COMPS.filter(([k])=>c.w[k]>0).map(([k,l])=>`${l} ${c.w[k]}%`);
+  const diff = DIFFS.every(d=>c.diffW[d.v]===c.diffW.medium) ? "" : ` · Round 3 points ${DIFFS.map(d=>`${d.l} ${c.diffW[d.v]}`).join(" / ")}`;
+  const ties = c.tie.length ? ` · ties: ${c.tie.map(k=>MERIT_TIES.find(t=>t[0]===k)[1]).join(" → ")}` : " · ties kept";
+  const usesR12 = c.w.r1>0 || c.w.r2>0 || c.w.vss>0;
+  return `${parts.join(" + ")||"no weights"} · ${MERIT_NORMS.find(n=>n[0]===c.norm)[1]}${usesR12 ? (c.missing==="zero" ? " · missing score = 0" : " · missing score: other weights scaled up") : ""}${diff}${ties}`;
+}
+// Competition ranking (1, 2, 2, 4) of a list with a comparator.
+function meritRankList(list, cmp, field){
+  list.sort((a,b)=>cmp(a,b) || String(a.name||"").localeCompare(String(b.name||"")) || String(a.formB).localeCompare(String(b.formB)));
+  list.forEach((r,i)=>{ r[field] = (i>0 && cmp(list[i-1], r)===0) ? list[i-1][field] : i+1; });
+  list.forEach((r,i)=>{ r[field+"Tied"] = (i>0 && list[i-1][field]===r[field]) || (i<list.length-1 && list[i+1][field]===r[field]); });
+}
+const meritNormName = s=>String(s||"").trim().toLowerCase().replace(/\s+/g," ");
+let meritMemo = [];
+function meritMemoClear(){ meritMemo = []; }
+function computeMerit(group, cfgIn, subsAll){
+  const cfg = normMeritCfg(cfgIn), subsSrc = subsAll || cdSubs || [];
+  const key = group+"|"+JSON.stringify(cfg);
+  const hit = meritMemo.find(m=>m.key===key && m.subs===subsSrc && m.st===studentsCache);
+  if(hit) return hit.M;
+  const studentMap = new Map((studentsCache||[]).map(s=>[s.formB, s]));
+  const uniform = DIFFS.every(d=>cfg.diffW[d.v]===cfg.diffW.medium);
+  const diffOf = q=>DIFFS.some(d=>d.v===q?.difficulty) ? q.difficulty : "medium";
+  const levels = levelsInRound(group);
+  const byLevel = {}, rows = [], warnings = [];
+  if(!MERIT_COMPS.some(([k])=>cfg.w[k]>0)) warnings.push("Every weight is 0 — give at least one score a weight. Everyone scores 0 until then.");
+  levels.forEach(level=>{
+    const papers = contests.filter(c=>paperRoundGroup(c)===group && c.contestLevel===level);
+    const ids = new Set(papers.map(c=>c.id));
+    const subs = subsSrc.filter(s=>ids.has(s.contestId));
+    const qd = new Map(); let r3Max = 0, r3WMax = 0;
+    papers.forEach(c=>paperQuestions(c).forEach(q=>{ const d = diffOf(q); qd.set(q.id, d); r3Max++; r3WMax += cfg.diffW[d]; }));
+    const stats = itemStatsFromSubs(subs);
+    const byF = new Map();
+    subs.forEach(s=>{
+      const r = byF.get(s.formB) || {formB:s.formB, level, name:s.name||"", school:s.school||"", city:s.city||"", district:s.district||"", testCity:s.testCity||"", center:s.center||"", r3:0, r3w:0, hard:0, dsum:0, excluded:false, enteredBy:new Set()};
+      r.r3 += +s.score||0;
+      if(s.hasScan) (r.scans = r.scans||[]).push(s.contestId);
+      if(s.meritStatus==="excluded") r.excluded = true;
+      if(s.cheating) (r.cheats = r.cheats||[]).push({...s.cheating, subId: s.id || `${s.contestId}_${s.formB}`, meritStatus: s.meritStatus||"eligible"});
+      r.enteredBy.add(s.source==="manual_entry" ? (s.updatedByName||s.enteredByName||"—") : "Quilgo import");
+      (s.answers||[]).forEach(a=>{
+        if(a.result!=="Correct") return;
+        r.r3w += cfg.diffW[qd.get(a.questionId)||"medium"];
+        const q = stats.get(a.questionId);
+        if(q && q.p!=null){ r.hard += 1-q.p; r.dsum += q.d||0; }
+      });
+      byF.set(s.formB, r);
+    });
+    const lrows = [...byF.values()].map(r=>{
+      const sd = studentMap.get(r.formB);
+      const vssFlag = !!sd?.vssFlag, decision = sd?.meritDecision || "";
+      return {...r, enteredBy:[...r.enteredBy].join(", "), studentId: sd?.id||null, onList: !!sd, rollNo: sd?.rollNo ?? null, fatherName: sd?.fatherName||"",
+        name: sd?.name||r.name, school: sd?.school||r.school, city: sd?.city||r.city, district: sd?.district||r.district, testCity: sd?.testCity||r.testCity||"", center: sd?.center||r.center||"", testDay: sd?.testDay||"",
+        phone: sd?.phone||"", vssFlag, decision, vssClasses: sd?.registration?.vssClasses ?? null, notCounted: decision==="exclude",
+        r1: meritNum(sd?.round1Score), r2: meritNum(sd?.round2Score), vssFinal: meritNum(sd?.vssFinalScore),
+        catchment: sd?.catchment||"", catchmentArea: sd?.catchmentArea||"", admission: sd?.admission||null};
+    });
+    const val = (r,k)=>k==="r1"?r.r1:k==="r2"?r.r2:k==="vss"?r.vssFinal:(uniform?r.r3:r.r3w);
+    const maxOf = {}, guessed = {}, overMax = {};
+    MERIT_COMPS.forEach(([k])=>{
+      if(k==="r3"){ maxOf.r3 = (uniform ? r3Max : r3WMax) || null; overMax.r3 = 0; return; }
+      const set = cfg.max[k][level] ?? cfg.max[k]["*"];
+      const top = Math.max(0, ...lrows.map(r=>val(r,k)).filter(v=>v!=null));
+      if(set) maxOf[k] = set; else if(top>0){ maxOf[k] = top; guessed[k] = top; } else maxOf[k] = null;
+      overMax[k] = maxOf[k] ? lrows.filter(r=>val(r,k)!=null && val(r,k)>maxOf[k]+1e-9).length : 0;
+    });
+    const pctile = {};
+    if(cfg.norm==="pctile") MERIT_COMPS.forEach(([k])=>{
+      const vs = lrows.map(r=>val(r,k)).filter(v=>v!=null).sort((a,b)=>a-b);
+      const bound = (v, upper)=>{ let lo=0, hi=vs.length; while(lo<hi){ const m=(lo+hi)>>1; if(upper ? vs[m]<=v : vs[m]<v) lo=m+1; else hi=m; } return lo; };
+      pctile[k] = v=>{ const below = bound(v,false), eq = bound(v,true)-below; return vs.length ? (below+eq/2)/vs.length*100 : null; };
+    });
+    lrows.forEach(r=>{
+      r.comp = {}; r.missing = [];
+      let num = 0, den = 0, wAll = 0;
+      MERIT_COMPS.forEach(([k])=>{
+        const v = val(r,k), w = cfg.w[k];
+        let n = null;
+        if(v!=null) n = cfg.norm==="raw" ? v : cfg.norm==="pctile" ? pctile[k](v) : (maxOf[k] ? v/maxOf[k]*100 : null);
+        r.comp[k] = {v, n};
+        if(!(w>0)) return;
+        wAll += w;
+        if(n==null){ r.missing.push(k); if(cfg.missing==="zero") den += w; return; }
+        num += w*n; den += w;
+      });
+      const f = cfg.norm==="raw" ? (num/100)*(cfg.missing==="rescale" && den>0 ? wAll/den : 1) : (den>0 ? num/den : 0);
+      r.final = Math.round(f*100)/100;
+      r.r3pct = r3Max ? Math.round((uniform ? r.r3/r3Max : r.r3w/(r3WMax||1))*10000)/100 : 0;
+      r.status = r.excluded ? "excluded" : r.notCounted ? "notcounted" : (r.vssFlag && !r.decision) ? "provisional" : "ranked";
+      r.rankable = r.status==="ranked" || r.status==="provisional";
+    });
+    const listed = studentsForLevel(level);
+    byLevel[level] = {level, papers, r3Max, r3WMax: uniform ? r3Max : r3WMax, uniform, stats, maxOf, guessed, overMax,
+      listedCount: listed.length, enteredCount: byF.size, absent: listed.filter(s=>!byF.has(s.formB)),
+      vssPending: lrows.filter(r=>r.status==="provisional").length, vssTotal: lrows.filter(r=>r.vssFlag).length};
+    MERIT_COMPS.forEach(([k,l])=>{
+      if(!(cfg.w[k]>0) || k==="r3") return;
+      if(cfg.norm==="pct" && guessed[k]) warnings.push(`${level}: ${l} maximum marks not set — using the top score in ${level} (${guessed[k]}) as 100%.`);
+      if(cfg.norm==="pct" && overMax[k]) warnings.push(`${level}: ${overMax[k]} student(s) have a ${l} score above the maximum (${maxOf[k]}) — check the maximum or the scores.`);
+      const miss = lrows.filter(r=>r.comp[k].v==null).length;
+      if(miss && lrows.length) warnings.push(`${level}: ${miss} of ${lrows.length} student(s) have no ${l} score — ${cfg.missing==="zero"?"counted as 0":"their other weights are scaled up"}.`);
+    });
+    rows.push(...lrows);
+  });
+  const tv = (r,k)=>k==="r3"?r.r3pct:k==="hardest"?r.hard:k==="discr"?r.dsum:k==="r2"?(r.comp.r2.n ?? -1):(r.comp.r1.n ?? -1);
+  const q6 = x=>Math.round((x||0)*1e6);
+  const cmp = (a,b)=>{ if(a.final!==b.final) return b.final-a.final; for(const k of cfg.tie){ const d = q6(tv(b,k))-q6(tv(a,k)); if(d) return d; } return 0; };
+  const rankable = rows.filter(r=>r.rankable);
+  const groupRank = (keyFn, field)=>{
+    const g = new Map();
+    rows.forEach(r=>{ r[field] = null; r[field+"Tied"] = false; });
+    rankable.forEach(r=>{ const k = keyFn(r); if(k==null) return; (g.get(k) || g.set(k,[]).get(k)).push(r); });
+    g.forEach(list=>meritRankList(list, cmp, field));
+  };
+  groupRank(r=>r.level, "catRank");
+  groupRank(r=>meritNormName(r.district||r.city) ? r.level+"|"+meritNormName(r.district||r.city) : null, "distRank");
+  groupRank(r=>meritNormName(r.school) ? r.level+"|"+meritNormName(r.school) : null, "schoolRank");
+  groupRank(r=>meritNormName(r.center||r.testCity) ? r.level+"|"+meritNormName(r.center||r.testCity) : null, "centreRank");
+  // One rank across every category: a student in two categories counts once (better row).
+  const best = new Map(); rankable.forEach(r=>{ const b = best.get(r.formB); if(!b || cmp(r,b)<0) best.set(r.formB, r); });
+  rows.forEach(r=>{ r.combRank = null; r.combRankTied = false; });
+  meritRankList([...best.values()], cmp, "combRank");
+  const M = {group, cfg, levels, byLevel, rows, cmp, warnings};
+  meritMemo.unshift({key, subs:subsSrc, st:studentsCache, M}); meritMemo = meritMemo.slice(0,8);
+  return M;
+}
+// The older per-category result shape (Results Excel, ceremony sheet,
+// Questions tab): rows ranked by category rank, then the unranked.
+function meritCategoryView(M, level, settings){
+  const st = {...DEFAULT_RESULT_SETTINGS, ...(settings||cdSettings||{})};
+  const L = M.byLevel[level];
+  if(!L) return {settings:st, cfg:M.cfg, papers:[], r3Max:0, rows:[], absent:[], items:[], listedCount:0, enteredCount:0, vssPending:0, vssTotal:0};
+  const lr = M.rows.filter(r=>r.level===level);
+  const ranked = lr.filter(r=>r.rankable).sort((a,b)=>a.catRank-b.catRank || String(a.name).localeCompare(String(b.name))).map(r=>({...r, rank:r.catRank, tied:!!r.catRankTied}));
+  const others = lr.filter(r=>!r.rankable).map(r=>({...r, rank:null, tied:false}));
+  const seenQ = new Set(), items = [];
+  L.papers.forEach(c=>{ const heads = paperSectionHeads(c); paperQuestions(c).forEach((q,qi)=>{ if(seenQ.has(q.id)) return; seenQ.add(q.id); const h = sectionForIndex(c, qi, heads); items.push({q, section: h ? `${h.letter}${h.title?` — ${h.title}`:""}` : "", ...(L.stats.get(q.id)||{attempts:0,correct:0,p:null,d:null})}); }); });
+  return {settings:st, cfg:M.cfg, papers:L.papers, r3Max:L.r3Max, rows:[...ranked, ...others], absent:L.absent, items, listedCount:L.listedCount, enteredCount:L.enteredCount, vssPending:L.vssPending, vssTotal:L.vssTotal};
+}
+function computeCategoryResults(group, level, subsAll, settings){
+  return meritCategoryView(computeMerit(group, meritCfgFrom(settings), subsAll), level, settings);
+}
+// Saves whole top-level fields of the round's result settings (a field is
+// replaced, never deep-merged, so removing a maximum or a campus sticks).
+async function saveResultFields(fields){
+  const ref = doc(db,"resultSettings",roundSlug(cdGroup));
+  const meta = {round:cdGroup, updatedAt:new Date().toISOString(), updatedBy:currentUser.email};
+  const snap = await getDoc(ref);
+  if(snap.exists()) await updateDoc(ref, {...fields, ...meta}); else await setDoc(ref, {...fields, ...meta});
+  cdSettings = {...(cdSettings||{}), ...fields};
+  meritMemoClear();
+}
+// Finalized (frozen) lists: resultSettings/{round}__final_{prize|admission}
+// = {at, by, byName, cfgText, list:[{f, l, n, r, s, p}]}. Live results that
+// differ from it later are listed, never silently applied.
+let cdFinals = {};
+function meritFinalGet(kind){
+  const k = cdGroup+"|"+kind;
+  if(!(k in cdFinals)){
+    cdFinals[k] = "loading";
+    getDoc(doc(db,"resultSettings",roundSlug(cdGroup)+"__final_"+kind)).then(sn=>{ cdFinals[k] = sn.exists() ? sn.data() : null; if(currentTab==="dashboard") cdScheduleRender(); }, e=>{ console.warn(e); cdFinals[k] = null; });
+  }
+  return cdFinals[k];
+}
+async function meritFinalSave(kind, list, cfg, extra){
+  const data = {round:cdGroup, kind, at:new Date().toISOString(), by:currentUser.email, byName:currentUser.displayName||currentUser.email, cfgText: meritCfgText(cfg), cfg: normMeritCfg(cfg), ...(extra||{}), list};
+  await setDoc(doc(db,"resultSettings",roundSlug(cdGroup)+"__final_"+kind), data);
+  cdFinals[cdGroup+"|"+kind] = data;
+  logActivity("merit_finalized", `Finalized the ${kind==="prize"?"prize":"admission merit"} list for "${cdGroup}" (${list.length} students)`, roundSlug(cdGroup));
+}
+function meritDrift(finalList, current){
+  const key = x=>x.f+"|"+x.l;
+  const a = new Map((finalList||[]).map(x=>[key(x),x])), b = new Map(current.map(x=>[key(x),x]));
+  const out = [];
+  b.forEach((x,k)=>{ const y = a.get(k); if(!y) out.push({kind:"in", x}); else if(y.r!==x.r || y.s!==x.s || (y.p||0)!==(x.p||0)) out.push({kind:"changed", x, y}); });
+  a.forEach((y,k)=>{ if(!b.has(k)) out.push({kind:"out", y}); });
+  return out;
+}
+function meritFinalHtml(kind, final, drift){
+  if(final==="loading") return `<p class="hint">Checking whether this list was finalized…</p>`;
+  if(!final) return `<div class="callout" style="margin-bottom:10px;">Not finalized yet. When the list is right, click <b>🔒 Finalize</b> — it records the list, the formula, who and when. Later changes are then shown here instead of slipping through unnoticed.</div>`;
+  const line = d=>d.kind==="in" ? `<li>➕ ${escapeHtml(d.x.n||d.x.f)} (${escapeHtml(d.x.l)}) now in, position ${d.x.r}</li>` : d.kind==="out" ? `<li>➖ ${escapeHtml(d.y.n||d.y.f)} (${escapeHtml(d.y.l)}) no longer in (was position ${d.y.r})</li>` : `<li>✎ ${escapeHtml(d.x.n||d.x.f)} (${escapeHtml(d.x.l)}): position ${d.y.r} → ${d.x.r}, score ${d.y.s} → ${d.x.s}${(d.y.p||0)!==(d.x.p||0)?`, prize Rs ${(d.y.p||0).toLocaleString()} → ${(d.x.p||0).toLocaleString()}`:""}</li>`;
+  return drift.length
+    ? `<div class="callout warn" style="margin-bottom:10px;">🔒 Finalized by <b>${escapeHtml(final.byName||final.by||"")}</b> on ${fmtDate(final.at)} (${final.list.length} students). <b>${drift.length} change(s) since then</b> — results, decisions or the formula changed. Check them, then finalize again if they are right.<details style="margin-top:6px;"><summary style="cursor:pointer;">Show the changes</summary><ul style="margin:6px 0 0 18px; padding:0;">${drift.slice(0,200).map(line).join("")}</ul></details></div>`
+    : `<div class="callout" style="margin-bottom:10px; border-color:var(--accent);">🔒 Finalized by <b>${escapeHtml(final.byName||final.by||"")}</b> on ${fmtDate(final.at)} — ${final.list.length} students. ✓ No changes since then.</div>`;
+}
+function meritAskText(title, label, required){
+  return new Promise(resolve=>{
+    const root = document.getElementById("confirm-root");
+    root.innerHTML = `<div class="overlay" style="z-index:240;"><div class="gate-card" style="width:min(460px,94vw); text-align:left;">
+      <h2 style="margin-top:0; font-size:16px;">${escapeHtml(title)}</h2>
+      <div class="field"><label>${escapeHtml(label)}${required?"":" (optional)"}</label><textarea id="mat-txt" rows="3" style="width:100%;"></textarea></div>
+      <div style="display:flex; gap:8px; justify-content:flex-end;"><button class="btn ghost" id="mat-no">Cancel</button><button class="btn primary" id="mat-ok">OK</button></div></div></div>`;
+    const done = v=>{ root.innerHTML = ""; resolve(v); };
+    document.getElementById("mat-no").addEventListener("click", ()=>done(null));
+    document.getElementById("mat-ok").addEventListener("click", ()=>{ const t = document.getElementById("mat-txt").value.trim(); if(required && !t){ toast("Please write a reason"); return; } done(t); });
+    document.getElementById("mat-txt").focus();
+  });
+}
+
+/* ---------- Results tab: the merit table ---------- */
+let mtSort = {k:"rank", dir:1}, mtF = {district:"", school:"", center:"", status:"", q:"", top:""}, mtRankBy = "cat", mtTrial = null, mtShow = 200, mtFormulaOpen = false;
+const MT_RANKS = [["cat","Category (national)","catRank"],["district","District","distRank"],["school","School","schoolRank"],["centre","Centre","centreRank"],["all","All categories together","combRank"]];
+const MT_STATUS = [["","Everyone with a result"],["ranked","Ranked"],["provisional","Provisional — VSS decision pending"],["missing","Missing a Round 1/2/VSS score"],["excluded","Excluded (cheating / integrity)"],["notcounted","Not counted (VSS)"],["absent","No result (absent)"]];
+function mtGroupOf(r){ return mtRankBy==="district" ? (r.district||r.city||"") : mtRankBy==="school" ? (r.school||"") : mtRankBy==="centre" ? (r.center||r.testCity||"") : ""; }
+function meritFormulaHtml(cfg, M){
+  const levels = M.levels.filter(l=>M.byLevel[l]?.papers.length || (studentsCache||[]).some(s=>s.category===l));
+  const tieSel = i=>`<select data-mf-tie="${i}"><option value="">${i===0?"— keep ties —":"— stop —"}</option>${MERIT_TIES.map(([k,l])=>`<option value="${k}" ${cfg.tie[i]===k?"selected":""}>${l}</option>`).join("")}</select>`;
+  return `<div class="mf-grid">
+    <div><div class="mf-h">1. Weight of each score (%)</div>
+      <div class="mf-row">${MERIT_COMPS.map(([k,l])=>`<label class="mf-w"><span>${l}</span><input type="number" min="0" step="any" data-mf-w="${k}" value="${cfg.w[k]}" /></label>`).join("")}</div>
+      <p class="hint" style="margin:4px 0 0;">${cfg.norm==="raw" ? "Raw marks: each round's marks × its weight % are added." : `Weights are shares: 20 / 30 / 50 means Round 3 counts 50% of the final score. They needn't add up to 100 (they are scaled).`}</p></div>
+    <div><div class="mf-h">2. How scores are made comparable</div>
+      <select id="mf-norm">${MERIT_NORMS.map(([k,l])=>`<option value="${k}" ${cfg.norm===k?"selected":""}>${l}</option>`).join("")}</select>
+      <div class="mf-h" style="margin-top:8px;">3. Student with no Round 1 / 2 / VSS score</div>
+      <select id="mf-missing"><option value="rescale" ${cfg.missing==="rescale"?"selected":""}>Leave it out, scale the other weights up</option><option value="zero" ${cfg.missing==="zero"?"selected":""}>Count it as 0</option></select></div>
+    <div><div class="mf-h">4. Round 3 points per correct answer</div>
+      <div class="mf-row">${DIFFS.map(d=>`<label class="mf-w"><span>${d.l}</span><input type="number" min="0" step="any" data-mf-diff="${d.v}" value="${cfg.diffW[d.v]}" /></label>`).join("")}</div>
+      <p class="hint" style="margin:4px 0 0;">All 1 = plain marks. e.g. 1 / 1.5 / 2 rewards harder questions.</p></div>
+    <div><div class="mf-h">5. When final scores are equal, decide by</div>
+      <div class="mf-row" style="flex-direction:column; align-items:stretch;">${[0,1,2,3,4].map(i=>i===0||cfg.tie[i-1] ? `<label class="mf-tie"><span>${i+1}.</span>${tieSel(i)}</label>` : "").join("")}</div>
+      <p class="hint" style="margin:4px 0 0;">Still equal after all of these = same rank (1, 2, 2, 4).</p></div>
+  </div>
+  ${cfg.norm==="pct" && (cfg.w.r1>0||cfg.w.r2>0||cfg.w.vss>0) ? `<div class="mf-h" style="margin-top:10px;">6. Maximum marks (100%) per category <span class="hint" style="font-weight:400;">— blank = the top score in that category. Round 3 = number of questions.</span></div>
+  <div class="table-wrap"><table class="data cd-table" style="width:auto;"><thead><tr><th>Category</th>${MERIT_COMPS.filter(([k])=>k!=="r3" && cfg.w[k]>0).map(([k,l])=>`<th>${l}</th>`).join("")}<th>Round 3</th></tr></thead><tbody>
+    ${levels.map(l=>{ const L = M.byLevel[l]; return `<tr><td>${escapeHtml(l)}</td>${MERIT_COMPS.filter(([k])=>k!=="r3" && cfg.w[k]>0).map(([k])=>`<td><input type="number" min="0" step="any" data-mf-max="${k}|${escapeHtml(l)}" value="${cfg.max[k][l]??""}" placeholder="${cfg.max[k]["*"] ?? (L?.guessed[k] ? "top "+L.guessed[k] : "")}" style="width:80px;" /></td>`).join("")}<td class="mono">${L ? (L.uniform ? L.r3Max : `${L.r3WMax} pts`) : "—"}</td></tr>`; }).join("")}
+  </tbody></table></div>` : ""}`;
+}
+function readMeritForm(box, base){
+  const cfg = JSON.parse(JSON.stringify(normMeritCfg(base)));
+  box.querySelectorAll("[data-mf-w]").forEach(i=>{ cfg.w[i.dataset.mfW] = parseFloat(i.value)||0; });
+  box.querySelectorAll("[data-mf-diff]").forEach(i=>{ const v = parseFloat(i.value); cfg.diffW[i.dataset.mfDiff] = isFinite(v)&&v>=0 ? v : 1; });
+  const n = box.querySelector("#mf-norm"); if(n) cfg.norm = n.value;
+  const m = box.querySelector("#mf-missing"); if(m) cfg.missing = m.value;
+  box.querySelectorAll("[data-mf-max]").forEach(i=>{ const [k, l] = i.dataset.mfMax.split("|"); const v = parseFloat(i.value); if(isFinite(v) && v>0) cfg.max[k][l] = v; else delete cfg.max[k][l]; });
+  const ties = [...box.querySelectorAll("[data-mf-tie]")].sort((a,b)=>a.dataset.mfTie-b.dataset.mfTie).map(s=>s.value);
+  const cut = ties.indexOf(""); cfg.tie = (cut<0 ? ties : ties.slice(0,cut)).filter((k,i,a)=>k && a.indexOf(k)===i);
+  return normMeritCfg(cfg);
+}
+function renderDashMerit(body){
+  const saved = meritCfgFor("results");
+  const cfg = mtTrial ? normMeritCfg(mtTrial) : saved;
+  const trialOn = !!mtTrial && meritCfgKey(mtTrial)!==meritCfgKey(saved);
+  const M = computeMerit(cdGroup, cfg);
+  const MS = trialOn ? computeMerit(cdGroup, saved) : null;
+  const levels = cdLevel ? [cdLevel] : M.levels.filter(l=>M.byLevel[l]?.papers.length);
+  const rankField = MT_RANKS.find(x=>x[0]===mtRankBy)?.[2] || "catRank";
+  const rows = M.rows.filter(r=>levels.includes(r.level));
+  const savedBy = MS ? new Map(MS.rows.map(r=>[r.formB+"|"+r.level, r])) : null;
+  const deltaOf = r=>{ if(!savedBy) return null; const s = savedBy.get(r.formB+"|"+r.level); if(!s || s[rankField]==null || r[rankField]==null) return null; return s[rankField]-r[rankField]; };
+  const absent = levels.flatMap(l=>(M.byLevel[l]?.absent||[]).map(s=>({formB:s.formB, level:l, name:s.name||"", school:s.school||"", district:s.district||"", city:s.city||"", center:s.center||"", testCity:s.testCity||"", rollNo:s.rollNo??null, phone:s.phone||"", status:"absent", r1:meritNum(s.round1Score), r2:meritNum(s.round2Score), vssFinal:meritNum(s.vssFinalScore), comp:{}, missing:[], final:null})));
+  const pool = mtF.status==="absent" ? absent : rows;
+  const opts = f=>Array.from(new Set(pool.map(f).filter(Boolean))).sort((a,b)=>a.localeCompare(b));
+  const dists = opts(r=>r.district||r.city), schools = opts(r=>r.school), centres = opts(r=>r.center||r.testCity);
+  if(mtF.district && !dists.includes(mtF.district)) mtF.district = "";
+  if(mtF.school && !schools.includes(mtF.school)) mtF.school = "";
+  if(mtF.center && !centres.includes(mtF.center)) mtF.center = "";
+  const q = mtF.q.trim().toLowerCase();
+  let list = pool.filter(r=>(!mtF.district || (r.district||r.city)===mtF.district) && (!mtF.school || r.school===mtF.school) && (!mtF.center || (r.center||r.testCity)===mtF.center)
+    && (!q || [r.name, r.formB, String(r.rollNo??""), r.school].some(v=>String(v||"").toLowerCase().includes(q))));
+  if(mtF.status && mtF.status!=="absent") list = list.filter(r=>mtF.status==="missing" ? r.missing.length : r.status===mtF.status);
+  if(mtF.top && mtF.status!=="absent") list = list.filter(r=>r[rankField]!=null && r[rankField]<=+mtF.top);
+  const SORT = {rank:r=>r[rankField], roll:r=>meritNum(r.rollNo), name:r=>r.name, cat:r=>r.level, district:r=>r.district||r.city, school:r=>r.school, centre:r=>r.center||r.testCity,
+    r1:r=>r.r1, r2:r=>r.r2, r3:r=>r.status==="absent"?null:r.r3pct, vss:r=>r.vssFinal, final:r=>r.final, tie:r=>r.status==="absent"?null:r.hard,
+    catRank:r=>r.catRank, distRank:r=>r.distRank, schoolRank:r=>r.schoolRank, centreRank:r=>r.centreRank, combRank:r=>r.combRank, delta:r=>deltaOf(r)};
+  const get = SORT[mtSort.k] || SORT.rank;
+  const grouped = mtSort.k==="rank" && ["district","school","centre"].includes(mtRankBy);
+  list = list.slice().sort((a,b)=>{
+    if(grouped){ const g = mtGroupOf(a).localeCompare(mtGroupOf(b)); if(g) return g; }
+    const va = get(a), vb = get(b);
+    if(va==null && vb!=null) return 1; if(vb==null && va!=null) return -1;
+    if(va!=null && vb!=null && va!==vb) return (typeof va==="string" ? va.localeCompare(vb) : va-vb)*mtSort.dir;
+    return (a.catRank??1e9)-(b.catRank??1e9) || String(a.name).localeCompare(String(b.name));
+  });
+  const shown = list.slice(0, mtShow);
+  const fmt = v=>v==null ? "—" : (Math.round(v*100)/100);
+  const rk = (r,f)=>r[f]==null ? `<span class="hint">—</span>` : `${r[f]}${r[f+"Tied"]?"=":""}`;
+  const th = (k,l,t)=>`<th data-mt-sort="${k}" class="mt-th ${mtSort.k===k?"on":""}" ${t?`title="${escapeHtml(t)}"`:""}>${l}${mtSort.k===k?(mtSort.dir>0?" ▲":" ▼"):""}</th>`;
+  const miss = (r,k)=>r.missing?.includes(k) ? ` <span title="${cfg.missing==="zero"?"No score — counted as 0":"No score — left out, other weights scaled up"}" class="cd-warn">*</span>` : "";
+  const totals = {ranked: rows.filter(r=>r.rankable).length, prov: rows.filter(r=>r.status==="provisional").length, out: rows.filter(r=>!r.rankable).length, absent: absent.length, missing: rows.filter(r=>r.missing.length).length};
+  let compareHtml = "";
+  if(trialOn){
+    const N = +mtF.top || 10;
+    compareHtml = `<div class="cd-card" style="border-color:var(--gold);"><div class="cd-card-title">Trial formula vs saved — who moves (top ${N} by category)</div>
+      <div class="table-wrap"><table class="data cd-table"><thead><tr><th>Category</th><th>Rank changed</th><th>Enter the top ${N}</th><th>Leave the top ${N}</th></tr></thead><tbody>
+      ${levels.map(l=>{ const a = M.rows.filter(r=>r.level===l && r.rankable), b = MS.rows.filter(r=>r.level===l && r.rankable);
+        const bm = new Map(b.map(r=>[r.formB, r])); const moved = a.filter(r=>bm.get(r.formB)?.catRank!==r.catRank).length;
+        const tA = new Set(a.filter(r=>r.catRank<=N).map(r=>r.formB)), tB = new Set(b.filter(r=>r.catRank<=N).map(r=>r.formB));
+        const inn = a.filter(r=>tA.has(r.formB) && !tB.has(r.formB)), out = b.filter(r=>tB.has(r.formB) && !tA.has(r.formB));
+        return `<tr><td>${escapeHtml(l)}</td><td class="mono">${moved} of ${a.length}</td><td>${inn.map(r=>`<span class="pill" style="background:var(--accent-soft);">${escapeHtml(r.name)} #${r.catRank}</span>`).join(" ")||"—"}</td><td>${out.map(r=>`<span class="pill" style="background:var(--red-soft); color:var(--red);">${escapeHtml(r.name)} was #${r.catRank}</span>`).join(" ")||"—"}</td></tr>`; }).join("")}
+      </tbody></table></div><p class="hint" style="margin:6px 0 0;">The table shows the trial ranks; the Δ column is how far each student moved (▲ up / ▼ down). Nothing is saved until you click a Save button.</p></div>`;
+  }
+  const usesLine = MERIT_USES_LINE();
+  body.innerHTML = `
+    <div class="cd-kpis">
+      ${cdKpi(rows.length, "Results")}${cdKpi(totals.ranked, "Ranked", "good")}
+      ${cdKpi(totals.prov, "Provisional (VSS decision)", totals.prov?"warn":"")}
+      ${cdKpi(totals.out, "Not ranked (excluded / not counted)", totals.out?"bad":"")}
+      ${cdKpi(totals.absent, "No result (absent)")}
+    </div>
+    <details class="cd-card mf-card" id="mt-formula" ${mtFormulaOpen||trialOn?"open":""}>
+      <summary style="cursor:pointer;"><b>⚖ Ranking formula</b> — ${escapeHtml(meritCfgText(cfg))} ${trialOn?`<span class="pill" style="background:var(--gold-soft); color:var(--gold);">trial, not saved</span>`:""}</summary>
+      <div style="margin-top:10px;">${meritFormulaHtml(cfg, M)}</div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:10px;">
+        <span class="hint">Start from:</span><button class="btn small" data-mf-load="results">Saved Results formula</button>${meritCfgOwn("prize")?`<button class="btn small" data-mf-load="prize">Prizes formula</button>`:""}${meritCfgOwn("admission")?`<button class="btn small" data-mf-load="admission">Admissions formula</button>`:""}
+        <span style="flex:1;"></span>
+        ${canManageContests ? `<button class="btn small primary" id="mf-save" ${trialOn?"":"disabled"}>Save for Results</button><button class="btn small" data-mf-use="prize">Use for Prizes</button><button class="btn small" data-mf-use="admission">Use for Admissions</button>` : ""}
+      </div>
+      <p class="hint" style="margin:6px 0 0;">${usesLine}</p>
+    </details>
+    ${M.warnings.length ? `<div class="callout warn" style="margin-bottom:10px;"><b>Check before finalizing:</b><ul style="margin:4px 0 0 18px; padding:0;">${M.warnings.filter(w=>!cdLevel || w.startsWith(cdLevel+":") || !w.includes(":")).slice(0,12).map(w=>`<li>${escapeHtml(w)}</li>`).join("")}</ul></div>` : ""}
+    ${compareHtml}
+    ${totals.prov && canManageContests ? `<div class="callout warn" style="margin-bottom:8px;">⚑ <b>${totals.prov}</b> student(s) flagged as already in VSS need a decision (Count / Don't count). They are ranked provisionally.
+      <button class="btn small" id="mt-prov">Show them</button> <span style="white-space:nowrap; margin-left:6px;">Set all undecided${cdLevel?` in ${escapeHtml(cdLevel)}`:""} to: <button class="btn small" data-vss-bulk="count">Count</button> <button class="btn small" data-vss-bulk="exclude">Don't count</button></span></div>` : ""}
+    <div class="cd-filters mt-filters">
+      <label class="mt-lab">Rank within<select id="mt-rankby">${MT_RANKS.map(([k,l])=>`<option value="${k}" ${k===mtRankBy?"selected":""}>${l}</option>`).join("")}</select></label>
+      <label class="mt-lab">Show top<input id="mt-top" type="number" min="1" value="${escapeHtml(mtF.top)}" placeholder="all" style="width:70px;" /></label>
+      <label class="mt-lab">District<select id="mt-district"><option value="">All (${dists.length})</option>${dists.map(d=>`<option ${d===mtF.district?"selected":""}>${escapeHtml(d)}</option>`).join("")}</select></label>
+      <label class="mt-lab">School<select id="mt-school" style="max-width:220px;"><option value="">All (${schools.length})</option>${schools.map(d=>`<option ${d===mtF.school?"selected":""}>${escapeHtml(d)}</option>`).join("")}</select></label>
+      <label class="mt-lab">Centre<select id="mt-center"><option value="">All</option>${centres.map(d=>`<option ${d===mtF.center?"selected":""}>${escapeHtml(d)}</option>`).join("")}</select></label>
+      <label class="mt-lab">Status<select id="mt-status">${MT_STATUS.map(([k,l])=>`<option value="${k}" ${k===mtF.status?"selected":""}>${l}</option>`).join("")}</select></label>
+      <label class="mt-lab">Search<input id="mt-q" value="${escapeHtml(mtF.q)}" placeholder="name, Form B, roll, school" style="width:180px;" /></label>
+      ${Object.values(mtF).some(Boolean) ? `<button class="btn small ghost" id="mt-clear">Clear filters</button>` : ""}
+      <span style="flex:1;"></span>
+      <button class="btn small" id="mt-xlsx">⬇ This table (Excel)</button>
+      <button class="btn small" id="cd-ceremony">🎤 Ceremony sheet</button>
+    </div>
+    <p class="hint" style="margin:4px 0 6px;">${list.length} student(s) shown${cdLevel?` in ${escapeHtml(cdLevel)}`:" — all categories"}. Ranks are always worked out over the whole category (or all categories), not just the filtered rows. Click a column heading to sort.${mtRankBy!=="cat"&&mtRankBy!=="all"?` Sorted by ${escapeHtml(mtRankBy)}, then rank inside it.`:""}</p>
+    ${list.length===0 ? emptyState(mtF.status==="absent" ? "Everyone on the list has a result." : "No students match.") : `
+    <div class="cd-card" style="padding:0;"><div class="table-wrap"><table class="data cd-table mt-table">
+      <thead><tr>${th("rank", MT_RANKS.find(x=>x[0]===mtRankBy)[0]==="cat"?"Rank":"Rank*", "Rank within: "+MT_RANKS.find(x=>x[0]===mtRankBy)[1])}${trialOn?th("delta","Δ","Places moved compared with the saved formula"):""}${th("roll","Roll")}${th("name","Name")}${cdLevel?"":th("cat","Category")}${th("district","District")}${th("school","School")}${th("centre","Centre")}
+        ${th("r1","R1")}${th("r2","R2")}${th("r3","R3 %","Round 3 as % of the paper"+(DIFFS.every(d=>cfg.diffW[d.v]===cfg.diffW.medium)?"":" (difficulty points)"))}${th("vss","VSS")}${th("final","Final")}${th("tie","Tie pts","Sum of (1 − p) over questions answered correctly")}
+        ${th("catRank","Cat #","Rank in the category (national)")}${th("distRank","Dist #","Rank in the district, within the category")}${th("schoolRank","Sch #","Rank in the school, within the category")}${th("centreRank","Ctr #","Rank at the centre, within the category")}${th("combRank","All #","Rank across all categories together")}
+        <th>VSS / notes</th><th>Scan</th></tr></thead>
+      <tbody>${shown.map(r=>{ const d = deltaOf(r); return `<tr class="${r.rankable===false||r.status==="absent"?"mt-off":""}">
+        <td class="mono">${r.status==="absent" ? `<span class="pill">No result</span>` : r.status==="excluded" ? `<span class="pill" style="background:var(--red-soft); color:var(--red);">Excluded</span>` : r.status==="notcounted" ? `<span class="pill" style="background:var(--red-soft); color:var(--red);">Not counted</span>` : `<b>${rk(r, rankField)}</b>${r.status==="provisional"?` <span title="Provisional: VSS decision pending" class="cd-warn">⚑</span>`:""}`}</td>
+        ${trialOn ? `<td class="mono">${d==null?"—":d>0?`<span style="color:var(--accent);">▲${d}</span>`:d<0?`<span style="color:var(--red);">▼${-d}</span>`:"·"}</td>` : ""}
+        <td class="mono">${r.rollNo??""}</td><td><a href="#" data-cd-edit="${escapeHtml(r.formB)}">${escapeHtml(r.name||"—")}</a>${(r.cheats||[]).map(ch=>`<div class="cheat-tag">🚩 Cheating: ${escapeHtml((ch.reasons||[]).join(", "))} — ${escapeHtml(ch.remark||"")} <span class="hint">(${escapeHtml(ch.byName||ch.by||"")})</span>${canManageContests?` <button class="btn small" data-cheat-merit="${escapeHtml(ch.subId)}" data-v="${ch.meritStatus==="excluded"?"eligible":"excluded"}">${ch.meritStatus==="excluded"?"Count again":"Exclude from merit"}</button>`:""}</div>`).join("")}</td>
+        ${cdLevel?"":`<td>${escapeHtml(r.level)}</td>`}<td>${escapeHtml(r.district||r.city||"")}</td><td>${escapeHtml(r.school||"")}</td><td>${escapeHtml(r.center||r.testCity||"")}</td>
+        <td class="mono">${fmt(r.r1)}${miss(r,"r1")}</td><td class="mono">${fmt(r.r2)}${miss(r,"r2")}</td><td class="mono">${r.status==="absent"?"—":`${r.r3pct}<span class="hint"> (${r.r3})</span>`}</td><td class="mono">${fmt(r.vssFinal)}${miss(r,"vss")}</td>
+        <td class="mono"><b>${fmt(r.final)}</b></td><td class="mono">${r.status==="absent"?"—":fmt(r.hard)}</td>
+        <td class="mono">${rk(r,"catRank")}</td><td class="mono">${rk(r,"distRank")}</td><td class="mono">${rk(r,"schoolRank")}</td><td class="mono">${rk(r,"centreRank")}</td><td class="mono">${rk(r,"combRank")}</td>
+        <td>${r.vssFlag && r.vssClasses!=null ? `<div class="hint" style="white-space:nowrap;">${r.vssClasses} VSS class${r.vssClasses===1?"":"es"}</div>` : r.vssFlag ? `<div class="hint">classes not asked</div>` : ""}${r.vssFlag ? (canManageContests ? `<select data-vss-decision="${escapeHtml(r.formB)}" style="font-size:12px; ${r.decision?"":"border-color:var(--gold);"}"><option value="" ${!r.decision?"selected":""}>⚑ Decide…</option><option value="count" ${r.decision==="count"?"selected":""}>Count</option><option value="exclude" ${r.decision==="exclude"?"selected":""}>Don't count</option></select>` : (r.decision==="count"?"Counted":r.decision==="exclude"?"Not counted":"⚑ Pending")) : ""}${r.onList===false?`<div class="hint">not on the round list</div>`:""}</td>
+        <td>${(r.scans||[]).map(cid=>{ const p = (M.byLevel[r.level]?.papers||[]).find(x=>x.id===cid); return `<button class="btn small" data-scan-proof="${escapeHtml(cid)}|${escapeHtml(r.formB)}" title="View the scanned sheet">📄${p&&(M.byLevel[r.level].papers.length>1)?` D${p.day}S${p.slot}`:""}</button>`; }).join(" ")}</td>
+      </tr>`; }).join("")}</tbody></table></div></div>
+    ${list.length>mtShow ? `<button class="btn small" id="mt-more" style="margin-top:6px;">Show all ${list.length}</button>` : ""}`}`;
+  // formula
+  const fbox = document.getElementById("mt-formula");
+  fbox.addEventListener("toggle", ()=>{ mtFormulaOpen = fbox.open; });
+  fbox.querySelectorAll("input, select").forEach(el=>el.addEventListener("change", ()=>{ mtTrial = readMeritForm(fbox, cfg); mtFormulaOpen = true; renderDashboardBody(); }));
+  fbox.querySelectorAll("[data-mf-load]").forEach(b=>b.addEventListener("click", ()=>{ const k = b.dataset.mfLoad; mtTrial = k==="results" ? null : meritCfgFor(k); mtFormulaOpen = true; renderDashboardBody(); }));
+  document.getElementById("mf-save")?.addEventListener("click", async ()=>{
+    if(!(await confirmDialog(`Save this ranking formula for "${cdGroup}"?\n\n${meritCfgText(cfg)}\n\nRanks change on the Results tab and in the downloads${meritCfgOwn("prize")&&meritCfgOwn("admission")?"":", and on "+[!meritCfgOwn("prize")&&"Prizes", !meritCfgOwn("admission")&&"Admissions"].filter(Boolean).join(" and ")+" (they use the Results formula)"}. Offers already made are not changed.`))) return;
+    try{ await saveResultFields({merit: cfg}); mtTrial = null; logActivity("result_settings", `Saved the ranking formula for "${cdGroup}": ${meritCfgText(cfg)}`, roundSlug(cdGroup)); toast("Formula saved"); renderDashboardBody(); }
+    catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); }
+  });
+  fbox.querySelectorAll("[data-mf-use]").forEach(b=>b.addEventListener("click", async ()=>{
+    const use = b.dataset.mfUse, label = use==="prize" ? "Prizes" : "Admissions";
+    const same = meritCfgKey(cfg)===meritCfgKey(meritCfgFrom(cdSettings||{}));
+    if(!(await confirmDialog(same ? `Make ${label} use the same formula as Results (it then follows any later change to the Results formula)?` : `Use this formula for ${label} only?\n\n${meritCfgText(cfg)}`))) return;
+    try{ await saveResultFields(use==="prize" ? {meritPrize: same ? null : cfg} : {meritAdmission: same ? null : cfg}); logActivity("result_settings", `${label} formula for "${cdGroup}": ${same?"same as Results":meritCfgText(cfg)}`, roundSlug(cdGroup)); toast(`${label} formula saved`); renderDashboardBody(); }
+    catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); }
+  }));
+  // filters and sort
+  const setF = (k,v)=>{ mtF[k] = v; mtShow = 200; renderDashboardBody(); };
+  document.getElementById("mt-rankby").addEventListener("change", e=>{ mtRankBy = e.target.value; mtSort = {k:"rank", dir:1}; mtShow = 200; renderDashboardBody(); });
+  document.getElementById("mt-top").addEventListener("change", e=>setF("top", e.target.value && +e.target.value>0 ? String(Math.floor(+e.target.value)) : ""));
+  ["district","school","center","status"].forEach(k=>document.getElementById("mt-"+k).addEventListener("change", e=>setF(k, e.target.value)));
+  document.getElementById("mt-q").addEventListener("change", e=>setF("q", e.target.value));
+  document.getElementById("mt-clear")?.addEventListener("click", ()=>{ mtF = {district:"", school:"", center:"", status:"", q:"", top:""}; mtShow = 200; renderDashboardBody(); });
+  document.getElementById("mt-prov")?.addEventListener("click", ()=>setF("status","provisional"));
+  document.getElementById("mt-more")?.addEventListener("click", ()=>{ mtShow = 1e9; renderDashboardBody(); });
+  body.querySelectorAll("[data-mt-sort]").forEach(h=>h.addEventListener("click", ()=>{
+    const k = h.dataset.mtSort;
+    if(mtSort.k===k) mtSort.dir = -mtSort.dir;
+    else mtSort = {k, dir: ["r1","r2","r3","vss","final","tie","delta"].includes(k) ? -1 : 1};
+    renderDashboardBody();
+  }));
+  document.getElementById("mt-xlsx").addEventListener("click", ()=>exportMeritTable(list, cfg, rankField, trialOn ? deltaOf : null));
+  document.getElementById("cd-ceremony")?.addEventListener("click", ()=>openCeremonySheet(LEVELS.filter(l=>cdPapers(cdGroup, l).length)));
+  wireMeritRowActions(body, rows);
+}
+function MERIT_USES_LINE(){
+  return `Prizes use ${meritCfgOwn("prize") ? "their own formula" : "the Results formula"}; Admissions use ${meritCfgOwn("admission") ? "their own formula" : "the Results formula"}.`;
+}
+function wireMeritRowActions(body, rows){
+  body.querySelectorAll("[data-scan-proof]").forEach(b=>b.addEventListener("click", ()=>{ const [cid, f] = b.dataset.scanProof.split("|"); openScanProof(cid, f); }));
+  body.querySelectorAll("[data-cd-edit]").forEach(a=>a.addEventListener("click", e=>{ e.preventDefault(); openRoundStudentEditor(cdGroup, a.dataset.cdEdit); }));
+  body.querySelectorAll("[data-cheat-merit]").forEach(b=>b.addEventListener("click", async ()=>{
+    const id = b.dataset.cheatMerit, v = b.dataset.v;
+    if(v==="excluded" && !(await confirmDialog("Exclude this student's result from the merit list because of cheating? You can count it again later.", {danger:true}))) return;
+    b.disabled = true;
+    try{
+      await updateDoc(doc(db,"examSubmissions",id), {meritStatus:v});
+      const s = (cdSubs||[]).find(x=>(x.id||`${x.contestId}_${x.formB}`)===id); if(s) s.meritStatus = v;
+      meritMemoClear();
+      logActivity("cheating_decision", `${v==="excluded"?"Excluded":"Counted again"} a result reported for cheating (${id})`, id);
+      toast(v==="excluded" ? "Excluded from the merit list" : "Counted again"); renderDashboardBody();
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); b.disabled = false; }
+  }));
+  body.querySelectorAll("[data-vss-decision]").forEach(sel=>sel.addEventListener("change", async ()=>{
+    const formB = sel.dataset.vssDecision, v = sel.value;
+    sel.disabled = true;
+    try{
+      const st2 = (studentsCache||[]).find(x=>x.formB===formB);
+      if(!st2?.id) throw new Error("This student isn't on this round's list");
+      await updateDoc(doc(db,"students",st2.id), v ? {meritDecision:v, meritDecisionBy:currentUser.email, meritDecisionAt:new Date().toISOString()} : {meritDecision:deleteField()});
+      if(v) st2.meritDecision = v; else delete st2.meritDecision;
+      meritMemoClear();
+      logActivity("merit_decision", `VSS student ${formB}: ${v==="count"?"counted in merit":v==="exclude"?"not counted in merit":"decision cleared"}`, formB);
+      renderDashboardBody();
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); sel.disabled = false; }
+  }));
+  body.querySelectorAll("[data-vss-bulk]").forEach(b=>b.addEventListener("click", async ()=>{
+    const v = b.dataset.vssBulk;
+    const targets = rows.filter(r=>r.status==="provisional").map(r=>(studentsCache||[]).find(x=>x.formB===r.formB)).filter(s=>s?.id);
+    if(!targets.length) return;
+    if(!(await confirmDialog(`Mark all ${targets.length} undecided already-in-VSS students${cdLevel?` in ${cdLevel}`:""} as "${v==="count"?"Count in merit":"Don't count"}"? You can still change any one of them afterwards.`))) return;
+    try{
+      const now = new Date().toISOString();
+      for(let i=0;i<targets.length;i+=400){ const batch = writeBatch(db); targets.slice(i,i+400).forEach(s=>batch.update(doc(db,"students",s.id), {meritDecision:v, meritDecisionBy:currentUser.email, meritDecisionAt:now})); await batch.commit(); }
+      targets.forEach(s=>{ s.meritDecision = v; });
+      meritMemoClear();
+      logActivity("merit_decision", `${targets.length} VSS students${cdLevel?` in ${cdLevel}`:""} (${cdGroup}): ${v==="count"?"counted":"not counted"} in merit`, null);
+      toast(`Saved for ${targets.length} students`);
+      renderDashboardBody();
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); }
+  }));
+}
+async function exportMeritTable(list, cfg, rankField, deltaOf){
+  try{
+    const XLSX = await loadSheetJS();
+    const lab = MT_RANKS.find(x=>x[2]===rankField)?.[1] || "Category";
+    const head = ["Rank ("+lab+")", ...(deltaOf?["Moved (vs saved)"]:[]), "Tied", "Status", "Roll no","Name","Father","Form B","Category","District","City","School","Centre","Test day","Phone",
+      "Round 1","Round 2","Round 3 marks","Round 3 %","VSS final","Final score","Tie-break points","Category rank","District rank","School rank","Centre rank","All-categories rank","Missing scores","Already in VSS","VSS decision","Lahore catchment"];
+    const st = {ranked:"Ranked", provisional:"Provisional (VSS decision pending)", excluded:"Excluded", notcounted:"Not counted (VSS)", absent:"No result"};
+    const rows = list.map(r=>[r[rankField]??"", ...(deltaOf?[deltaOf(r)??""]:[]), r[rankField+"Tied"]?"tie":"", st[r.status]||"", r.rollNo??"", r.name||"", r.fatherName||"", r.formB, r.level, r.district||"", r.city||"", r.school||"", r.center||r.testCity||"", r.testDay||"", r.phone||"",
+      r.r1??"", r.r2??"", r.status==="absent"?"":r.r3, r.status==="absent"?"":r.r3pct, r.vssFinal??"", r.final??"", r.status==="absent"?"":Math.round(r.hard*100)/100, r.catRank??"", r.distRank??"", r.schoolRank??"", r.centreRank??"", r.combRank??"",
+      (r.missing||[]).map(k=>MERIT_COMPS.find(c=>c[0]===k)[1]).join(", "), r.vssFlag?"Yes":"", r.vssFlag?(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending"):"", r.catchment?"Yes":""]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...rows]), "Merit");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Round", cdGroup],["Category", cdLevel||"All"],["Formula", meritCfgText(cfg)],["Ranked within", lab],["Filters", Object.entries(mtF).filter(([,v])=>v).map(([k,v])=>`${k}: ${v}`).join("; ")||"none"],["Downloaded", new Date().toLocaleString()],["By", currentUser.email]]), "How ranked");
+    XLSX.writeFile(wb, `${roundSlug(cdGroup)}_${cdLevel?cdLevel.toLowerCase().replace(/\s+/g,"_"):"all"}_merit.xlsx`);
+    logActivity("download", `Downloaded the merit table — ${cdGroup}${cdLevel?" ("+cdLevel+")":""}`, roundSlug(cdGroup));
+  }catch(err){ console.error(err); toast(err.message||"Couldn't build the file"); }
+}
+
+/* ---------- Prizes tab ----------
+   Cut-off per category (top N positions, or a minimum final score) = who
+   gets a merit certificate; the cash prizes by position (set below, or in the
+   ceremony sheet) follow the tie rule. Toppers by district / centre / school
+   (top K inside each, within the category). Finalize freezes the list. */
+let pzGroup = "district", pzTopK = 1, pzShowAll = {};
+function prizePlanOf(level){ const p = cdSettings?.prizePlan?.[level]; return {type: p?.type==="score" ? "score" : "top", value: meritNum(p?.value) ?? 10}; }
+function prizeComputeAll(M, levels, st){
+  return levels.map(level=>{
+    const R = meritCategoryView(M, level, st);
+    const plan = prizePlanOf(level);
+    const ranked = R.rows.filter(r=>r.rank!=null);
+    const above = ranked.filter(r=>plan.type==="top" ? r.rank<=plan.value : r.final>=plan.value);
+    const awards = prizeAwards(level, R, st);
+    const prizeOf = new Map(); awards.forEach(a=>a.winners.forEach(w=>prizeOf.set(w.formB, (prizeOf.get(w.formB)||0)+(a.each||0))));
+    const winnersOut = awards.flatMap(a=>a.winners).filter(w=>!above.some(x=>x.formB===w.formB));
+    const next = ranked.filter(r=>!above.includes(r))[0] || null;
+    const boundaryTie = plan.type==="top" && above.length>plan.value;
+    return {level, R, plan, ranked, above, awards, prizeOf, winnersOut, next, boundaryTie, money: awards.reduce((t,a)=>t+(a.each||0)*a.winners.length,0)};
+  });
+}
+function prizeSnapshotList(P){ return P.flatMap(p=>p.above.map(r=>({f:r.formB, l:p.level, n:r.name, r:r.rank, s:r.final, p:p.prizeOf.get(r.formB)||0}))); }
+function renderDashPrizes(body){
+  const cfg = meritCfgFor("prize"), M = computeMerit(cdGroup, cfg);
+  const st = {...DEFAULT_RESULT_SETTINGS, ...(cdSettings||{})};
+  const allLevels = M.levels.filter(l=>M.byLevel[l]?.papers.length);
+  const P = prizeComputeAll(M, allLevels, st);
+  const show = cdLevel ? P.filter(p=>p.level===cdLevel) : P;
+  const final = meritFinalGet("prize");
+  const drift = final && final!=="loading" ? meritDrift(final.list, prizeSnapshotList(P)) : [];
+  const prov = show.reduce((t,p)=>t+p.above.filter(r=>r.status==="provisional").length, 0);
+  const groupField = pzGroup==="district" ? "distRank" : pzGroup==="school" ? "schoolRank" : "centreRank";
+  const groupName = r=>pzGroup==="district" ? (r.district||r.city||"") : pzGroup==="school" ? (r.school||"") : (r.center||r.testCity||"");
+  const toppers = show.flatMap(p=>p.ranked.filter(r=>r[groupField]!=null && r[groupField]<=pzTopK).map(r=>({...r, g:groupName(r)}))).sort((a,b)=>a.level.localeCompare(b.level) || a.g.localeCompare(b.g) || a[groupField]-b[groupField]);
+  const groupsCount = new Set(toppers.map(r=>r.level+"|"+r.g)).size;
+  body.innerHTML = !allLevels.length ? emptyState("No papers in this round yet.") : `
+    <div class="cd-kpis">
+      ${cdKpi(show.reduce((t,p)=>t+p.ranked.length,0), "Ranked")}
+      ${cdKpi(show.reduce((t,p)=>t+p.above.length,0), "Above the cut-off (certificates)", "good")}
+      ${cdKpi(show.reduce((t,p)=>t+p.awards.reduce((s,a)=>s+a.winners.length,0),0), "Cash prize winners")}
+      ${cdKpi("Rs "+show.reduce((t,p)=>t+p.money,0).toLocaleString(), "Prize money")}
+      ${cdKpi(prov, "Provisional (VSS decision)", prov?"warn":"")}
+    </div>
+    <p class="hint" style="margin:0 0 8px;">Ranking formula for prizes: <b>${escapeHtml(meritCfgText(cfg))}</b> (${meritCfgOwn("prize")?"own formula":"same as Results"}) — change it on the Results tab (⚖ Ranking formula → Use for Prizes).</p>
+    ${meritFinalHtml("prize", final, drift)}
+    ${M.warnings.length ? `<details class="callout warn" style="margin-bottom:10px;"><summary style="cursor:pointer;">⚠ ${M.warnings.length} thing(s) to check about the scores</summary><ul style="margin:4px 0 0 18px; padding:0;">${M.warnings.slice(0,20).map(w=>`<li>${escapeHtml(w)}</li>`).join("")}</ul></details>` : ""}
+    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">
+      ${canManageContests ? `<button class="btn small primary" id="pz-final">🔒 Finalize prize list</button><button class="btn small" id="pz-save-cut">Save cut-offs</button>` : ""}
+      <button class="btn small" id="pz-ceremony">🎤 Ceremony sheet</button>
+      <button class="btn small" id="pz-xlsx">⬇ Prize lists (Excel)</button>
+    </div>
+    ${show.map(p=>{ const all = pzShowAll[p.level]; const list = all ? p.above : p.above.slice(0,40); return `<div class="cd-card">
+      <div class="pz-head"><div class="cd-card-title" style="margin:0;">${escapeHtml(p.level)} <span class="hint" style="font-weight:400;">· ${p.ranked.length} ranked${p.R.vssPending?` · ⚑ ${p.R.vssPending} provisional`:""}</span></div>
+        <div class="pz-cut"><span class="hint">Cut-off:</span><select data-pz-cuttype="${escapeHtml(p.level)}"><option value="top" ${p.plan.type==="top"?"selected":""}>Top positions</option><option value="score" ${p.plan.type==="score"?"selected":""}>Final score at least</option></select>
+          <input data-pz-cutval="${escapeHtml(p.level)}" type="number" min="0" step="any" value="${p.plan.value}" style="width:80px;" />
+          <b class="pz-count">${p.above.length} above</b></div></div>
+      ${p.boundaryTie ? `<div class="callout warn" style="margin:6px 0;">${p.above.length-p.plan.value} more than ${p.plan.value}: students tied at the last position are all included.</div>` : ""}
+      ${p.next ? `<p class="hint" style="margin:4px 0;">Next below the cut-off: <b>${escapeHtml(p.next.name)}</b> — position ${p.next.rank}, score ${p.next.final}.</p>` : ""}
+      ${p.winnersOut.length ? `<div class="callout warn" style="margin:6px 0;">${p.winnersOut.length} cash-prize winner(s) are below this cut-off (${p.winnersOut.map(w=>escapeHtml(w.name)).join(", ")}). Raise the cut-off or check the prize positions.</div>` : ""}
+      ${!p.awards.length ? `<p class="hint" style="margin:4px 0;">No cash prizes set for ${escapeHtml(p.level)} — set them at the bottom of this page.</p>` : ""}
+      ${p.above.length ? `<div class="table-wrap"><table class="data cd-table"><thead><tr><th>Pos.</th><th>Name</th><th>Father</th><th>School</th><th>District</th><th>Centre</th><th>Final</th><th>Dist #</th><th>Ctr #</th><th>Prize</th></tr></thead><tbody>
+        ${list.map(r=>`<tr><td class="mono"><b>${r.rank}${r.tied?"=":""}</b>${r.status==="provisional"?` <span class="cd-warn" title="VSS decision pending">⚑</span>`:""}</td><td><a href="#" data-cd-edit="${escapeHtml(r.formB)}">${escapeHtml(r.name)}</a></td><td>${escapeHtml(r.fatherName||"")}</td><td>${escapeHtml(r.school||"")}</td><td>${escapeHtml(r.district||r.city||"")}</td><td>${escapeHtml(r.center||r.testCity||"")}</td><td class="mono">${r.final}</td><td class="mono">${r.distRank??"—"}</td><td class="mono">${r.centreRank??"—"}</td><td class="mono">${p.prizeOf.get(r.formB) ? "Rs "+p.prizeOf.get(r.formB).toLocaleString() : ""}</td></tr>`).join("")}
+      </tbody></table></div>${p.above.length>40 && !all ? `<button class="btn small" data-pz-all="${escapeHtml(p.level)}" style="margin-top:6px;">Show all ${p.above.length}</button>` : ""}` : `<p class="hint">Nobody above this cut-off yet.</p>`}
+    </div>`; }).join("")}
+    <div class="cd-card">
+      <div class="pz-head"><div class="cd-card-title" style="margin:0;">Toppers</div>
+        <div class="pz-cut"><span class="hint">Top</span><input id="pz-k" type="number" min="1" max="20" value="${pzTopK}" style="width:60px;" /><span class="hint">in each</span>
+          <select id="pz-group"><option value="district" ${pzGroup==="district"?"selected":""}>District</option><option value="centre" ${pzGroup==="centre"?"selected":""}>Test centre</option><option value="school" ${pzGroup==="school"?"selected":""}>School</option></select>
+          <span class="hint">· per category · ${groupsCount} group(s), ${toppers.length} student(s)</span></div></div>
+      ${toppers.length ? `<div class="table-wrap"><table class="data cd-table"><thead><tr><th>Category</th><th>${pzGroup==="district"?"District":pzGroup==="school"?"School":"Centre"}</th><th>#</th><th>Name</th><th>School</th><th>Final</th><th>National #</th></tr></thead><tbody>
+        ${toppers.slice(0,600).map(r=>`<tr><td>${escapeHtml(r.level)}</td><td>${escapeHtml(r.g)}</td><td class="mono"><b>${r[groupField]}${r[groupField+"Tied"]?"=":""}</b></td><td><a href="#" data-cd-edit="${escapeHtml(r.formB)}">${escapeHtml(r.name)}</a></td><td>${escapeHtml(r.school||"")}</td><td class="mono">${r.final}</td><td class="mono">${r.catRank}</td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="hint">No ranked students yet.</p>`}
+      <p class="hint" style="margin:6px 0 0;">Students with no ${pzGroup} on the list are not in any group. Ties share a place (=).</p>
+    </div>
+    <div class="cd-card" id="cd-prizes"></div>`;
+  if(!allLevels.length) return;
+  const plan = ()=>JSON.parse(JSON.stringify(cdSettings?.prizePlan||{}));
+  body.querySelectorAll("[data-pz-cuttype]").forEach(s=>s.addEventListener("change", ()=>{ const pl = plan(); const l = s.dataset.pzCuttype; pl[l] = {type:s.value, value: s.value==="top" ? 10 : (prizePlanOf(l).value)}; cdSettings = {...(cdSettings||{}), prizePlan:pl}; renderDashboardBody(); }));
+  body.querySelectorAll("[data-pz-cutval]").forEach(i=>i.addEventListener("change", ()=>{ const pl = plan(); const l = i.dataset.pzCutval; const v = parseFloat(i.value); pl[l] = {type: prizePlanOf(l).type, value: isFinite(v)&&v>=0 ? v : 0}; cdSettings = {...(cdSettings||{}), prizePlan:pl}; renderDashboardBody(); }));
+  body.querySelectorAll("[data-pz-all]").forEach(b=>b.addEventListener("click", ()=>{ pzShowAll[b.dataset.pzAll] = true; renderDashboardBody(); }));
+  document.getElementById("pz-k").addEventListener("change", e=>{ pzTopK = Math.max(1, Math.min(20, parseInt(e.target.value,10)||1)); renderDashboardBody(); });
+  document.getElementById("pz-group").addEventListener("change", e=>{ pzGroup = e.target.value; renderDashboardBody(); });
+  document.getElementById("pz-save-cut")?.addEventListener("click", async ()=>{
+    try{ await saveResultFields({prizePlan: cdSettings?.prizePlan||{}}); logActivity("prizes_saved", `Saved prize cut-offs for "${cdGroup}"`, null); toast("Cut-offs saved"); }
+    catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); }
+  });
+  document.getElementById("pz-final")?.addEventListener("click", async ()=>{
+    const pend = P.reduce((t,p)=>t+p.above.filter(r=>r.status==="provisional").length,0);
+    const list = prizeSnapshotList(P);
+    if(!(await confirmDialog(`Finalize the prize list for "${cdGroup}"?\n\n${P.map(p=>`${p.level}: ${p.above.length} above the cut-off, ${p.awards.reduce((s,a)=>s+a.winners.length,0)} cash prize(s)`).join("\n")}\n\nFormula: ${meritCfgText(cfg)}${pend?`\n\n⚠ ${pend} of them are provisional (already-in-VSS decision pending).`:""}\n\nThe cut-offs are saved too.`))) return;
+    try{ await saveResultFields({prizePlan: cdSettings?.prizePlan||{}}); await meritFinalSave("prize", list, cfg, {cutoffs: cdSettings?.prizePlan||{}}); toast("Prize list finalized"); renderDashboardBody(); }
+    catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); }
+  });
+  document.getElementById("pz-ceremony").addEventListener("click", ()=>openCeremonySheet(allLevels));
+  document.getElementById("pz-xlsx").addEventListener("click", ()=>exportPrizesExcel());
+  wireMeritRowActions(body, []);
+  renderPrizeSettings();
+}
+async function exportPrizesExcel(){
+  try{
+    const XLSX = await loadSheetJS();
+    const cfg = meritCfgFor("prize"), M = computeMerit(cdGroup, cfg);
+    const st = {...DEFAULT_RESULT_SETTINGS, ...(cdSettings||{})};
+    const levels = M.levels.filter(l=>M.byLevel[l]?.papers.length).filter(l=>!cdLevel || l===cdLevel);
+    const P = prizeComputeAll(M, levels, st);
+    const wb = XLSX.utils.book_new();
+    const base = r=>[r.rollNo??"", r.name, r.fatherName||"", r.formB, r.school||"", r.district||r.city||"", r.center||r.testCity||"", r.phone||"", r.final];
+    const baseH = ["Roll no","Name","Father","Form B","School","District","Centre","Phone","Final score"];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Category","Position","Title",...baseH,"Tie","Prize (Rs)"], ...P.flatMap(p=>p.awards.flatMap(a=>a.winners.length ? a.winners.map(w=>[p.level, a.rank, a.title||"", ...base(w), a.tie?"tie":"", a.each||0]) : [[p.level, a.rank, a.title||"", "—", a.note||""]]))]), "Cash prizes");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Category","Cut-off","Position","Tied",...baseH,"District rank","Centre rank","School rank","Status","Prize (Rs)"], ...P.flatMap(p=>p.above.map(r=>[p.level, p.plan.type==="top"?`top ${p.plan.value}`:`score ≥ ${p.plan.value}`, r.rank, r.tied?"tie":"", ...base(r), r.distRank??"", r.centreRank??"", r.schoolRank??"", r.status==="provisional"?"Provisional (VSS)":"", p.prizeOf.get(r.formB)||""]))]), "Certificates (above cut-off)");
+    [["district","distRank","District toppers",r=>r.district||r.city||""],["centre","centreRank","Centre toppers",r=>r.center||r.testCity||""],["school","schoolRank","School toppers",r=>r.school||""]].forEach(([k,f,name,g])=>{
+      const rows = P.flatMap(p=>p.ranked.filter(r=>r[f]!=null && r[f]<=pzTopK).map(r=>[p.level, g(r), r[f], r[f+"Tied"]?"tie":"", ...base(r), r.catRank])).sort((a,b)=>String(a[0]).localeCompare(String(b[0])) || String(a[1]).localeCompare(String(b[1])) || a[2]-b[2]);
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Category", k==="district"?"District":k==="centre"?"Centre":"School", `Position (top ${pzTopK})`, "Tied", ...baseH, "National position"], ...rows]), name);
+    });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Round", cdGroup],["Formula", meritCfgText(cfg)],["Ties for prizes", st.prizeTie==="split"?"tied students share":"each tied student gets the prize"],["Downloaded", new Date().toLocaleString()]]), "How ranked");
+    XLSX.writeFile(wb, `${roundSlug(cdGroup)}_prizes.xlsx`);
+    logActivity("download", `Downloaded prize lists — ${cdGroup}`, roundSlug(cdGroup));
+  }catch(err){ console.error(err); toast(err.message||"Couldn't build the file"); }
+}
+
+/* ---------- Admissions tab ----------
+   Campuses (resultSettings/{round}.admission.campuses, in allocation order):
+   the boarding main campus on open merit across Pakistan (any ticked
+   category, optional per-category maximum), and day-school micro campuses:
+   a student is "local" (Lahore: on the uploaded catchment list; Multan: home
+   city/district matches) or, if relocation is allowed, sat the test at one
+   of the campus's centres and would need to move. Offers live on the round
+   student doc: students/{id}.admission = {campus, status offered|accepted|
+   declined|"" , declined:[campus ids], history:[...]}, written in a
+   transaction so two people can't offer the same seat or overwrite each
+   other. One active offer per student. "Suggested" = the next students in
+   merit order for the free seats, after earlier campuses have taken theirs;
+   anyone who declines frees the seat and the next in line moves up. */
+const DEFAULT_CAMPUSES = [
+  {id:"main", name:"SundarSTEM Main Campus (boarding)", kind:"boarding", seats:30, cats:["PMC-4","PMC-5","PMC-6","PMC-7"], catMax:{}, cut:{type:"none", value:0}, centres:[], localBy:"none", localNames:[], relocate:true},
+  {id:"lhr", name:"Micro Campus Lahore (day school)", kind:"day", seats:30, cats:["PMC-4","PMC-5","PMC-6","PMC-7"], catMax:{}, cut:{type:"none", value:0}, centres:["Lahore"], localBy:"catchment", localNames:[], relocate:true},
+  {id:"mtn", name:"Micro Campus Multan (day school)", kind:"day", seats:30, cats:["PMC-4","PMC-5","PMC-6","PMC-7"], catMax:{}, cut:{type:"none", value:0}, centres:["Multan"], localBy:"names", localNames:["Multan"], relocate:true},
+];
+const ADM_STATUS = {offered:"Offered — waiting for reply", accepted:"Accepted", declined:"Declined"};
+let adCampus = "", adShowBelow = false, adDraft = null, adShowCount = {};
+function admissionCampuses(){
+  const src = Array.isArray(cdSettings?.admission?.campuses) && cdSettings.admission.campuses.length ? cdSettings.admission.campuses : DEFAULT_CAMPUSES;
+  return src.map(c=>({id:String(c.id), name:c.name||"Campus", kind:c.kind==="boarding"?"boarding":"day", seats:Math.max(0, parseInt(c.seats,10)||0), cats:Array.isArray(c.cats)?c.cats:[], catMax:c.catMax||{},
+    cut:{type:["score","catTop"].includes(c.cut?.type)?c.cut.type:"none", value:meritNum(c.cut?.value)??0}, centres:(c.centres||[]).filter(Boolean), localBy:["catchment","names"].includes(c.localBy)?c.localBy:"none", localNames:(c.localNames||[]).filter(Boolean), relocate:c.relocate!==false}));
+}
+const admMatch = (s, names)=>{ const v = meritNormName(s); return !!v && names.some(n=>{ const m = meritNormName(n); return m && v.includes(m); }); };
+// "local" | "relocate" | "boarding" | null (not in this campus's pool)
+function admPool(r, c){
+  if(c.kind==="boarding") return "boarding";
+  const local = c.localBy==="catchment" ? !!r.catchment : c.localBy==="names" ? admMatch(r.city||r.district, c.localNames) || (!r.city && admMatch(r.district, c.localNames)) : false;
+  if(local) return "local";
+  if(c.relocate && admMatch(r.center||r.testCity, c.centres)) return "relocate";
+  return null;
+}
+function admAbove(r, c){ return c.cut.type==="score" ? r.final>=c.cut.value : c.cut.type==="catTop" ? (r.catRank!=null && r.catRank<=c.cut.value) : true; }
+function admLocalLabel(c, pool){
+  if(pool==="boarding") return "Boarding";
+  if(pool==="local") return c.localBy==="catchment" ? "In catchment" : `Lives in ${c.localNames[0]||"the city"}`;
+  return c.localBy==="catchment" ? "Outside catchment — would relocate" : `Outside ${c.localNames[0]||"the city"} — would relocate`;
+}
+function admissionPlan(M, campuses){
+  const sd = new Map((studentsCache||[]).map(s=>[s.formB, s]));
+  const cands = M.rows.filter(r=>r.combRank!=null).sort((a,b)=>a.combRank-b.combRank || M.cmp(a,b) || String(a.name).localeCompare(String(b.name)));
+  const activeOf = f=>{ const a = sd.get(f)?.admission; return a && a.campus && (a.status==="offered"||a.status==="accepted") ? a : null; };
+  const taken = new Set((studentsCache||[]).filter(s=>activeOf(s.formB)).map(s=>s.formB));
+  return campuses.map(c=>{
+    const elig = [], below = [];
+    cands.forEach(r=>{ if(!c.cats.includes(r.level)) return; const pool = admPool(r, c); if(!pool) return; (admAbove(r,c) ? elig : below).push({r, pool}); });
+    elig.forEach((x,i)=>{ x.pos = i+1; });
+    const here = (studentsCache||[]).filter(s=>{ const a = activeOf(s.formB); return a && a.campus===c.id; });
+    const accepted = here.filter(s=>s.admission.status==="accepted").length, offered = here.length-accepted;
+    const declined = (studentsCache||[]).filter(s=>(s.admission?.declined||[]).includes(c.id)).length;
+    const catUsed = {}; here.forEach(s=>{ const k = s.category||""; catUsed[k] = (catUsed[k]||0)+1; });
+    let free = c.seats - here.length;
+    const suggest = [], next = [];
+    let lastSug = null, tieAtLast = [];
+    const blocked = x=>taken.has(x.r.formB) || (sd.get(x.r.formB)?.admission?.declined||[]).includes(c.id) || (c.catMax[x.r.level] && (catUsed[x.r.level]||0)>=c.catMax[x.r.level]) || !sd.get(x.r.formB);
+    for(const x of elig){
+      if(blocked(x)) continue;
+      if(free>0){ suggest.push(x); taken.add(x.r.formB); catUsed[x.r.level] = (catUsed[x.r.level]||0)+1; free--; lastSug = x; continue; }
+      if(next.length<5) next.push(x); else break;
+    }
+    if(lastSug && next.length && M.cmp(lastSug.r, next[0].r)===0) tieAtLast = [lastSug, ...next.filter(x=>M.cmp(lastSug.r, x.r)===0)];
+    return {c, elig, below, here, accepted, offered, declined, free: c.seats-here.length, suggest, next, tieAtLast,
+      localN: elig.filter(x=>x.pool==="local").length, relocN: elig.filter(x=>x.pool==="relocate").length};
+  });
+}
+async function setAdmission(formB, status, campusId, note, expect){
+  const sd = (studentsCache||[]).find(s=>s.formB===formB);
+  if(!sd?.id) throw new Error("This student isn't on this round's list — add them first");
+  const ref = doc(db,"students", sd.id);
+  const now = new Date().toISOString(), byName = currentUser.displayName||currentUser.email;
+  let next = null;
+  await runTransaction(db, async tx=>{
+    const snap = await tx.get(ref);
+    if(!snap.exists()) throw new Error("This student is no longer on the round list");
+    const cur = snap.data().admission||{};
+    if(expect && ((cur.campus||"")!==(expect.campus||"") || (cur.status||"")!==(expect.status||""))) { const e = new Error("Someone else just changed this student's admission — the list has been refreshed, please check again"); e.code = "changed"; throw e; }
+    const declined = new Set(cur.declined||[]);
+    if(status==="declined") declined.add(campusId);
+    if(status==="offered" || status==="accepted") declined.delete(campusId);
+    const hist = [...(cur.history||[]), {at:now, by:currentUser.email, byName, campus:campusId, status: status||"withdrawn", note:note||""}].slice(-40);
+    next = {campus: status ? campusId : "", status: status||"", at:now, by:currentUser.email, byName, note:note||"", declined:[...declined], history:hist};
+    tx.update(ref, {admission: next, updatedAt: now});
+  });
+  sd.admission = next; meritMemoClear();
+  const cname = admissionCampuses().find(c=>c.id===campusId)?.name || campusId;
+  auditStudent({kind:"admission", formB, roster: roundSlug(cdGroup), summary: `${cdGroup}: ${status ? (ADM_STATUS[status]||status) : "offer withdrawn"} — ${cname}${note?` (${note})`:""}`});
+  logActivity("admission", `${sd.name||formB} (${cdGroup}): ${status||"withdrawn"} — ${cname}${note?` — ${note}`:""}`, formB);
+}
+function renderDashAdmissions(body){
+  const cfg = meritCfgFor("admission"), M = computeMerit(cdGroup, cfg);
+  const campuses = admissionCampuses();
+  if(!campuses.some(c=>c.id===adCampus)) adCampus = campuses[0]?.id || "";
+  const plan = admissionPlan(M, campuses);
+  const cur = plan.find(p=>p.c.id===adCampus);
+  const sd = new Map((studentsCache||[]).map(s=>[s.formB, s]));
+  const final = meritFinalGet("admission");
+  const snapNow = M.rows.filter(r=>r.combRank!=null).map(r=>({f:r.formB, l:r.level, n:r.name, r:r.combRank, s:r.final}));
+  const drift = final && final!=="loading" ? meritDrift(final.list, snapNow) : [];
+  const catchN = (studentsCache||[]).filter(s=>s.catchment).length;
+  const cname = id=>campuses.find(c=>c.id===id)?.name || id;
+  const statusCell = (x, c)=>{
+    const s = sd.get(x.r.formB), a = s?.admission;
+    if(!s) return `<span class="hint">Not on the round list</span>`;
+    const active = a && a.campus && (a.status==="offered"||a.status==="accepted");
+    const ex = escapeHtml(JSON.stringify({campus:a?.campus||"", status:a?.status||""}));
+    const others = campuses.filter(o=>o.id!==c.id);
+    if(!canManageContests) return active ? `${escapeHtml(ADM_STATUS[a.status])}${a.campus!==c.id?` — ${escapeHtml(cname(a.campus))}`:""}` : (a?.declined||[]).includes(c.id) ? "Declined" : "";
+    if(active && a.campus===c.id) return `<span class="pill ${a.status==="accepted"?"adm-acc":"adm-off"}">${a.status==="accepted"?"✓ Accepted":"Offered"}</span>
+      ${a.status==="offered"?`<button class="btn small" data-adm="accepted|${c.id}|${escapeHtml(x.r.formB)}" data-ex="${ex}">✓ Accepted</button>`:""}<button class="btn small" data-adm="declined|${c.id}|${escapeHtml(x.r.formB)}" data-ex="${ex}">✗ Declined</button>
+      ${others.length?`<select data-adm-switch="${escapeHtml(x.r.formB)}" data-ex="${ex}" style="font-size:12px;"><option value="">↔ Switch to…</option>${others.map(o=>`<option value="${o.id}">${escapeHtml(o.name)}</option>`).join("")}</select>`:""}<button class="btn small ghost" data-adm="|${c.id}|${escapeHtml(x.r.formB)}" data-ex="${ex}" title="Withdraw the offer">Withdraw</button>${a.note?`<div class="hint">${escapeHtml(a.note)}</div>`:""}`;
+    if(active) return `<span class="pill">${a.status==="accepted"?"Accepted":"Offered"}: ${escapeHtml(cname(a.campus))}</span> <button class="btn small" data-adm="offered|${c.id}|${escapeHtml(x.r.formB)}" data-ex="${ex}" data-move="1">Move offer here</button>`;
+    const dec = (a?.declined||[]).includes(c.id);
+    const sug = cur && cur.c.id===c.id && cur.suggest.includes(x);
+    const nx = cur && cur.c.id===c.id ? cur.next.indexOf(x) : -1;
+    return `${dec?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Declined</span> `:""}${sug?`<span class="pill adm-sug">Suggested</span> `:nx>=0?`<span class="pill">Next in line #${nx+1}</span> `:""}<button class="btn small ${sug?"primary":""}" data-adm="offered|${c.id}|${escapeHtml(x.r.formB)}" data-ex="${ex}">${dec?"Offer again":"Offer"}</button>`;
+  };
+  const tableRows = cur ? (adShowBelow ? [...cur.elig, ...cur.below.map(x=>({...x, belowCut:true}))] : cur.elig) : [];
+  const limit = adShowCount[adCampus] || 150;
+  body.innerHTML = `
+    <p class="hint" style="margin:0 0 8px;">Admission merit uses <b>all categories together</b> (the category buttons above don't filter this page). Formula: <b>${escapeHtml(meritCfgText(cfg))}</b> (${meritCfgOwn("admission")?"own formula":"same as Results"}) — change it on the Results tab. For fair open merit across categories, "Percentile within the category" is usually best.</p>
+    ${meritFinalHtml("admission", final, drift)}
+    <div class="cd-card" style="padding:0;"><div class="table-wrap"><table class="data cd-table">
+      <thead><tr><th>Campus</th><th>Seats</th><th>Accepted</th><th>Offered (waiting)</th><th>Free seats</th><th>Eligible above cut-off</th><th>Local</th><th>Would relocate</th><th>Declined</th></tr></thead>
+      <tbody>${plan.map(p=>`<tr class="${p.c.id===adCampus?"adm-cur":""}"><td><a href="#" data-adm-campus="${p.c.id}"><b>${escapeHtml(p.c.name)}</b></a></td><td class="mono">${p.c.seats}</td><td class="mono" style="color:var(--accent);"><b>${p.accepted}</b></td><td class="mono">${p.offered}</td><td class="mono ${p.free<0?"cd-bad":p.free===0?"":"cd-warn"}">${p.free}</td><td class="mono">${p.elig.length}</td><td class="mono">${p.c.kind==="boarding"?"—":p.localN}</td><td class="mono">${p.c.kind==="boarding"?"—":p.relocN}</td><td class="mono">${p.declined}</td></tr>`).join("")}</tbody>
+    </table></div></div>
+    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">
+      ${canManageContests ? `<button class="btn small" id="ad-settings">⚙ Campuses, seats & cut-offs</button><button class="btn small" id="ad-final">🔒 Finalize admission merit</button>` : ""}
+      <button class="btn small" id="ad-xlsx">⬇ Admissions (Excel)</button>
+    </div>
+    <div class="cd-card"><div class="pz-head"><div class="cd-card-title" style="margin:0;">Lahore catchment area — ${catchN} student(s) marked</div>
+      ${canManageContests ? `<div class="pz-cut"><label class="btn small" style="cursor:pointer;">⬆ Upload Form B list<input type="file" id="ad-catch-file" accept=".csv,.xlsx,.xls" style="display:none;" /></label>${catchN?`<button class="btn small ghost" id="ad-catch-clear">Clear all marks</button>`:""}</div>` : ""}</div>
+      <p class="hint" style="margin:4px 0 0;">Excel or CSV with a <b>Form B</b> column (optional <b>Area</b> column). Students on this round's list with those Form B numbers are marked "In catchment" for the Lahore day campus. Uploading again adds to the marks.</p><div id="ad-catch-preview"></div></div>
+    ${cur ? `<div class="cd-tabs" style="margin-top:4px;">${plan.map(p=>`<button class="${p.c.id===adCampus?"active":""}" data-adm-campus="${p.c.id}">${escapeHtml(p.c.name)} <span class="hint">${p.accepted+p.offered}/${p.c.seats}</span></button>`).join("")}</div>
+    <div class="cd-card">
+      <div class="cd-card-title">${escapeHtml(cur.c.name)} — ${cur.c.seats} seats · ${cur.accepted} accepted · ${cur.offered} waiting for reply · <span class="${cur.free<0?"cd-bad":""}">${cur.free} free</span></div>
+      <p class="hint" style="margin:0 0 6px;">Who: ${cur.c.kind==="boarding" ? "open merit, any centre" : `${cur.c.localBy==="catchment" ? "students on the catchment list" : `students living in ${escapeHtml(cur.c.localNames.join(", ")||"—")}`}${cur.c.relocate?` + students who sat at ${escapeHtml(cur.c.centres.join(", ")||"—")} and would relocate`:""}`} · categories ${escapeHtml(cur.c.cats.join(", ")||"none")}${Object.entries(cur.c.catMax).filter(([,v])=>v).length?` (max ${Object.entries(cur.c.catMax).filter(([,v])=>v).map(([k,v])=>`${k} ${v}`).join(", ")})`:""} · cut-off: ${cur.c.cut.type==="score"?`final score ≥ ${cur.c.cut.value}`:cur.c.cut.type==="catTop"?`top ${cur.c.cut.value} of their category`:"none"}${campuses[0].id!==cur.c.id?` · earlier campuses are filled first (${escapeHtml(campuses.slice(0, campuses.findIndex(c=>c.id===cur.c.id)).map(c=>c.name).join(", "))})`:""}.</p>
+      ${cur.free<0 ? `<div class="callout warn">⚠ ${-cur.free} more offer(s) than seats. Withdraw some, or add seats in ⚙ Campuses.</div>` : ""}
+      ${cur.suggest.length ? `<div class="callout" style="margin-bottom:8px; border-color:var(--accent);"><b>Suggested for the ${cur.free} free seat(s), in merit order:</b> ${cur.suggest.map(x=>`${escapeHtml(x.r.name)} (#${x.pos})`).join(", ")}
+        ${canManageContests?`<div style="margin-top:6px;"><button class="btn small primary" id="ad-offer-all">Offer to these ${cur.suggest.length}</button></div>`:""}</div>`
+        : cur.free>0 ? `<div class="callout warn" style="margin-bottom:8px;">${cur.free} seat(s) free but no more eligible students above the cut-off${cur.below.length?` — ${cur.below.length} are below it (lower the cut-off or tick "show below the cut-off")`:""}.</div>` : ""}
+      ${cur.tieAtLast.length ? `<div class="callout warn" style="margin-bottom:8px;">⚖ Tie at the last seat: ${cur.tieAtLast.map(x=>escapeHtml(x.r.name)).join(", ")} have exactly the same merit. Decide who gets it (or add a seat).</div>` : ""}
+      ${cur.next.length ? `<p class="hint" style="margin:0 0 6px;">Next in line if someone declines: ${cur.next.map((x,i)=>`#${i+1} ${escapeHtml(x.r.name)} (${escapeHtml(x.r.level)}, ${x.r.final})`).join(" · ")}</p>` : ""}
+      <label style="display:flex; gap:6px; align-items:center; font-size:13px; margin-bottom:6px;"><input type="checkbox" id="ad-below" ${adShowBelow?"checked":""} /> Show students below the cut-off too (${cur.below.length})</label>
+      ${tableRows.length ? `<div class="table-wrap"><table class="data cd-table"><thead><tr><th>#</th><th>All #</th><th>Name</th><th>Category</th><th>Cat #</th><th>Final</th><th>City / district</th><th>Centre</th><th>Where from</th><th>Admission</th></tr></thead><tbody>
+        ${tableRows.slice(0,limit).map(x=>`<tr class="${x.belowCut?"mt-off":""}"><td class="mono">${x.belowCut?"—":x.pos}</td><td class="mono">${x.r.combRank}${x.r.combRankTied?"=":""}</td><td><a href="#" data-cd-edit="${escapeHtml(x.r.formB)}">${escapeHtml(x.r.name)}</a>${x.r.status==="provisional"?` <span class="cd-warn" title="VSS decision pending">⚑</span>`:""}<div class="hint">${escapeHtml(x.r.fatherName?"s/o "+x.r.fatherName:"")}${x.r.phone?` · ${escapeHtml(x.r.phone)}`:""}</div></td><td>${escapeHtml(x.r.level)}</td><td class="mono">${x.r.catRank}</td><td class="mono"><b>${x.r.final}</b></td><td>${escapeHtml([x.r.city, x.r.district].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(" / "))}</td><td>${escapeHtml(x.r.center||x.r.testCity||"")}</td>
+          <td><span class="pill ${x.pool==="relocate"?"adm-rel":""}">${escapeHtml(admLocalLabel(cur.c, x.pool))}</span>${cur.c.localBy==="catchment"&&canManageContests&&sd.get(x.r.formB)?` <button class="btn small ghost" data-ad-catch="${escapeHtml(x.r.formB)}" title="${x.r.catchment?"Remove the catchment mark":"Mark as in the Lahore catchment"}">${x.r.catchment?"✕ catchment":"+ catchment"}</button>`:""}</td>
+          <td>${statusCell(x, cur.c)}</td></tr>`).join("")}
+      </tbody></table></div>${tableRows.length>limit?`<button class="btn small" id="ad-more" style="margin-top:6px;">Show all ${tableRows.length}</button>`:""}` : `<p class="hint">No eligible students for this campus yet.</p>`}
+    </div>` : ""}
+    <div id="ad-settings-box"></div>`;
+  body.querySelectorAll("[data-adm-campus]").forEach(a=>a.addEventListener("click", e=>{ e.preventDefault(); adCampus = a.dataset.admCampus; renderDashboardBody(); }));
+  document.getElementById("ad-below")?.addEventListener("change", e=>{ adShowBelow = e.target.checked; renderDashboardBody(); });
+  document.getElementById("ad-more")?.addEventListener("click", ()=>{ adShowCount[adCampus] = 1e9; renderDashboardBody(); });
+  document.getElementById("ad-xlsx").addEventListener("click", ()=>exportAdmissionsExcel());
+  document.getElementById("ad-settings")?.addEventListener("click", ()=>openAdmissionSettings());
+  const act = async (formB, status, campusId, ex, opts={})=>{
+    const p = plan.find(x=>x.c.id===campusId);
+    if((status==="offered" || status==="accepted") && p && (ex.campus!==campusId || !["offered","accepted"].includes(ex.status)) && p.free<=0){
+      if(!(await confirmDialog(`${p.c.name} has no free seats (${p.accepted+p.offered} of ${p.c.seats} taken). Offer anyway?`))) return false;
+    }
+    let note = "";
+    if(status==="declined"){ note = await meritAskText("Parent declined", "Reason", false); if(note===null) return false; }
+    else if(!status){ note = await meritAskText("Withdraw the offer", "Reason", true); if(note===null) return false; }
+    else if(opts.move || (ex.campus && ex.campus!==campusId && ["offered","accepted"].includes(ex.status))){ note = await meritAskText(`Switch to ${cname(campusId)}`, "Note (e.g. parent asked to switch)", false); if(note===null) return false; note = `switched from ${cname(ex.campus)}${note?": "+note:""}`; }
+    await setAdmission(formB, status, campusId, note, ex);
+    return true;
+  };
+  const errMsg = err=>{ console.error(err); toast(err.code==="changed" ? err.message : "Couldn't save ("+(err.code||err.message)+")"); if(err.code==="changed") renderDashboardBody(); };
+  body.querySelectorAll("[data-adm]").forEach(b=>b.addEventListener("click", async ()=>{
+    const [status, campusId, formB] = b.dataset.adm.split("|");
+    const ex = JSON.parse(b.dataset.ex||"{}");
+    b.disabled = true;
+    try{ if(await act(formB, status, campusId, ex, {move: b.dataset.move==="1"})){ toast(status ? `${ADM_STATUS[status]} — ${cname(campusId)}` : "Offer withdrawn"); renderDashboardBody(); } else b.disabled = false; }
+    catch(err){ errMsg(err); b.disabled = false; }
+  }));
+  body.querySelectorAll("[data-adm-switch]").forEach(sel=>sel.addEventListener("change", async ()=>{
+    const to = sel.value; if(!to) return;
+    const formB = sel.dataset.admSwitch, ex = JSON.parse(sel.dataset.ex||"{}");
+    sel.disabled = true;
+    try{ if(await act(formB, ex.status==="accepted" ? "accepted" : "offered", to, ex, {move:true})){ toast(`Switched to ${cname(to)}`); renderDashboardBody(); } else { sel.value = ""; sel.disabled = false; } }
+    catch(err){ errMsg(err); sel.disabled = false; }
+  }));
+  document.getElementById("ad-offer-all")?.addEventListener("click", async ()=>{
+    const list = cur.suggest.slice();
+    if(!(await confirmDialog(`Offer ${cur.c.name} to these ${list.length} student(s)?\n\n${list.map(x=>`#${x.pos} ${x.r.name} (${x.r.level}, ${x.r.final})`).join("\n")}`))) return;
+    let ok = 0; const fail = [];
+    for(const x of list){
+      const s = sd.get(x.r.formB);
+      try{ await setAdmission(x.r.formB, "offered", cur.c.id, "", {campus:s?.admission?.campus||"", status:s?.admission?.status||""}); ok++; }
+      catch(err){ console.error(err); fail.push(x.r.name); }
+    }
+    toast(`${ok} offer(s) made${fail.length?` · not done: ${fail.join(", ")}`:""}`);
+    renderDashboardBody();
+  });
+  body.querySelectorAll("[data-ad-catch]").forEach(b=>b.addEventListener("click", async ()=>{
+    const s = sd.get(b.dataset.adCatch); if(!s?.id) return;
+    const on = !s.catchment; b.disabled = true;
+    try{
+      await updateDoc(doc(db,"students",s.id), on ? {catchment:"lahore", catchmentBy:currentUser.email, catchmentAt:new Date().toISOString()} : {catchment:deleteField(), catchmentArea:deleteField()});
+      if(on) s.catchment = "lahore"; else { delete s.catchment; delete s.catchmentArea; }
+      meritMemoClear(); auditStudent({kind:"catchment", formB:s.formB, roster: roundSlug(cdGroup), summary:`${cdGroup}: ${on?"marked as in":"removed from"} the Lahore catchment`});
+      renderDashboardBody();
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); b.disabled = false; }
+  }));
+  document.getElementById("ad-catch-file")?.addEventListener("change", async e=>{
+    const f = e.target.files[0]; if(!f) return; e.target.value = "";
+    try{ previewCatchmentImport(await readTableFile(f)); }catch(err){ console.error(err); toast("Couldn't read that file ("+(err.message||"error")+")"); }
+  });
+  document.getElementById("ad-catch-clear")?.addEventListener("click", async ()=>{
+    const marked = (studentsCache||[]).filter(s=>s.catchment && s.id);
+    if(!(await confirmDialog(`Remove the Lahore catchment mark from all ${marked.length} student(s) of "${cdGroup}"?`, {danger:true}))) return;
+    try{
+      for(let i=0;i<marked.length;i+=400){ const batch = writeBatch(db); marked.slice(i,i+400).forEach(s=>batch.update(doc(db,"students",s.id), {catchment:deleteField(), catchmentArea:deleteField()})); await batch.commit(); }
+      marked.forEach(s=>{ delete s.catchment; delete s.catchmentArea; }); meritMemoClear();
+      logActivity("catchment", `Cleared ${marked.length} Lahore catchment mark(s) — ${cdGroup}`, null); toast("Marks cleared"); renderDashboardBody();
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); }
+  });
+  document.getElementById("ad-final")?.addEventListener("click", async ()=>{
+    if(!(await confirmDialog(`Finalize the admission merit list for "${cdGroup}"? It records all ${snapNow.length} ranked students with their all-categories rank and score, and the formula:\n\n${meritCfgText(cfg)}\n\nOffers are not changed.`))) return;
+    try{ await meritFinalSave("admission", snapNow, cfg, {campuses}); toast("Admission merit finalized"); renderDashboardBody(); }
+    catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); }
+  });
+  wireMeritRowActions(body, []);
+}
+function previewCatchmentImport({header, rows}){
+  const box = document.getElementById("ad-catch-preview"); if(!box) return;
+  const fi = findColIndex(header, ["Form B","FormB","Form-B","B Form","Form B No","Form B Number","CNIC","B-Form"]);
+  const ai = findColIndex(header, ["Area","Catchment Area","Locality","Town","Sector"]);
+  if(fi<0){ box.innerHTML = `<div class="callout warn">No "Form B" column found. Columns in the file: ${escapeHtml(header.join(", "))}</div>`; return; }
+  const sd = new Map((studentsCache||[]).map(s=>[s.formB, s]));
+  const seen = new Set(), match = [], already = [], missing = [], bad = [];
+  rows.forEach((r,i)=>{
+    const f = String(r[fi]??"").replace(/\D/g,""); if(!f) return;
+    if(f.length!==13){ bad.push(`row ${i+2}: ${r[fi]}`); return; }
+    if(seen.has(f)) return; seen.add(f);
+    const s = sd.get(f), area = ai>=0 ? String(r[ai]??"").trim() : "";
+    if(!s){ missing.push(f); return; }
+    (s.catchment ? already : match).push({s, area});
+  });
+  box.innerHTML = `<div class="cd-kpis" style="margin-top:8px;">${cdKpi(match.length, "To mark", "good")}${cdKpi(already.length, "Already marked")}${cdKpi(missing.length, "Not on this round's list", missing.length?"warn":"")}${cdKpi(bad.length, "Not 13 digits", bad.length?"bad":"")}</div>
+    ${missing.length ? `<details><summary style="cursor:pointer;" class="hint">Form B not on the list (${missing.length})</summary><p class="mono" style="font-size:12px;">${missing.slice(0,300).join(", ")}</p></details>` : ""}
+    ${bad.length ? `<details><summary style="cursor:pointer;" class="hint">Not 13 digits (${bad.length})</summary><p class="mono" style="font-size:12px;">${escapeHtml(bad.slice(0,100).join("; "))}</p></details>` : ""}
+    <button class="btn small primary" id="ad-catch-go" ${match.length||already.some(x=>x.area)?"":"disabled"} style="margin-top:6px;">Mark ${match.length} student(s)</button>`;
+  document.getElementById("ad-catch-go").addEventListener("click", async e=>{
+    e.target.disabled = true;
+    const todo = [...match, ...already.filter(x=>x.area && x.area!==x.s.catchmentArea)];
+    try{
+      const now = new Date().toISOString();
+      for(let i=0;i<todo.length;i+=400){ const batch = writeBatch(db); todo.slice(i,i+400).forEach(({s,area})=>batch.update(doc(db,"students",s.id), {catchment:"lahore", catchmentArea: area||s.catchmentArea||"", catchmentBy:currentUser.email, catchmentAt:now})); await batch.commit(); }
+      todo.forEach(({s,area})=>{ s.catchment = "lahore"; s.catchmentArea = area||s.catchmentArea||""; });
+      meritMemoClear();
+      logActivity("catchment", `Marked ${match.length} student(s) as in the Lahore catchment — ${cdGroup}`, null);
+      toast(`${match.length} marked`); renderDashboardBody();
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); e.target.disabled = false; }
+  });
+}
+function openAdmissionSettings(){
+  const box = document.getElementById("ad-settings-box"); if(!box) return;
+  const camps = JSON.parse(JSON.stringify(admissionCampuses()));
+  const offersAt = id=>(studentsCache||[]).filter(s=>s.admission?.campus===id && ["offered","accepted"].includes(s.admission?.status)).length;
+  const levels = levelsInRound(cdGroup);
+  const draw = ()=>{
+    box.innerHTML = `<div class="cd-card" style="border-color:var(--accent);"><div class="cd-card-title">Campuses, seats & cut-offs <span class="hint" style="font-weight:400;">— filled in this order (an earlier campus takes its students first)</span></div>
+      ${camps.map((c,i)=>`<div class="adm-set">
+        <div class="adm-set-row"><input data-cs="${i}|name" value="${escapeHtml(c.name)}" style="flex:1; min-width:200px; font-weight:600;" />
+          <select data-cs="${i}|kind"><option value="boarding" ${c.kind==="boarding"?"selected":""}>Boarding (open merit)</option><option value="day" ${c.kind==="day"?"selected":""}>Day school (local + relocating)</option></select>
+          <label class="mt-lab">Seats<input data-cs="${i}|seats" type="number" min="0" value="${c.seats}" style="width:70px;" /></label>
+          <button class="btn small ghost" data-cs-up="${i}" ${i===0?"disabled":""} title="Fill earlier">↑</button><button class="btn small ghost" data-cs-del="${i}" title="Remove">✕</button></div>
+        <div class="adm-set-row"><span class="hint">Categories & max seats each:</span>${levels.map(l=>`<label class="adm-cat"><input type="checkbox" data-cs-cat="${i}|${escapeHtml(l)}" ${c.cats.includes(l)?"checked":""} /> ${escapeHtml(l)} <input data-cs-max="${i}|${escapeHtml(l)}" type="number" min="0" value="${c.catMax[l]||""}" placeholder="any" style="width:52px;" /></label>`).join("")}</div>
+        <div class="adm-set-row"><span class="hint">Cut-off:</span><select data-cs="${i}|cutType"><option value="none" ${c.cut.type==="none"?"selected":""}>None (seats decide)</option><option value="score" ${c.cut.type==="score"?"selected":""}>Final score at least</option><option value="catTop" ${c.cut.type==="catTop"?"selected":""}>Within the top N of their category</option></select>${c.cut.type!=="none"?`<input data-cs="${i}|cutVal" type="number" min="0" step="any" value="${c.cut.value}" style="width:80px;" />`:""}</div>
+        ${c.kind==="day" ? `<div class="adm-set-row"><span class="hint">Local means:</span><select data-cs="${i}|localBy"><option value="catchment" ${c.localBy==="catchment"?"selected":""}>On the uploaded catchment list</option><option value="names" ${c.localBy==="names"?"selected":""}>Home city/district is…</option><option value="none" ${c.localBy==="none"?"selected":""}>Nobody (all relocate)</option></select>
+          ${c.localBy==="names"?`<input data-cs="${i}|localNames" value="${escapeHtml(c.localNames.join(", "))}" placeholder="e.g. Multan" style="width:160px;" />`:""}
+          <label style="display:flex; gap:4px; align-items:center;"><input type="checkbox" data-cs="${i}|relocate" ${c.relocate?"checked":""} /> also students who sat at</label><input data-cs="${i}|centres" value="${escapeHtml(c.centres.join(", "))}" placeholder="centre names, e.g. Lahore" style="width:180px;" /><span class="hint">(they would relocate)</span></div>` : ""}
+        ${offersAt(c.id)?`<p class="hint" style="margin:2px 0 0;">${offersAt(c.id)} offer(s) at this campus.</p>`:""}
+      </div>`).join("")}
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;"><button class="btn small" id="cs-add">+ Add campus</button><span style="flex:1;"></span><button class="btn small ghost" id="cs-cancel">Cancel</button><button class="btn small primary" id="cs-save">Save campuses</button></div></div>`;
+    const keep = ()=>{
+      box.querySelectorAll("[data-cs]").forEach(el=>{ const [i,k] = el.dataset.cs.split("|"); const c = camps[+i];
+        if(k==="name") c.name = el.value.trim()||"Campus"; else if(k==="kind") c.kind = el.value; else if(k==="seats") c.seats = Math.max(0, parseInt(el.value,10)||0);
+        else if(k==="cutType") c.cut.type = el.value; else if(k==="cutVal") c.cut.value = parseFloat(el.value)||0; else if(k==="localBy") c.localBy = el.value;
+        else if(k==="localNames") c.localNames = el.value.split(",").map(s=>s.trim()).filter(Boolean); else if(k==="centres") c.centres = el.value.split(",").map(s=>s.trim()).filter(Boolean); else if(k==="relocate") c.relocate = el.checked; });
+      box.querySelectorAll("[data-cs-cat]").forEach(el=>{ const [i,l] = el.dataset.csCat.split("|"); const c = camps[+i]; c.cats = c.cats.filter(x=>x!==l); if(el.checked) c.cats.push(l); });
+      box.querySelectorAll("[data-cs-max]").forEach(el=>{ const [i,l] = el.dataset.csMax.split("|"); const v = parseInt(el.value,10); if(v>0) camps[+i].catMax[l] = v; else delete camps[+i].catMax[l]; });
+    };
+    box.querySelectorAll("select[data-cs]").forEach(s=>s.addEventListener("change", ()=>{ keep(); draw(); }));
+    box.querySelectorAll("[data-cs-up]").forEach(b=>b.addEventListener("click", ()=>{ keep(); const i = +b.dataset.csUp; [camps[i-1], camps[i]] = [camps[i], camps[i-1]]; draw(); }));
+    box.querySelectorAll("[data-cs-del]").forEach(b=>b.addEventListener("click", async ()=>{ keep(); const i = +b.dataset.csDel; if(offersAt(camps[i].id)){ toast("This campus has offers — withdraw them first"); return; } camps.splice(i,1); draw(); }));
+    document.getElementById("cs-add").addEventListener("click", ()=>{ keep(); camps.push({id:"c"+Date.now().toString(36), name:"New campus", kind:"day", seats:20, cats:levels.filter(l=>/^PMC/.test(l)), catMax:{}, cut:{type:"none", value:0}, centres:[], localBy:"names", localNames:[], relocate:true}); draw(); });
+    document.getElementById("cs-cancel").addEventListener("click", ()=>{ box.innerHTML = ""; });
+    document.getElementById("cs-save").addEventListener("click", async ()=>{
+      keep();
+      if(!camps.length){ toast("Keep at least one campus"); return; }
+      try{ await saveResultFields({admission: {...(cdSettings?.admission||{}), campuses: camps}}); logActivity("admission_settings", `Saved admission campuses for "${cdGroup}": ${camps.map(c=>`${c.name} ${c.seats}`).join(", ")}`, null); toast("Campuses saved"); box.innerHTML = ""; renderDashboardBody(); }
+      catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); }
+    });
+  };
+  draw();
+  box.scrollIntoView({behavior:"smooth", block:"start"});
+}
+async function exportAdmissionsExcel(){
+  try{
+    const XLSX = await loadSheetJS();
+    const cfg = meritCfgFor("admission"), M = computeMerit(cdGroup, cfg);
+    const campuses = admissionCampuses(), plan = admissionPlan(M, campuses);
+    const sd = new Map((studentsCache||[]).map(s=>[s.formB, s]));
+    const cname = id=>campuses.find(c=>c.id===id)?.name || id;
+    const wb = XLSX.utils.book_new();
+    const used = new Set(["summary","offer history"]);
+    const sheetName = n=>{ let b = String(n).replace(/[\\/?*[\]:]/g,"").slice(0,28)||"Campus", x = b, i = 2; while(used.has(x.toLowerCase())) x = `${b} ${i++}`; used.add(x.toLowerCase()); return x; };
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Campus","Seats","Accepted","Offered (waiting)","Free seats","Eligible above cut-off","Local","Would relocate","Below cut-off","Declined"],
+      ...plan.map(p=>[p.c.name, p.c.seats, p.accepted, p.offered, p.free, p.elig.length, p.c.kind==="boarding"?"":p.localN, p.c.kind==="boarding"?"":p.relocN, p.below.length, p.declined]),
+      [], ["Formula", meritCfgText(cfg)], ["Downloaded", new Date().toLocaleString()]]), "Summary");
+    plan.forEach(p=>{
+      const rows = [...p.elig, ...p.below.map(x=>({...x, below:true}))].map(x=>{ const s = sd.get(x.r.formB), a = s?.admission;
+        const st = a && a.campus===p.c.id && a.status ? ADM_STATUS[a.status] : a && a.campus && ["offered","accepted"].includes(a.status) ? `${a.status==="accepted"?"Accepted":"Offered"} at ${cname(a.campus)}` : (a?.declined||[]).includes(p.c.id) ? "Declined" : p.suggest.includes(x) ? "Suggested" : "";
+        return [x.below?"below cut-off":x.pos, x.r.combRank, x.r.rollNo??"", x.r.name, x.r.fatherName||"", x.r.formB, x.r.level, x.r.catRank, x.r.final, x.r.city||"", x.r.district||"", x.r.center||x.r.testCity||"", admLocalLabel(p.c, x.pool), x.r.catchmentArea||"", x.r.phone||"", st, a?.note||""]; });
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Campus merit #","All-categories rank","Roll no","Name","Father","Form B","Category","Category rank","Final score","City","District","Centre","Where from","Catchment area","Phone","Admission status","Note"], ...rows]), sheetName(p.c.name));
+    });
+    const hist = [];
+    (studentsCache||[]).forEach(s=>(s.admission?.history||[]).forEach(h=>hist.push([h.at, s.name||"", s.formB, s.category||"", cname(h.campus), h.status, h.byName||h.by||"", h.note||""])));
+    hist.sort((a,b)=>String(a[0]).localeCompare(String(b[0])));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["When","Student","Form B","Category","Campus","Status","By","Note"], ...hist]), "Offer history");
+    XLSX.writeFile(wb, `${roundSlug(cdGroup)}_admissions.xlsx`);
+    logActivity("download", `Downloaded admissions — ${cdGroup}`, roundSlug(cdGroup));
+  }catch(err){ console.error(err); toast(err.message||"Couldn't build the file"); }
+}
+
 /* Contest Dashboard (Dec 2026 redesign: "minimal and modern, easy to
    handle"; "complete details: how many are pending for entry of which
    category, how many entered at any centre"). One round at a time; a
@@ -10485,10 +11404,10 @@ function renderContestDashboard(){
   // category with students but no paper yet still shows (calls, desk).
   const levels = levelsInRound(cdGroup);
   if(cdLevel && !levels.includes(cdLevel)) cdLevel = "";
-  if((cdTab==="merit" || cdTab==="items") && !cdLevel) cdLevel = levels[0] || "";
+  if(cdTab==="items" && !cdLevel) cdLevel = levels[0] || "";
   // Stages in contest order: calling students, the registration desk,
   // response entry, results; then questions, the student list and settings.
-  const tabs = [["precontest","Pre-contest"],["registration","Registration Desk"],["overview","Responses"],["merit","Results"],["items","Questions"],["students","Students"],["dispatch","Dispatch"],["settings","Settings"]];
+  const tabs = [["precontest","Pre-contest"],["registration","Registration Desk"],["overview","Responses"],["merit","Results"],["prizes","Prizes"],["admissions","Admissions"],["items","Questions"],["students","Students"],["dispatch","Dispatch"],["settings","Settings"]];
   main.innerHTML = `
     <div class="cd-head">
       <h1>Contest Dashboard</h1>
@@ -10505,7 +11424,7 @@ function renderContestDashboard(){
     ${groups.length===0 ? emptyState("No events yet. Click “+ New event” to start a student list, calls and the registration desk — papers can be built later.") : `
     <div class="cd-filters">
       <select id="cd-group" aria-label="Round">${groups.map(g=>`<option value="${escapeHtml(g)}" ${g===cdGroup?"selected":""}>${escapeHtml(g)}${active.has(g)?"":" (archived)"}${!cdPapers(g).length?" — no papers yet":""}</option>`).join("")}</select>
-      <div class="cd-chips">${cdTab==="merit"||cdTab==="items" ? "" : `<button class="${!cdLevel?"active":""}" data-cd-level="">All</button>`}${levels.map(l=>`<button class="${l===cdLevel?"active":""}" data-cd-level="${escapeHtml(l)}">${escapeHtml(l)}</button>`).join("")}</div>
+      <div class="cd-chips">${cdTab==="items" ? "" : `<button class="${!cdLevel?"active":""}" data-cd-level="">All</button>`}${levels.map(l=>`<button class="${l===cdLevel?"active":""}" data-cd-level="${escapeHtml(l)}">${escapeHtml(l)}</button>`).join("")}</div>
     </div>
     <div class="cd-tabs">${tabs.map(([k,l])=>`<button class="${cdTab===k?"active":""}" data-cd-tab="${k}">${l}</button>`).join("")}</div>
     <div id="cd-body"></div>`}`;
@@ -10667,6 +11586,9 @@ function renderDashboardBody(){
   if(waiting.length && document.getElementById("cd-body")) document.getElementById("cd-body").insertAdjacentHTML("afterbegin", `<div class="callout" style="margin-bottom:8px;">⏳ Still loading ${waiting.join(" and ")} (slow connection). This page updates by itself when it arrives — no need to reload.</div>`);
 }
 function renderDashboardBodyInner(body){
+  meritMemoClear();
+  if(cdTab==="prizes") return renderDashPrizes(body);
+  if(cdTab==="admissions") return renderDashAdmissions(body);
   if(cdTab==="precontest") return renderDashPrecontest(body);
   if(cdTab==="dispatch") return renderDashDispatch(body);
   if(cdTab==="registration") return renderDashRegistration(body);
@@ -10856,94 +11778,6 @@ function renderDashOverview(body){
     ${Object.keys(P.byPerson).length ? `<div class="cd-card"><div class="cd-card-title">Entries by person</div><div class="cd-people">${Object.entries(P.byPerson).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<span class="pill">${escapeHtml(k)} · <b>${n}</b></span>`).join(" ")}</div></div>` : ""}`;
   body.querySelector("[data-goto-students]")?.addEventListener("click", e=>{ e.preventDefault(); cdTab = "students"; renderContestDashboard(); });
 }
-function renderDashMerit(body){
-  if(!cdLevel){ body.innerHTML = emptyState("Pick a category above."); return; }
-  const R = computeCategoryResults(cdGroup, cdLevel, cdSubs, cdSettings);
-  const testCities = Array.from(new Set(R.rows.map(r=>r.testCity).filter(Boolean))).sort();
-  const centers = Array.from(new Set(R.rows.map(r=>r.center).filter(Boolean))).sort();
-  if(cdCityFilter && !testCities.includes(cdCityFilter)) cdCityFilter = "";
-  if(cdCenterFilter && !centers.includes(cdCenterFilter)) cdCenterFilter = "";
-  const filtered = R.rows.filter(r=>(!cdCityFilter || r.testCity===cdCityFilter) && (!cdCenterFilter || r.center===cdCenterFilter) && (!cdVssOnly || r.vssFlag));
-  const shown = cdShowAll ? filtered : filtered.slice(0,100);
-  const fmt = v=>v==null ? "—" : (Math.round(v*100)/100);
-  const st = R.settings;
-  body.innerHTML = `
-    <div class="cd-kpis">
-      ${cdKpi(R.enteredCount, "Results")}${cdKpi(R.rows.filter(r=>r.rank!=null).length, "Ranked", "good")}
-      ${cdKpi(R.rows.length?Math.max(...R.rows.map(r=>r.r3)):"—", `Top Round 3 score / ${R.r3Max}`)}
-      ${cdKpi(R.vssPending, "VSS decisions pending", R.vssPending?"warn":"")}
-    </div>
-    <div style="float:right;"><button class="btn small" id="cd-ceremony">🎤 Ceremony sheet</button></div>
-    <p class="hint" style="margin:0 0 8px;">Final score: <b>${st.basis==="total"?"Round 1 + 2 + 3":st.basis==="weighted"?`Weighted ${st.w1}/${st.w2}/${st.w3}%`:"Round 3 only"}</b> · Ties: <b>${st.tieBreak==="hardest"?"broken by hardest questions solved":"kept"}</b> — change in Settings.</p>
-    ${R.vssPending ? `<div class="callout warn" style="margin-bottom:8px;">⚑ <b>${R.vssPending}</b> student(s) flagged as already in VSS need a decision (Count / Don't count). They are ranked provisionally. <button class="btn small" id="cd-vss-only-btn" style="margin-left:6px;">Show only flagged</button>
-      ${canManageContests ? `<span style="white-space:nowrap; margin-left:6px;">Set all ${R.vssPending} undecided to: <button class="btn small" data-vss-bulk="count">Count</button> <button class="btn small" data-vss-bulk="exclude">Don't count</button></span>` : ""}</div>` : ""}
-    ${R.rows.length ? `<div class="cd-filters" style="margin-bottom:6px;">
-      ${centers.length ? `<select id="cd-center"><option value="">All centres</option>${centers.map(c=>`<option ${c===cdCenterFilter?"selected":""}>${escapeHtml(c)}</option>`).join("")}</select>` : ""}
-      ${testCities.length ? `<select id="cd-city"><option value="">All test cities</option>${testCities.map(c=>`<option ${c===cdCityFilter?"selected":""}>${escapeHtml(c)}</option>`).join("")}</select>` : ""}
-      ${R.vssTotal ? `<label style="display:flex; gap:6px; align-items:center; font-size:13px;"><input type="checkbox" id="cd-vss-only" ${cdVssOnly?"checked":""} /> Only already-in-VSS (${R.vssTotal})</label>` : ""}
-      ${cdCityFilter||cdCenterFilter||cdVssOnly ? `<span class="hint">Showing ${filtered.length} of ${R.rows.length} — ranks are for the whole category.</span>` : ""}
-    </div>` : ""}
-    ${R.rows.length===0 ? emptyState("No results yet for this category.") : `
-    <div class="cd-card" style="padding:0;"><div class="table-wrap"><table class="data cd-table">
-      <thead><tr><th>Rank</th><th>Roll</th><th>Name</th><th>Form B</th><th>School</th><th>Centre</th><th>R1</th><th>R2</th><th title="VSS semester final score (not part of the final score)">VSS final</th><th>R3/${R.r3Max}</th><th>Final</th><th title="Sum of (1 − p) over questions answered correctly">Tie pts</th><th>In VSS</th><th>Scan</th></tr></thead>
-      <tbody>${shown.map(r=>`<tr style="${r.excluded||r.notCounted?"opacity:.55;":""}">
-        <td class="mono">${r.excluded?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Excluded</span>`:r.notCounted?`<span class="pill" style="background:var(--red-soft); color:var(--red);">Not counted</span>`:`<b>${r.rank}</b>${r.tied?" =":""}`}</td>
-        <td class="mono">${r.rollNo??""}</td><td><a href="#" data-cd-edit="${escapeHtml(r.formB)}" title="Edit student details">${escapeHtml(r.name||"—")}</a>${(r.cheats||[]).map(ch=>`<div class="cheat-tag">🚩 Cheating: ${escapeHtml((ch.reasons||[]).join(", "))} — ${escapeHtml(ch.remark||"")} <span class="hint">(${escapeHtml(ch.byName||ch.by||"")})</span>${canManageContests?` <button class="btn small" data-cheat-merit="${escapeHtml(ch.subId)}" data-v="${ch.meritStatus==="excluded"?"eligible":"excluded"}">${ch.meritStatus==="excluded"?"Count again":"Exclude from merit"}</button>`:""}</div>`).join("")}</td><td class="mono">${escapeHtml(r.formB)}</td><td>${escapeHtml(r.school||"")}</td><td>${escapeHtml(r.center||r.testCity||"")}</td>
-        <td class="mono">${fmt(r.r1)}</td><td class="mono">${fmt(r.r2)}</td><td class="mono">${fmt(r.vssFinal)}</td><td class="mono">${r.r3}</td><td class="mono"><b>${fmt(r.final)}</b></td><td class="mono">${fmt(r.hard)}</td>
-        <td>${r.vssFlag && r.vssClasses!=null ? `<div class="hint" style="white-space:nowrap;">${r.vssClasses} VSS class${r.vssClasses===1?"":"es"}</div>` : r.vssFlag ? `<div class="hint">classes not asked</div>` : ""}${r.vssFlag ? (canManageContests ? `<select data-vss-decision="${escapeHtml(r.formB)}" style="font-size:12px; ${r.decision?"":"border-color:var(--gold);"}"><option value="" ${!r.decision?"selected":""}>⚑ Decide…</option><option value="count" ${r.decision==="count"?"selected":""}>Count</option><option value="exclude" ${r.decision==="exclude"?"selected":""}>Don't count</option></select>` : (r.decision==="count"?"Counted":r.decision==="exclude"?"Not counted":"⚑ Pending")) : ""}</td>
-        <td>${(r.scans||[]).map(cid=>{ const p = R.papers.find(x=>x.id===cid); return `<button class="btn small" data-scan-proof="${escapeHtml(cid)}|${escapeHtml(r.formB)}" title="View the scanned sheet">📄${R.papers.length>1&&p?` D${p.day}S${p.slot}`:""}</button>`; }).join(" ")}</td>
-      </tr>`).join("")}</tbody></table></div></div>
-    ${filtered.length>100 && !cdShowAll ? `<button class="btn small" id="cd-show-all" style="margin-top:6px;">Show all ${filtered.length}</button>` : ""}`}
-    <details class="records-details" style="margin-top:12px;"><summary class="section-label" style="cursor:pointer; display:inline-block;">On the list, no result yet (${R.absent.length})</summary>
-      ${R.absent.length===0 ? `<p class="hint">Everyone on the list has a result.</p>` : `<div class="table-wrap"><table class="data cd-table"><thead><tr><th>Name</th><th>Form B</th><th>School</th><th>Centre</th><th>District</th><th>Phone</th></tr></thead><tbody>
-        ${R.absent.slice(0,500).map(s=>`<tr><td>${escapeHtml(s.name||"")}</td><td class="mono">${escapeHtml(s.formB)}</td><td>${escapeHtml(s.school||"")}</td><td>${escapeHtml(s.center||"")}</td><td>${escapeHtml(s.district||s.city||"")}</td><td class="mono">${escapeHtml(s.phone||"")}</td></tr>`).join("")}
-      </tbody></table></div>`}</details>`;
-  document.getElementById("cd-show-all")?.addEventListener("click", ()=>{ cdShowAll = true; renderDashboardBody(); });
-  document.getElementById("cd-ceremony")?.addEventListener("click", ()=>openCeremonySheet(LEVELS.filter(l=>cdPapers(cdGroup, l).length)));
-  document.getElementById("cd-city")?.addEventListener("change", e=>{ cdCityFilter = e.target.value; cdShowAll = false; renderDashboardBody(); });
-  document.getElementById("cd-center")?.addEventListener("change", e=>{ cdCenterFilter = e.target.value; cdShowAll = false; renderDashboardBody(); });
-  document.getElementById("cd-vss-only")?.addEventListener("change", e=>{ cdVssOnly = e.target.checked; cdShowAll = false; renderDashboardBody(); });
-  document.getElementById("cd-vss-only-btn")?.addEventListener("click", ()=>{ cdVssOnly = true; cdShowAll = false; renderDashboardBody(); });
-  body.querySelectorAll("[data-scan-proof]").forEach(b=>b.addEventListener("click", ()=>{ const [cid, f] = b.dataset.scanProof.split("|"); openScanProof(cid, f); }));
-  body.querySelectorAll("[data-cd-edit]").forEach(a=>a.addEventListener("click", e=>{ e.preventDefault(); openRoundStudentEditor(cdGroup, a.dataset.cdEdit); }));
-  body.querySelectorAll("[data-cheat-merit]").forEach(b=>b.addEventListener("click", async ()=>{
-    const id = b.dataset.cheatMerit, v = b.dataset.v;
-    if(v==="excluded" && !(await confirmDialog("Exclude this student's result from the merit list because of cheating? You can count it again later.", {danger:true}))) return;
-    b.disabled = true;
-    try{
-      await updateDoc(doc(db,"examSubmissions",id), {meritStatus:v});
-      const s = (cdSubs||[]).find(x=>(x.id||`${x.contestId}_${x.formB}`)===id); if(s) s.meritStatus = v;
-      logActivity("cheating_decision", `${v==="excluded"?"Excluded":"Counted again"} a result reported for cheating (${id})`, id);
-      toast(v==="excluded" ? "Excluded from the merit list" : "Counted again"); renderDashboardBody();
-    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); b.disabled = false; }
-  }));
-  body.querySelectorAll("[data-vss-decision]").forEach(sel=>sel.addEventListener("change", async ()=>{
-    const formB = sel.dataset.vssDecision, v = sel.value;
-    sel.disabled = true;
-    try{
-      const st2 = (studentsCache||[]).find(x=>x.formB===formB);
-      if(!st2?.id) throw new Error("This student isn't on this round's list");
-      await updateDoc(doc(db,"students",st2.id), v ? {meritDecision:v, meritDecisionBy:currentUser.email, meritDecisionAt:new Date().toISOString()} : {meritDecision:deleteField()});
-      if(st2){ if(v) st2.meritDecision = v; else delete st2.meritDecision; }
-      logActivity("merit_decision", `VSS student ${formB}: ${v==="count"?"counted in merit":v==="exclude"?"not counted in merit":"decision cleared"}`, formB);
-      renderDashboardBody();
-    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); sel.disabled = false; }
-  }));
-  body.querySelectorAll("[data-vss-bulk]").forEach(b=>b.addEventListener("click", async ()=>{
-    const v = b.dataset.vssBulk;
-    const targets = R.rows.filter(r=>r.vssFlag && !r.decision).map(r=>(studentsCache||[]).find(x=>x.formB===r.formB)).filter(s=>s?.id);
-    if(!targets.length) return;
-    if(!(await confirmDialog(`Mark all ${targets.length} undecided already-in-VSS students in ${cdLevel} as "${v==="count"?"Count in merit":"Don't count"}"? You can still change any one of them afterwards.`))) return;
-    try{
-      const now = new Date().toISOString();
-      for(let i=0;i<targets.length;i+=400){ const batch = writeBatch(db); targets.slice(i,i+400).forEach(s=>batch.update(doc(db,"students",s.id), {meritDecision:v, meritDecisionBy:currentUser.email, meritDecisionAt:now})); await batch.commit(); }
-      targets.forEach(s=>{ s.meritDecision = v; });
-      logActivity("merit_decision", `${targets.length} VSS students in ${cdLevel} (${cdGroup}): ${v==="count"?"counted":"not counted"} in merit`, null);
-      toast(`Saved for ${targets.length} students`);
-      renderDashboardBody();
-    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); }
-  }));
-}
 function renderDashItems(body){
   if(!cdLevel){ body.innerHTML = emptyState("Pick a category above."); return; }
   const R = computeCategoryResults(cdGroup, cdLevel, cdSubs, cdSettings);
@@ -10954,48 +11788,15 @@ function renderDashItems(body){
     </tbody></table></div></div>`;
 }
 function renderDashSettings(body){
-  const st = {...DEFAULT_RESULT_SETTINGS, ...(cdSettings||{})};
-  const r3 = cdLevel ? computeCategoryResults(cdGroup, cdLevel, cdSubs, cdSettings).r3Max : "—";
   body.innerHTML = `
-    <div class="cd-card"><div class="cd-card-title">Merit rules — ${escapeHtml(cdGroup)}</div>
-      <div class="cd-filters" style="align-items:flex-end;">
-        <div class="field" style="margin:0;"><label>Final score</label><select id="cds-basis">
-          <option value="r3" ${st.basis==="r3"?"selected":""}>Round 3 only</option>
-          <option value="total" ${st.basis==="total"?"selected":""}>Round 1 + 2 + 3 added</option>
-          <option value="weighted" ${st.basis==="weighted"?"selected":""}>Weighted %</option>
-        </select></div>
-        <div class="field" style="margin:0;" ${st.basis==="weighted"?"":"hidden"}><label>Weights % (R1 / R2 / R3)</label>
-          <div style="display:flex; gap:4px;"><input type="number" id="cds-w1" value="${st.w1??0}" style="width:64px;" /><input type="number" id="cds-w2" value="${st.w2??0}" style="width:64px;" /><input type="number" id="cds-w3" value="${st.w3??0}" style="width:64px;" /></div></div>
-        <div class="field" style="margin:0;" ${st.basis==="weighted"?"":"hidden"}><label>Max marks R1 / R2 <span class="hint">(R3 = ${r3})</span></label>
-          <div style="display:flex; gap:4px;"><input type="number" id="cds-r1max" value="${st.r1Max??""}" placeholder="R1" style="width:70px;" /><input type="number" id="cds-r2max" value="${st.r2Max??""}" placeholder="R2" style="width:70px;" /></div></div>
-        <div class="field" style="margin:0;"><label>Ties</label><select id="cds-tie">
-          <option value="hardest" ${st.tieBreak==="hardest"?"selected":""}>Break by hardest questions solved</option>
-          <option value="none" ${st.tieBreak==="none"?"selected":""}>Keep ties (same rank)</option>
-        </select></div>
-        <button class="btn primary" id="cds-save">Save for everyone</button>
-      </div>
-      <p class="hint" style="margin:8px 0 0;">Tie-break: equal final scores are ordered by "hardness points" (for each question answered correctly, 1 minus its p-value), then by those questions' discrimination. Weighted % turns each round into a percentage of its maximum (leave a maximum blank to use raw marks).</p>
+    <div class="cd-card"><div class="cd-card-title">Ranking formula — ${escapeHtml(cdGroup)}</div>
+      <p style="margin:0;">${escapeHtml(meritCfgText(meritCfgFor("results")))}</p>
+      <p class="hint" style="margin:6px 0 0;">${MERIT_USES_LINE()} Change the formula on the <a href="#" data-goto-tab="merit">Results</a> tab (⚖ Ranking formula). Cash prizes and cut-offs are on the <a href="#" data-goto-tab="prizes">Prizes</a> tab; campuses, seats and offers on <a href="#" data-goto-tab="admissions">Admissions</a>.</p>
     </div>
-    <div class="cd-card" id="cd-prizes"></div>
     ${isAdminUser ? `<div class="cd-card" id="cd-delround"></div>` : ""}
     ${isAdminUser ? `<div class="cd-card"><details class="records-details" id="cd-reset-details"><summary class="section-label" style="cursor:pointer; display:inline-block;">Test run — test logins and reset a round</summary><div id="cd-reset"></div></details></div>` : ""}
     ${isAdminUser ? `<div class="cd-card"><details class="records-details" id="cd-demo-details"><summary class="section-label" style="cursor:pointer; display:inline-block;">Demo / practice setup</summary><div id="cd-demo"></div></details></div>` : ""}`;
-  const read = ()=>({
-    basis: document.getElementById("cds-basis").value,
-    w1: parseFloat(document.getElementById("cds-w1").value)||0, w2: parseFloat(document.getElementById("cds-w2").value)||0, w3: parseFloat(document.getElementById("cds-w3").value)||0,
-    r1Max: parseFloat(document.getElementById("cds-r1max").value)||null, r2Max: parseFloat(document.getElementById("cds-r2max").value)||null,
-    tieBreak: document.getElementById("cds-tie").value,
-  });
-  document.getElementById("cds-basis").addEventListener("change", ()=>{ cdSettings = read(); renderDashSettings(body); });
-  document.getElementById("cds-save").addEventListener("click", async ()=>{
-    cdSettings = read();
-    try{
-      await setDoc(doc(db,"resultSettings",roundSlug(cdGroup)), {...cdSettings, round:cdGroup, updatedAt:new Date().toISOString(), updatedBy:currentUser.email});
-      logActivity("result_settings", `Saved merit settings for "${cdGroup}"`, null);
-      toast("Merit rules saved");
-    }catch(err){ console.error(err); toast("Couldn't save ("+err.code+")"); }
-  });
-  renderPrizeSettings();
+  body.querySelectorAll("[data-goto-tab]").forEach(a=>a.addEventListener("click", e=>{ e.preventDefault(); cdTab = a.dataset.gotoTab; renderContestDashboard(); }));
   if(isAdminUser){ renderDemoSection(); renderResetSection(); renderDeleteRoundSection(); }
 }
 /* Cash prizes (Dec 2026, real request: "customizable cash prize setup per
@@ -11072,7 +11873,8 @@ function prizeAwards(level, R, st){
 function openCeremonySheet(levels){
   const st = {...DEFAULT_RESULT_SETTINGS, ...(cdSettings||{})};
   const ord = n=>n+(["th","st","nd","rd"][((n%100)-20)%10]||["th","st","nd","rd"][n%100]||"th");
-  const cats = levels.map(level=>{ const R = computeCategoryResults(cdGroup, level, cdSubs, cdSettings); return {level, R, awards:prizeAwards(level, R, st)}; }).filter(c=>c.awards.length);
+  const PM = computeMerit(cdGroup, meritCfgFor("prize"));
+  const cats = levels.map(level=>{ const R = meritCategoryView(PM, level, st); return {level, R, awards:prizeAwards(level, R, st)}; }).filter(c=>c.awards.length);
   if(!cats.length){ toast("Set the prizes for at least one category first"); return; }
   const pending = cats.reduce((t,c)=>t+c.R.vssPending, 0);
   const total = cats.reduce((t,c)=>t+c.awards.reduce((s,a)=>s+(a.each||0)*a.winners.length,0),0);
@@ -11082,7 +11884,7 @@ function openCeremonySheet(levels){
       <span class="hint" style="margin-left:12px;">${pending?`⚠ ${pending} already-in-VSS decision(s) still pending — positions may change. `:""}Ties: ${st.prizeTie==="split"?"tied students share":"each tied student gets the prize"}.</span></div>
     <div class="print-page ceremony">
       <h1 style="margin:0;">${escapeHtml(cdGroup)} — Award Ceremony</h1>
-      <p class="hint" style="margin:2px 0 14px;">Results as of ${fmtDate(new Date().toISOString())} · total prize money Rs ${total.toLocaleString()}</p>
+      <p class="hint" style="margin:2px 0 14px;">Results as of ${fmtDate(new Date().toISOString())} · total prize money Rs ${total.toLocaleString()} · ranked by: ${escapeHtml(meritCfgText(PM.cfg))}</p>
       ${cats.map(c=>{ const list = st.prizeOrder==="first_last" ? c.awards : c.awards.slice().reverse(); return `<section class="cs-cat"><h2>${escapeHtml(c.level)}</h2>
         ${list.map(a=>`<div class="cs-row"><div class="cs-pos">${ord(a.rank)}${a.title?`<div class="cs-title">${escapeHtml(a.title)}</div>`:""}</div><div class="cs-who">${a.winners.length ? a.winners.map(w=>`<div class="cs-name">${escapeHtml(w.name||"")}${a.tie?` <span class="cs-tie">(tie)</span>`:""}</div><div class="cs-meta">${escapeHtml([w.fatherName?"s/o "+w.fatherName:"", w.school, w.district||w.city].filter(Boolean).join(" · "))} · score ${w.final}${w.rollNo?` · roll ${w.rollNo}`:""}</div>`).join("") : `<div class="cs-meta">— ${escapeHtml(a.note||"")}</div>`}</div><div class="cs-amt">${a.winners.length ? `Rs ${(a.each||0).toLocaleString()}${a.winners.length>1?` each`:""}` : ""}</div></div>`).join("")}</section>`; }).join("")}
     </div></div>`;
@@ -11459,7 +12261,7 @@ async function deleteRoundData(group, whole){
       try{
         const refs = [...papers.map(c=>doc(db,"contests",c.id)), ...sessIds.map(id=>doc(db,"contestSessions",id)), ...subs.flatMap(id=>[doc(db,"examSubmissions",id), doc(db,"scanProofs",id)]), ...genQs.map(q=>doc(db,"questions",q.id))];
         if(whole){
-          refs.push(...studs.map(id=>doc(db,"students",id)), ...contacts.map(id=>doc(db,"contactList",id)), doc(db,"rollCounters",roster), doc(db,"settings","studentSummary_"+roster), doc(db,"resultSettings",roster));
+          refs.push(...studs.map(id=>doc(db,"students",id)), ...contacts.map(id=>doc(db,"contactList",id)), doc(db,"rollCounters",roster), doc(db,"settings","studentSummary_"+roster), doc(db,"resultSettings",roster), doc(db,"resultSettings",roster+"__final_prize"), doc(db,"resultSettings",roster+"__final_admission"));
           if(ev) refs.push(doc(db,"events",ev.id));
         }
         for(let i=0;i<refs.length;i+=400){ const b = writeBatch(db); refs.slice(i,i+400).forEach(r=>b.delete(r)); await b.commit(); }
@@ -11499,7 +12301,7 @@ function renderResetSection(){
     <div class="cd-card-title" style="margin-top:14px;">2. Reset this round's activity — <span style="color:var(--red);">${escapeHtml(cdGroup)}</span></div>
     <p class="hint" style="margin:0 0 6px;">Pick the test round in the Round picker at the top first. Tick what to wipe; you'll see the counts before anything is deleted.</p>
     <div style="display:grid; gap:4px;">
-      ${[["calls","Calling list — coordinators' calls, attendance, accommodation, guests",true],["desk","Registration desk — checks, remarks, roll numbers given at the desk, VSS classes, photos taken at the desk (the old photo is put back), walk-in students",true],["responses","Responses — entered answers, scanned copies, checks and fixes",true],["decisions","Merit decisions (Count / Don't count)",true],["settings","Merit rules and cash prizes for this round",false],["list","The round's student list itself (students stay in the Students tab)",false]].map(([k,l,on])=>`<label style="display:flex; gap:6px; align-items:flex-start; font-size:13px;"><input type="checkbox" data-rs-part="${k}" ${on?"checked":""} style="margin-top:2px;" /> ${l}</label>`).join("")}
+      ${[["calls","Calling list — coordinators' calls, attendance, accommodation, guests",true],["desk","Registration desk — checks, remarks, roll numbers given at the desk, VSS classes, photos taken at the desk (the old photo is put back), walk-in students",true],["responses","Responses — entered answers, scanned copies, checks and fixes",true],["decisions","Merit decisions (Count / Don't count) and admission offers",true],["settings","Ranking formula, cash prizes, cut-offs, campuses and finalized lists for this round",false],["list","The round's student list itself (students stay in the Students tab)",false]].map(([k,l,on])=>`<label style="display:flex; gap:6px; align-items:flex-start; font-size:13px;"><input type="checkbox" data-rs-part="${k}" ${on?"checked":""} style="margin-top:2px;" /> ${l}</label>`).join("")}
     </div>
     <div style="display:flex; gap:8px; margin-top:8px;"><button class="btn" style="color:var(--red); border-color:var(--red);" id="rs-preview">Check what will be deleted…</button></div>
     <div id="rs-status" class="hint" style="margin-top:6px;"></div>`;
@@ -11588,9 +12390,13 @@ async function previewRoundReset(parts){
       if(!listDeleted) list.filter(s=>s.meritDecision).forEach(s=>{
         const u = plan.updates.find(([r])=>r.id===s.id); const patch = {meritDecision:deleteField(), meritDecisionBy:deleteField(), meritDecisionAt:deleteField()};
         if(u) Object.assign(u[1], patch); else plan.updates.push([doc(db,"students",s.id), patch]); });
-      plan.summary.push(`${n} merit decision(s)`);
+      const offers = list.filter(s=>s.admission).length;
+      if(!listDeleted) list.filter(s=>s.admission).forEach(s=>{
+        const u = plan.updates.find(([r])=>r.id===s.id); const patch = {admission:deleteField()};
+        if(u) Object.assign(u[1], patch); else plan.updates.push([doc(db,"students",s.id), patch]); });
+      plan.summary.push(`${n} merit decision(s), ${offers} admission offer record(s)`);
     }
-    if(parts.includes("settings")){ plan.deletes.push(doc(db,"resultSettings",roster)); plan.summary.push("merit rules and cash prizes"); }
+    if(parts.includes("settings")){ plan.deletes.push(doc(db,"resultSettings",roster), doc(db,"resultSettings",roster+"__final_prize"), doc(db,"resultSettings",roster+"__final_admission")); plan.summary.push("ranking formula, cash prizes, cut-offs, campuses and finalized lists"); }
     if(listDeleted){ list.forEach(s=>plan.deletes.push(doc(db,"students",s.id))); plan.deletes.push(doc(db,"settings","studentSummary_"+roster)); plan.summary.push(`the round's student list (${list.length} student(s))`); }
     status.innerHTML = "";
     const typed = await new Promise(resolve=>{
@@ -11802,8 +12608,8 @@ async function exportResultsExcel(levels){
     levels.forEach(level=>{
       const R = computeCategoryResults(cdGroup, level, cdSubs, cdSettings);
       if(!R.papers.length) return;
-      const merit = [["Rank","Tied","Roll no","Name","Form B","School","City","District","Test center","Test city","Phone","Already in VSS","VSS classes taken","VSS decision","Round 1","Round 2","VSS semester final",`Round 3 (of ${R.r3Max})`,"Final score","Tie-break points","Status","Entered by","Scanned copy"],
-        ...R.rows.map(r=>[r.rank??"", r.tied?"tie":"", r.rollNo??"", r.name, r.formB, r.school, r.city, r.district, r.center||"", r.testCity||"", r.phone, r.vssFlag?"Yes":"", r.vssFlag?(r.vssClasses??""):"", r.vssFlag?(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending"):"", r.r1??"", r.r2??"", r.vssFinal??"", r.r3, r.final, Math.round(r.hard*100)/100, r.excluded?"Excluded":r.notCounted?"Not counted (VSS)":"", r.enteredBy, (r.scans||[]).length?"Yes":""])];
+      const merit = [["Rank","Tied","Roll no","Name","Form B","School","City","District","Test center","Test city","Phone","Already in VSS","VSS classes taken","VSS decision","Round 1","Round 2","VSS semester final",`Round 3 (of ${R.r3Max})`,"Final score","Tie-break points","District rank","School rank","Centre rank","All-categories rank","Missing scores","Status","Entered by","Scanned copy"],
+        ...R.rows.map(r=>[r.rank??"", r.tied?"tie":"", r.rollNo??"", r.name, r.formB, r.school, r.city, r.district, r.center||"", r.testCity||"", r.phone, r.vssFlag?"Yes":"", r.vssFlag?(r.vssClasses??""):"", r.vssFlag?(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending"):"", r.r1??"", r.r2??"", r.vssFinal??"", r.r3, r.final, Math.round(r.hard*100)/100, r.distRank??"", r.schoolRank??"", r.centreRank??"", r.combRank??"", (r.missing||[]).map(k=>MERIT_COMPS.find(c=>c[0]===k)[1]).join(", "), r.excluded?"Excluded":r.notCounted?"Not counted (VSS)":r.status==="provisional"?"Provisional (VSS decision pending)":"", r.enteredBy, (r.scans||[]).length?"Yes":""])];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(merit), `${level} Merit`);
       const items = [["#","Section","Question","Chapter","Difficulty","Attempts","Correct","p-value","Discrimination","Quality"],
         ...R.items.map((it,i)=>[i+1, it.section||"", it.q.titleEn||"", it.q.unit||"", it.q.difficulty||"", it.attempts, it.correct, it.p==null?"":Math.round(it.p*100)/100, it.d==null?"":Math.round(it.d*100)/100, it.p!=null?qualityLabel(it.p,it.d).l:""])];
@@ -11811,6 +12617,7 @@ async function exportResultsExcel(levels){
       const absent = [["Name","Form B","School","City","District","Test center","Test city","Phone"], ...R.absent.map(s=>[s.name||"", s.formB, s.school||"", s.city||"", s.district||"", s.center||"", s.testCity||"", s.phone||""])];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(absent), `${level} No result`);
       sheets++;
+      if(sheets===1) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Round", cdGroup],["Formula", meritCfgText(R.cfg)],["Downloaded", new Date().toLocaleString()]]), "How ranked");
     });
     if(!sheets){ toast("Nothing to export"); return; }
     XLSX.writeFile(wb, `${roundSlug(cdGroup)}_${levels.length===1?levels[0].toLowerCase():"all"}_results.xlsx`);
