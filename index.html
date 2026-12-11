@@ -7931,7 +7931,7 @@ const PROFILE_FIELDS = [
   {k:"parentCnic", l:"Parent CNIC", cols:["Parent CNIC","Father CNIC","Guardian CNIC","Parent ID"]},
   {k:"email", l:"Email", cols:["Email","E-mail"]},
   {k:"ssid", l:"VSS SSID", cols:["VSS SSID","SSID"]},
-  {k:"center", l:"Usual test centre", cols:["Test Center","Test Centre","Test center (city)","Centre","Center","Exam Centre","Exam Center","Venue"]},
+  {k:"center", l:"Default test centre (new rounds)", cols:["Test Center","Test Centre","Test center (city)","Centre","Center","Exam Centre","Exam Center","Venue"]},
   {k:"notes", l:"Notes", cols:["Notes","Remarks","Comment"]},
 ];
 let profilesCache = null;   // Map formB -> profile
@@ -8375,6 +8375,7 @@ async function syncProfileToRounds(rec, p0){
   const now = new Date().toISOString();
   for(const e of todo){
     const patch = {}; keys.forEach(([k])=>{ if(String(e[k]??"")!==rec[k]) patch[k] = rec[k]; });
+    if(patch.center && e.testCity && String(e.testCity)===String(e.center||"")) patch.testCity = patch.center;
     try{
       await updateDoc(doc(db,"students",e.id), {...patch, updatedAt:now, updatedBy:currentUser.email});
       const cRef = doc(db,"contactList",e.id), cSnap = await getDoc(cRef).catch(()=>null);
@@ -9060,6 +9061,20 @@ function waLink(v){
   else if(d.startsWith("0")) d = "92"+d.slice(1);
   else if(d.length===10 && d.startsWith("3")) d = "92"+d;
   return "https://wa.me/"+d;
+}
+// Students whose calling record shows a different centre / test day /
+// category than the round list (the round list is what the contest uses).
+function contactDrift(roster, contacts){
+  const byF = new Map((roster||[]).map(s=>[s.formB, s])), out = [];
+  (contacts||[]).forEach(c=>{
+    const s = byF.get(c.formB); if(!s) return;
+    const diffs = [["center","Centre"],["testDay","Test day"],["category","Category"]]
+      .filter(([k])=>s[k] && String(c[k]??"")!==String(s[k])).map(([k,l])=>({k, l, was:c[k]||"", now:s[k]}));
+    const cc = c.center||c.testCity||"", sc = s.center||s.testCity||"";
+    if(!diffs.some(d=>d.k==="center") && sc && cc!==sc) diffs.unshift({k:"center", l:"Centre", was:cc, now:sc});
+    if(diffs.length) out.push({formB:c.formB, name:s.name||c.name, id:c.id, diffs});
+  });
+  return out;
 }
 function contactFields(s, p){
   p = p || {};
@@ -9926,7 +9941,10 @@ function renderDashPrecontest(body){
   const coordRow = (email, arr)=>{ const k = contactCounts(arr), pct = k.total ? Math.round(k.contacted/k.total*100) : 0;
     return `<tr><td>${escapeHtml(coordName(email))}</td><td class="mono">${k.total}</td><td class="mono">${k.contacted}</td><td><div class="cd-bar"><span style="width:${pct}%"></span></div><span class="hint mono">${pct}%</span></td><td class="mono">${k.confirmed}</td><td class="mono">${k.declined}</td><td class="mono">${k.noResponse}</td><td class="mono ${k.notCalled?"cd-warn":""}">${k.notCalled}</td><td class="mono">${k.calls}</td><td class="mono">${k.callsToday}</td><td class="mono hint">${k.last?fmtDate(k.last):"—"}</td></tr>`; };
   const missingAll = (studentsCache||[]).filter(s=>!new Set([...cdContacts.values()].map(c=>c.formB)).has(s.formB));
+  const drift = contactDrift(studentsCache, [...cdContacts.values()]);
   body.innerHTML = `
+    ${drift.length && canManageContests ? `<div class="callout warn" style="margin:0 0 8px;" id="pc-drift"><b>${drift.length}</b> student(s) have a different centre, test day or category on the calling list than on the round list — coordinators see the old one. The round list is what the contest uses. <button class="btn small" id="pc-drift-fix">Update the calling list now</button>
+      <details style="margin-top:4px;"><summary class="hint" style="cursor:pointer;">Show them</summary><div class="hint">${drift.slice(0,40).map(d=>`${escapeHtml(d.name||d.formB)}: ${d.diffs.map(x=>`${x.l} “${escapeHtml(x.was||"—")}” → “${escapeHtml(x.now||"—")}”`).join(", ")}`).join("<br>")}${drift.length>40?`<br>… and ${drift.length-40} more`:""}</div></details></div>` : ""}
     ${missingAll.length && canManageContests ? `<div class="callout warn" style="margin:0 0 8px;"><b>${missingAll.length}</b> student(s) on the round list are not on the calling list yet (never assigned to a coordinator). Pre-contest managers and coordinators can't see them, so their lists and downloads show fewer students. <button class="btn small" id="pc-add-missing">Add them to the calling list (not assigned)</button> or assign them with 👥 Assign to coordinators.</div>` : ""}
     ${pcBoardHtml(roster, contacts)}
     <p class="hint" style="margin:0 0 8px;">Coming on the day = confirmed, not staying overnight. Pending = called but not confirmed or declined yet. Accommodation and guests count confirmed students only.${K.accAsk?` ${K.accAsk} confirmed student(s) not yet asked about accommodation.`:""} Official message sent: ${K.msgSent}.${unassigned?` <b style="color:var(--gold);">${unassigned} student(s) not assigned to a coordinator.</b>`:""}</p>
@@ -9967,6 +9985,7 @@ function renderDashPrecontest(body){
   document.getElementById("pc-status")?.addEventListener("change", e=>{ pcStatus = e.target.value; pcShow = 150; renderDashPrecontest(body); });
   document.getElementById("pc-coord")?.addEventListener("change", e=>{ pcCoord = e.target.value; pcShow = 150; renderDashPrecontest(body); });
   document.getElementById("pc-day")?.addEventListener("change", e=>{ pcDay = e.target.value; pcShow = 150; renderDashPrecontest(body); });
+  document.getElementById("pc-drift-fix")?.addEventListener("click", ()=>document.getElementById("pc-refresh")?.click());
   document.getElementById("pc-refresh")?.addEventListener("click", async e=>{
     // Re-copy contact details (phone, test day, centre, ...) from the round
     // list + profile; coordinator, calls and statuses are not touched.
@@ -9980,7 +9999,9 @@ function renderDashPrecontest(body){
         ["name","fatherName","phone","whatsapp","city","district","category","center","school","testDay","testCity","inviteGroup","rollNo","r1","r2"].forEach(k=>{ if(String(c[k]??"")!==String(cf[k]??"")) patch[k] = cf[k]; });
         if(Object.keys(patch).length) ups.push([c.id, {...patch, updatedAt:now, updatedBy:currentUser.email}]); });
       for(let i=0;i<ups.length;i+=400){ const b = writeBatch(db); ups.slice(i,i+400).forEach(([id,d])=>b.update(doc(db,"contactList",id), d)); await b.commit(); }
+      ups.forEach(([id,d])=>{ if(cdContacts.get(id)) Object.assign(cdContacts.get(id), d); });
       toast(ups.length ? `Updated ${ups.length} record(s)` : "Already up to date");
+      if(ups.length) renderDashPrecontest(body);
     }catch(err){ console.error(err); toast("Couldn't refresh ("+(err.code||err.message)+")"); }
     btn.disabled = false;
   });
@@ -10473,6 +10494,11 @@ async function openRoundStudentEditor(group, formB){
       if(f.k==="vssFlag"){ if(!!cur.vssFlag!==v) enrPatch.vssFlag = v; return; }
       if(f.num){ if((cur[f.k]??null)!==(v??null)) enrPatch[f.k] = v; return; }
       if(String(cur[f.k]??"")!==String(v??"")) enrPatch[f.k] = v; });
+    // One centre per student (Dec 2026, real report: a student moved from
+    // Lahore to Multan still showed Lahore in some lists). "Test city" is a
+    // second column from the upload file; when it just repeated the old
+    // centre it moves with the centre, so no list keeps the old place.
+    if(enrPatch.center && !("testCity" in enrPatch) && cur.testCity && String(cur.testCity)===String(cur.center||"")){ enrPatch.testCity = enrPatch.center; rec.testCity = enrPatch.center; }
     const yn = v=>v===true?"Yes":v===false?"No":v;
     const changes = Object.keys(enrPatch).filter(k=>k!=="formB").map(k=>`${ROUND_EDIT_FIELDS.find(f=>f.k===k).l.replace(" *","")}: "${yn(k==="vssFlag"?!!cur[k]:cur[k])??""}" → "${yn(enrPatch[k])??""}"`);
     if(!isNew && !changes.length){ toast("No changes"); btn.disabled = false; return; }
@@ -10487,11 +10513,14 @@ async function openRoundStudentEditor(group, formB){
         profilesCache?.set(rec.formB, {...(prof||{}), ...profPatch, formB:rec.formB, name:profPatch.name||prof?.name||rec.name});
         await touchProfilesMeta();
       }
-      const ct = cdContacts.get(studentDocId(roster, rec.formB));
+      // The calling list keeps its own copy: update it even when the calls
+      // weren't loaded on this screen (it used to update only if they were).
+      let ct = cdContacts.get(studentDocId(roster, rec.formB));
+      if(!ct){ const cs = await getDoc(doc(db,"contactList",studentDocId(roster, rec.formB))).catch(()=>null); if(cs?.exists()) ct = {id:cs.id, ...cs.data()}; }
       if(ct){
         const cf = contactFields({...rec, roster, round:group}, profilesCache?.get(rec.formB)); const cPatch = {};
         ["name","fatherName","phone","whatsapp","city","district","category","center","school","testDay","testCity","r1","r2"].forEach(k=>{ if(String(ct[k]??"")!==String(cf[k]??"")) cPatch[k] = cf[k]; });
-        if(Object.keys(cPatch).length) await updateDoc(doc(db,"contactList",ct.id), {...cPatch, updatedAt:now, updatedBy:currentUser.email});
+        if(Object.keys(cPatch).length){ await updateDoc(doc(db,"contactList",ct.id), {...cPatch, updatedAt:now, updatedBy:currentUser.email}); if(cdContacts.get(ct.id)) Object.assign(cdContacts.get(ct.id), cPatch); }
       }
       auditStudent({kind: isNew ? "enrol" : "profile_updated", formB:rec.formB, roster, round:group, summary: isNew ? `Added to "${group}" from the Contest Dashboard` : `"${group}" list: ${changes.join("; ")}`.slice(0,900)});
       if(studentsCacheFor===roster){
