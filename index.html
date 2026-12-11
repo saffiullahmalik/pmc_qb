@@ -11024,7 +11024,7 @@ function meritAskText(title, label, required){
 /* ---------- Results tab: the merit table ---------- */
 let mtSort = {k:"rank", dir:1}, mtF = {district:"", school:"", center:"", status:"", q:"", top:""}, mtRankBy = "cat", mtTrial = null, mtShow = 200, mtFormulaOpen = false;
 const MT_RANKS = [["cat","Category (national)","catRank"],["district","District","distRank"],["school","School","schoolRank"],["centre","Centre","centreRank"],["all","All categories together","combRank"]];
-const MT_STATUS = [["","Everyone with a result"],["ranked","Ranked"],["provisional","Provisional — VSS decision pending"],["missing","Missing a Round 1/2/VSS score"],["excluded","Excluded (cheating / integrity)"],["notcounted","Not counted (VSS)"],["absent","No result (absent)"]];
+const MT_STATUS = [["","Everyone with a result"],["ranked","Ranked"],["provisional","Provisional — VSS decision pending"],["missing","Missing a Round 1/2/VSS score"],["excluded","Excluded (cheating / integrity)"],["notcounted","Not counted (VSS)"],["vss","⚑ Already in VSS (all of them)"],["absent","No result (absent)"]];
 function mtGroupOf(r){ return mtRankBy==="district" ? (r.district||r.city||"") : mtRankBy==="school" ? (r.school||"") : mtRankBy==="centre" ? (r.center||r.testCity||"") : ""; }
 function meritFormulaHtml(cfg, M){
   const levels = M.levels.filter(l=>M.byLevel[l]?.papers.length || (studentsCache||[]).some(s=>s.category===l));
@@ -11081,7 +11081,7 @@ function renderDashMerit(body){
   const q = mtF.q.trim().toLowerCase();
   let list = pool.filter(r=>(!mtF.district || (r.district||r.city)===mtF.district) && (!mtF.school || r.school===mtF.school) && (!mtF.center || (r.center||r.testCity)===mtF.center)
     && (!q || [r.name, r.formB, String(r.rollNo??""), r.school].some(v=>String(v||"").toLowerCase().includes(q))));
-  if(mtF.status && mtF.status!=="absent") list = list.filter(r=>mtF.status==="missing" ? r.missing.length : r.status===mtF.status);
+  if(mtF.status && mtF.status!=="absent") list = list.filter(r=>mtF.status==="missing" ? r.missing.length : mtF.status==="vss" ? r.vssFlag : r.status===mtF.status);
   if(mtF.top && mtF.status!=="absent") list = list.filter(r=>r[rankField]!=null && r[rankField]<=+mtF.top);
   const SORT = {rank:r=>r[rankField], roll:r=>meritNum(r.rollNo), name:r=>r.name, cat:r=>r.level, district:r=>r.district||r.city, school:r=>r.school, centre:r=>r.center||r.testCity,
     r1:r=>r.r1, r2:r=>r.r2, r3:r=>r.status==="absent"?null:r.r3pct, vss:r=>r.vssFinal, final:r=>r.final, tie:r=>r.status==="absent"?null:r.hard,
@@ -12108,7 +12108,7 @@ function renderDashboardBodyInner(body){
   if(cdTab==="settings") return renderDashSettings(body);
 }
 // Students on the selected round's list, editable (managers, any stage).
-let rsQuery = "", rsShow = 150;
+let rsQuery = "", rsShow = 150, rsVssOnly = false;
 /* Papers of a round (Dec 2026, real report: "a lot of confusion assigning
    papers ... I want to give a student the PMC-4 paper and test his response
    sheet but can't get that sheet"). One rule, no exceptions: a student sits
@@ -12170,18 +12170,22 @@ function renderRoundStudentTable(){
   const box = document.getElementById("cd-round-students"); if(!box) return;
   ensureCdStudentsLive(cdGroup);
   const all = (studentsCache||[]).filter(s=>!cdLevel || s.category===cdLevel);
+  // "Already in VSS" students (PMC students who are already VSS students).
+  const nVss = all.filter(s=>s.vssFlag).length;
+  if(!nVss) rsVssOnly = false;
   const qv = rsQuery.trim().toLowerCase(), qd = qv.replace(/\D/g,"");
-  const list = all.filter(s=>!qv || [s.name,s.fatherName,s.school,s.city,s.district,s.center].some(v=>String(v||"").toLowerCase().includes(qv)) || (qd && (String(s.formB).includes(qd) || String(s.rollNo||"")===qd)))
+  const list = all.filter(s=>(!rsVssOnly || s.vssFlag) && (!qv || [s.name,s.fatherName,s.school,s.city,s.district,s.center].some(v=>String(v||"").toLowerCase().includes(qv)) || (qd && (String(s.formB).includes(qd) || String(s.rollNo||"")===qd))))
     .sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name||"").localeCompare(String(b.name||"")));
   const paperOf = s=>{ const ps = roundPaperFor(cdGroup, s); return ps.length ? `<span title="${escapeHtml(ps.map(paperDisplayName).join(", "))}">✓ ${escapeHtml(s.category)}${ps.length>1?` (${ps.length})`:""}</span>` : `<span style="color:var(--red);">⚠ none</span>`; };
-  box.innerHTML = renderRoundPapersHtml(cdGroup) + `<div class="cd-card-title" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">Students on this list${cdLevel?` — ${escapeHtml(cdLevel)}`:""} (${all.length}) <span style="flex:1;"></span><input type="search" id="rs-q" placeholder="Search" value="${escapeHtml(rsQuery)}" />${canManageContests?`<label class="btn small" style="cursor:pointer;" title="Excel or CSV with Form B and any of: Round 1, Round 2, VSS final. Only those scores change.">⬆ Upload scores<input type="file" id="rs-scores-file" accept=".csv,.xlsx,.xls" style="display:none;" /></label>`:""}<button class="btn small" id="rs-add">+ Add student</button></div>
+  box.innerHTML = renderRoundPapersHtml(cdGroup) + `<div class="cd-card-title" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">Students on this list${cdLevel?` — ${escapeHtml(cdLevel)}`:""} (${all.length}) <span style="flex:1;"></span><input type="search" id="rs-q" placeholder="Search" value="${escapeHtml(rsQuery)}" />${nVss?`<label class="btn small" style="cursor:pointer; ${rsVssOnly?"border-color:var(--gold); color:var(--gold);":""}" title="PMC students who are already in VSS"><input type="checkbox" id="rs-vss" ${rsVssOnly?"checked":""} /> ⚑ Already in VSS only (${nVss})</label>`:""}${canManageContests?`<label class="btn small" style="cursor:pointer;" title="Excel or CSV with Form B and any of: Round 1, Round 2, VSS final. Only those scores change.">⬆ Upload scores<input type="file" id="rs-scores-file" accept=".csv,.xlsx,.xls" style="display:none;" /></label>`:""}<button class="btn small" id="rs-add">+ Add student</button></div>
     <div id="rs-scores-preview"></div>
     ${list.length===0 ? `<p class="hint">${all.length?"Nobody matches.":"No students on this round's list yet."}</p>` : `<div class="table-wrap"><table class="data cd-table"><thead><tr><th>Roll</th><th>Form B</th><th>Name</th><th>Father</th><th>Category</th><th>School</th><th>District</th><th>Phone</th><th>Centre</th><th title="Round 1 score">R1</th><th title="Round 2 score">R2</th><th title="VSS semester final score">VSS final</th><th>Paper</th><th></th></tr></thead><tbody>
-      ${list.slice(0,rsShow).map(s=>`<tr data-cd-edit="${escapeHtml(s.formB)}" style="cursor:pointer;" title="Click to edit"><td class="mono">${s.rollNo??""}</td><td class="mono">${escapeHtml(s.formB)}</td><td><b>${escapeHtml(s.name||"")}</b></td><td>${escapeHtml(s.fatherName||"")}</td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.school||"")}</td><td>${escapeHtml(s.district||s.city||"")}</td><td class="mono">${escapeHtml(s.phone||"")}</td><td>${escapeHtml(s.center||"")}</td><td class="mono">${fmtScore(s.round1Score)}</td><td class="mono">${fmtScore(s.round2Score)}</td><td class="mono">${fmtScore(s.vssFinalScore)}</td><td>${paperOf(s)}</td><td>${canManageContests?`<button class="btn small" data-rs-sheet="${escapeHtml(s.formB)}" title="Print this student's QR response sheet">🖨</button>`:""}</td></tr>`).join("")}
+      ${list.slice(0,rsShow).map(s=>`<tr data-cd-edit="${escapeHtml(s.formB)}" style="cursor:pointer;" title="Click to edit"><td class="mono">${s.rollNo??""}</td><td class="mono">${escapeHtml(s.formB)}</td><td><b>${escapeHtml(s.name||"")}</b>${s.vssFlag?` <span class="pill" style="background:var(--gold-soft); color:var(--gold);" title="Already in VSS${s.registration?.vssClasses!=null?` — said ${s.registration.vssClasses} classes at the desk`:""}">⚑ VSS${s.registration?.vssClasses!=null?` · ${s.registration.vssClasses} cl.`:""}</span>`:""}</td><td>${escapeHtml(s.fatherName||"")}</td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.school||"")}</td><td>${escapeHtml(s.district||s.city||"")}</td><td class="mono">${escapeHtml(s.phone||"")}</td><td>${escapeHtml(s.center||"")}</td><td class="mono">${fmtScore(s.round1Score)}</td><td class="mono">${fmtScore(s.round2Score)}</td><td class="mono">${fmtScore(s.vssFinalScore)}</td><td>${paperOf(s)}</td><td>${canManageContests?`<button class="btn small" data-rs-sheet="${escapeHtml(s.formB)}" title="Print this student's QR response sheet">🖨</button>`:""}</td></tr>`).join("")}
     </tbody></table></div>${list.length>rsShow?`<button class="btn small" id="rs-more" style="margin-top:6px;">Show more (${list.length-rsShow})</button>`:""}`}`;
   const q = document.getElementById("rs-q");
   q.addEventListener("input", ()=>{ rsQuery = q.value; rsShow = 150; renderRoundStudentTable(); const q2 = document.getElementById("rs-q"); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); });
   document.getElementById("rs-add").addEventListener("click", ()=>openRoundStudentEditor(cdGroup, null));
+  document.getElementById("rs-vss")?.addEventListener("change", e=>{ rsVssOnly = e.target.checked; rsShow = 150; renderRoundStudentTable(); });
   document.getElementById("rs-scores-file")?.addEventListener("change", async e=>{
     const f = e.target.files[0]; if(!f) return; e.target.value = "";
     try{ previewScoresImport(await readTableFile(f)); }catch(err){ console.error(err); toast("Couldn't read that file ("+(err.message||"error")+")"); }
