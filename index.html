@@ -209,6 +209,11 @@
   .ct-msg{ border:1px solid var(--border); border-radius:10px; padding:8px 10px; margin:0 0 10px; display:flex; flex-direction:column; gap:4px; }
   .ct-notify, .co-notify-banner{ background:var(--gold-soft); color:var(--text); border:1px solid var(--gold); border-radius:10px; padding:8px 10px; margin:0 0 10px; font-size:13px; }
   .co-notify{ margin-top:4px; font-size:12px; color:var(--gold); font-weight:600; }
+  .cdl .cdl-sec{ border-top:1px solid var(--border); padding:10px 0; }
+  .cdl .cdl-title{ font-weight:600; margin-bottom:6px; }
+  .cdl .cdl-group{ margin:4px 0 8px; } .cdl .cdl-gh{ font-size:12.5px; margin-bottom:3px; }
+  .cdl .cdl-opts{ display:flex; flex-wrap:wrap; gap:4px 14px; font-size:13px; } .cdl .cdl-opts label{ display:flex; gap:5px; align-items:center; }
+  .cdl .cdl-presets{ display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
   .co-scores{ font-size:12px; color:var(--text); margin-top:2px; }
   .ct-scores{ font-size:12.5px; margin-top:4px; }
   .co-star{ background:var(--gold-soft); color:var(--gold); font-weight:600; }
@@ -9381,7 +9386,14 @@ function coHighlightTableHtml(list){
     </tbody><tfoot><tr><td><b>Total</b></td>${cats.map(c=>`<td class="mono"><b>${hl.filter(x=>(x.category||"—")===c).length}</b></td>`).join("")}<td class="mono"><b>${hl.length}</b></td></tr></tfoot></table></div></div>`;
 }
 let coScope = (()=>{ try{ return localStorage.getItem("pmcqb-co-scope")||""; }catch(e){ return ""; } })();
-let coAllUnsub = null, coAllMap = new Map(), coAllFor = "", coAllReady = false;
+let coAllUnsub = null, coAllMap = new Map(), coAllFor = "", coAllReady = false, coMissing = [], coStudLoading = false;
+// Give a not-yet-listed student a calling record (not assigned).
+async function coMaterialize(list){
+  const now = new Date().toISOString(), recs = list.map(v=>{ const {_virtual, ...r} = v; return {...r, accommodation:"", createdAt:now, updatedAt:now, updatedBy:currentUser.email}; });
+  for(let i=0;i<recs.length;i+=400){ const b = writeBatch(db); recs.slice(i,i+400).forEach(r=>{ const {id, ...d} = r; b.set(doc(db,"contactList",id), d, {merge:true}); }); await b.commit(); }
+  recs.forEach(r=>coAllMap.set(r.id, {...r, history:[]}));
+  logActivity("contacts_added", `Added ${recs.length} student(s) of "${coRound}" to the calling list (not assigned)`, roundSlug(coRound));
+}
 let isPrecontestManagerUser = false;
 function coSeesAll(){ return isPrecontestManagerUser || canManageContests; }
 function stopCoSubs(){ if(coUnsub){ coUnsub(); coUnsub = null; } coReady = false; if(coAllUnsub){ coAllUnsub(); coAllUnsub = null; } coAllFor = ""; coAllReady = false; }
@@ -9450,6 +9462,17 @@ function renderCoord(){
     }
     if(!coAllReady){ main.innerHTML = `<div class="pagehead"><h1>Calls &amp; Attendance</h1></div>${loadingState("Loading every student of the round…")}`; return; }
     map = coAllMap; scoped = [...coAllMap.values()];
+    if(!canManageContests && !studentSummaries[roster]) loadStudentSummary(roster).then(()=>{ if(currentTab==="coord") renderCoord(); });
+    // Students on the round list with no calling record yet (never assigned).
+    // Managers can read the round list, so they are shown and downloaded too.
+    coMissing = [];
+    if(canManageContests){
+      const rs = roundSlug(coRound);
+      if(studentsCacheFor!==rs){ if(!coStudLoading){ coStudLoading = true; loadStudents(coRound).catch(()=>{}).finally(()=>{ coStudLoading = false; if(currentTab==="coord") renderCoord(); }); } }
+      else { const have = new Set(scoped.map(c=>c.formB));
+        coMissing = (studentsCache||[]).filter(s=>!have.has(s.formB)).map(s=>({...contactFields({...s, roster:rs, round:coRound}), id:studentDocId(rs, s.formB), coordinatorEmail:"", coordinatorName:"", status:"", guests:0, callCount:0, _virtual:true}));
+        scoped = scoped.concat(coMissing); }
+    }
   }
   const coordName = e=>coordNameOf(e, scoped);
   const coords = Array.from(new Set(scoped.map(c=>c.coordinatorEmail||""))).sort((a,b)=>coordName(a).localeCompare(coordName(b)));
@@ -9492,7 +9515,8 @@ function renderCoord(){
       <div class="cd-filters" style="margin-bottom:6px;"><select id="co-coord"><option value="">All coordinators (${scoped.length})</option>${coords.map(e=>`<option value="${e?escapeHtml(e):"__none__"}" ${(coCoord===(e||"__none__"))?"selected":""}>${escapeHtml(coordName(e))} (${scoped.filter(c=>(c.coordinatorEmail||"")===e).length})</option>`).join("")}</select></div>` : ""}
     ${scope==="all" ? "" : `<div class="cd-kpis co-kpis">${cdKpi(K.total, scope==="all"?"Students":"Assigned")}${cdKpi(K.notCalled,"Not called yet",K.notCalled?"warn":"")}${cdKpi(K.msgSent,"Official message sent")}${cdKpi(K.confirmed,"Confirmed","good")}${cdKpi(K.declined,"Not coming",K.declined?"bad":"")}${cdKpi(K.noResponse,"No response",K.noResponse?"warn":"")}${cdKpi(K.acc1+" / "+K.acc2,"Stay 1 day / 2 days")}${cdKpi(K.guests,"Guests")}</div>`}
     ${scope==="all" ? `${pcBoardHtml(null, pool)}
-      <div style="margin:0 0 8px;"><button class="btn small primary" id="co-xlsx" title="Summary by centre and district, confirmed students, the hotel list and everyone">⬇ Download list (Excel)</button> <button class="btn small" id="co-hotel" title="Confirmed students staying 1 or 2 nights, with their guests — to send to the hotel">🏨 Hotel list</button> <span class="hint">${coCenter||coCoord ? "Downloads what is shown (your filters)." : "Downloads every student of the round."}</span></div>
+      ${coMissing.length ? `<div class="callout warn" style="margin:0 0 8px;"><b>${coMissing.length}</b> student(s) on the round list are not on the calling list yet (never assigned to a coordinator). They are counted and downloaded here as "Not assigned", but pre-contest managers and coordinators can't see them until they are added. <button class="btn small" id="co-add-missing">Add them to the calling list</button></div>` : ""}
+      <div style="margin:0 0 8px;"><button class="btn small primary" id="co-xlsx" title="Pick centres, categories, days and the columns you need">⬇ Download a list…</button> <button class="btn small" id="co-hotel" title="Confirmed students staying 1 or 2 nights, with their guests — to send to the hotel">🏨 Hotel list</button> <span class="hint">${scoped.length} student(s) in this round.</span>${(()=>{ const t = +studentSummaries[roundSlug(coRound)]?.total||0; return !canManageContests && t>scoped.length ? ` <span class="cd-warn">The round list has ${t} — ${t-scoped.length} are not on the calling list yet; ask the admin to add or assign them (Contest Dashboard → Pre-contest).</span>` : ""; })()}</div>
       <details class="records-details co-dash" ${window.innerWidth>900?"open":""}><summary class="section-label" style="cursor:pointer; display:inline-block;">Dashboard — coordinators, days and centres</summary>
       <p class="hint" style="margin:4px 0 8px;">Expected on the day: <b>${K.confirmed} students + ${K.guests} guests = ${K.confirmed+K.guests}</b>${K.guestExceptions?` · ${K.guestExceptions} student(s) with more than one guest (exception)`:""}.</p>
       ${pcCoordTableHtml(pool, coordName)}${pcDayCentreTableHtml(pool)}</details>` : ""}
@@ -9501,7 +9525,7 @@ function renderCoord(){
     ${published ? `<div class="callout co-hl-banner">⭐ <b>${hlAll.length}</b> student${hlAll.length===1?"":"s"} ${scope==="mine"?"of yours ":""}${coCenter?`at <b>${escapeHtml(coCenter)}</b> `:""}${coCat?`in ${escapeHtml(coCat)} `:""}${hlAll.length===1?"is":"are"} highlighted by the admin (top of their category)${hlCatText?` — ${hlCatText}`:""}. Contact them about the interview and next steps.${hlAll.length && coFilter!=="star"?` <a href="#" id="co-see-star">See them</a>`:""}</div>`
       : `<p class="hint" style="margin:0 0 6px;">Round 3 scores show here once the admin publishes the results. Until then you see Round 1 and Round 2.</p>`}
     ${scope==="all" && published ? coHighlightTableHtml(poolC) : ""}
-    <div class="cd-chips co-chips co-view">${scope==="mine" ? `<button class="btn small" id="co-xlsx-mine" title="Excel with scores, contact details and call status of the students shown">⬇ Download (${list.length})</button>` : ""}<button class="${coView!=="table"?"active":""}" data-co-view="cards">🗂 Cards</button><button class="${coView==="table"?"active":""}" data-co-view="table">📊 Scores table</button>
+    <div class="cd-chips co-chips co-view">${scope==="mine" ? `<button class="btn small" id="co-xlsx-mine" title="Pick centres, categories and the columns you need">⬇ Download a list…</button>` : ""}<button class="${coView!=="table"?"active":""}" data-co-view="cards">🗂 Cards</button><button class="${coView==="table"?"active":""}" data-co-view="table">📊 Scores table</button>
       ${coView==="table" ? `<select id="co-sort" title="Sort by">${[["r2","Round 2"],["r1","Round 1"],["r3","Round 3"],...(published?[["rank","Category rank"]]:[]),["name","Name"],["district","District"],["centre","Centre / day"],["cat","Category"],["status","Attendance"]].map(([k,l])=>`<option value="${k}" ${coSort.k===k?"selected":""}>Sort: ${l}</option>`).join("")}</select><button class="btn small" id="co-sort-dir" title="Ascending / descending">${coSort.dir>0?"▲ Low → high":"▼ High → low"}</button>` : ""}</div>
     <input type="search" id="co-q" placeholder="Search name, phone, city, district" value="${escapeHtml(coQuery)}" class="co-search" />
     ${days.length>1 ? `<div class="cd-chips co-chips"><button class="${!coDay?"active":""}" data-co-day="">All days</button>${days.map(d=>`<button class="${coDay===d?"active":""}" data-co-day="${escapeHtml(d)}">📅 ${escapeHtml(d)} (${pool.filter(c=>c.testDay===d).length})</button>`).join("")}</div>` : ""}
@@ -9524,8 +9548,13 @@ function renderCoord(){
   main.querySelectorAll("[data-co-scope]").forEach(b=>b.addEventListener("click", ()=>{ coScope = b.dataset.coScope; try{ localStorage.setItem("pmcqb-co-scope", coScope); }catch(_){} renderCoord(); }));
   document.getElementById("co-coord")?.addEventListener("change", e=>{ coCoord = e.target.value; renderCoord(); });
   document.getElementById("co-hotel")?.addEventListener("click", ()=>exportHotelList(pool, coRound, coCenter||"").catch(err=>{ console.error(err); toast("Couldn't build the file ("+(err.message||err)+")"); }));
-  document.getElementById("co-xlsx")?.addEventListener("click", ()=>exportCallsWorkbook(pool, coRound, [coCenter, coCoord ? coordName(coCoord==="__none__"?"":coCoord) : ""].filter(Boolean).join(" · ") || "Everyone").catch(err=>{ console.error(err); toast("Couldn't build the file ("+(err.message||err)+")"); }));
-  document.getElementById("co-xlsx-mine")?.addEventListener("click", ()=>exportCallsWorkbook(coView==="table" ? listShown : list, coRound, ["My students", coCenter, coCat, coDay, FILTERS.find(f=>f[0]===coFilter)?.[1]].filter(Boolean).join(" · "), coView==="table").catch(err=>{ console.error(err); toast("Couldn't build the file ("+(err.message||err)+")"); }));
+  // Managers read the round list, so their downloads carry the latest R1 / R2 even before a refresh.
+  const withScores = list=>{ if(!canManageContests || studentsCacheFor!==roundSlug(coRound)) return list; const sd = new Map((studentsCache||[]).map(s=>[s.formB, s])); return list.map(c=>{ const s = sd.get(c.formB); return s ? {...c, r1: scoreOrNull(s.round1Score), r2: scoreOrNull(s.round2Score)} : c; }); };
+  document.getElementById("co-xlsx")?.addEventListener("click", ()=>openCallsDownload(withScores(scoped), coRound, {centre:coCenter, category:coCat, day:coDay, coord: coCoord ? (coCoord==="__none__"?"":coCoord) : null, showCoord:true, full:()=>exportCallsWorkbook(scoped, coRound, "Everyone")}));
+  document.getElementById("co-add-missing")?.addEventListener("click", async e=>{ e.target.disabled = true;
+    try{ const n = coMissing.length; await coMaterialize(coMissing); toast(`${n} student(s) added to the calling list (not assigned)`); renderCoord(); }
+    catch(err){ console.error(err); toast("Couldn't add ("+(err.code||err.message)+")"); e.target.disabled = false; } });
+  document.getElementById("co-xlsx-mine")?.addEventListener("click", ()=>openCallsDownload(mine, coRound, {centre:coCenter, category:coCat, day:coDay}));
   document.getElementById("co-see-notify")?.addEventListener("click", e=>{ e.preventDefault(); coScope = "mine"; coFilter = "notify"; coDay = ""; renderCoord(); });
   const q = document.getElementById("co-q");
   q?.addEventListener("input", ()=>{ coQuery = q.value; renderCoord(); const q2 = document.getElementById("co-q"); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); });
@@ -9541,6 +9570,8 @@ function renderCoord(){
   main.querySelectorAll("[data-co-call]").forEach(a=>a.addEventListener("click", e=>e.stopPropagation()));
   main.querySelectorAll("[data-co-open]").forEach(el=>el.addEventListener("click", ()=>{
     const id = el.dataset.coOpen, m = map;
+    const v = coMissing.find(x=>x.id===id);
+    if(v){ coMaterialize([v]).then(()=>{ coDraw = openContactPanel(()=>coAllMap.get(id), ()=>{ if(!ctOpen){ coDraw = null; renderCoord(); } }); }).catch(err=>toast("Couldn't open ("+(err.code||err.message)+")")); return; }
     coDraw = openContactPanel(()=>m.get(id), ()=>{ if(!ctOpen){ coDraw = null; renderCoord(); } });
   }));
 }
@@ -9702,7 +9733,9 @@ function renderDashPrecontest(body){
   const unRows = unList.slice(0,pcShow).map(s=>`<tr data-pc-new="${escapeHtml(s.formB)}" style="cursor:pointer;"><td><b>${escapeHtml(s.name||s.formB)}</b></td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.testDay||"")}</td><td>${escapeHtml(s.center||s.testCity||"")}</td><td>${escapeHtml(s.district||s.city||"")}</td><td class="mono">${escapeHtml(s.phone||"")}</td><td>Not assigned</td><td><span class="pill">Not on the calling list</span></td><td></td><td></td><td class="mono">0</td><td class="hint">Click to update</td></tr>`).join("");
   const coordRow = (email, arr)=>{ const k = contactCounts(arr), pct = k.total ? Math.round(k.contacted/k.total*100) : 0;
     return `<tr><td>${escapeHtml(coordName(email))}</td><td class="mono">${k.total}</td><td class="mono">${k.contacted}</td><td><div class="cd-bar"><span style="width:${pct}%"></span></div><span class="hint mono">${pct}%</span></td><td class="mono">${k.confirmed}</td><td class="mono">${k.declined}</td><td class="mono">${k.noResponse}</td><td class="mono ${k.notCalled?"cd-warn":""}">${k.notCalled}</td><td class="mono">${k.calls}</td><td class="mono">${k.callsToday}</td><td class="mono hint">${k.last?fmtDate(k.last):"—"}</td></tr>`; };
+  const missingAll = (studentsCache||[]).filter(s=>!new Set([...cdContacts.values()].map(c=>c.formB)).has(s.formB));
   body.innerHTML = `
+    ${missingAll.length && canManageContests ? `<div class="callout warn" style="margin:0 0 8px;"><b>${missingAll.length}</b> student(s) on the round list are not on the calling list yet (never assigned to a coordinator). Pre-contest managers and coordinators can't see them, so their lists and downloads show fewer students. <button class="btn small" id="pc-add-missing">Add them to the calling list (not assigned)</button> or assign them with 👥 Assign to coordinators.</div>` : ""}
     ${pcBoardHtml(roster, contacts)}
     <p class="hint" style="margin:0 0 8px;">Coming on the day = confirmed, not staying overnight. Pending = called but not confirmed or declined yet. Accommodation and guests count confirmed students only.${K.accAsk?` ${K.accAsk} confirmed student(s) not yet asked about accommodation.`:""} Official message sent: ${K.msgSent}.${unassigned?` <b style="color:var(--gold);">${unassigned} student(s) not assigned to a coordinator.</b>`:""}</p>
       <button class="btn small primary" id="pc-assign">👥 Assign to coordinators…</button>
@@ -9760,6 +9793,15 @@ function renderDashPrecontest(body){
     btn.disabled = false;
   });
   document.getElementById("pc-more")?.addEventListener("click", ()=>{ pcShow += 300; renderDashPrecontest(body); });
+  document.getElementById("pc-add-missing")?.addEventListener("click", async e=>{ e.target.disabled = true;
+    try{
+      const profiles = await loadProfiles().catch(()=>new Map()), rs = roundSlug(cdGroup), now = new Date().toISOString();
+      const recs = missingAll.map(s=>[studentDocId(rs, s.formB), {...contactFields({...s, roster:rs, round:cdGroup}, profiles.get(s.formB)), coordinatorEmail:"", coordinatorName:"", status:"", guests:0, accommodation:"", callCount:0, createdAt:now, updatedAt:now, updatedBy:currentUser.email}]);
+      for(let i=0;i<recs.length;i+=400){ const b = writeBatch(db); recs.slice(i,i+400).forEach(([id,d])=>b.set(doc(db,"contactList",id), d, {merge:true})); await b.commit(); }
+      recs.forEach(([id,d])=>{ if(!cdContacts.get(id)) cdContacts.set(id, {id, ...d, history:[]}); });
+      logActivity("contacts_added", `Added ${recs.length} student(s) of "${cdGroup}" to the calling list (not assigned)`, rs);
+      toast(`${recs.length} student(s) added to the calling list (not assigned)`); renderDashboardBody();
+    }catch(err){ console.error(err); toast("Couldn't add ("+(err.code||err.message)+")"); e.target.disabled = false; } });
   body.querySelectorAll("[data-pc-open]").forEach(tr=>tr.addEventListener("click", ()=>{
     const id = tr.dataset.pcOpen;
     pcDraw = openContactPanel(()=>cdContacts.get(id), ()=>{ if(!ctOpen){ pcDraw = null; renderDashboardBody(); } });
@@ -10318,6 +10360,100 @@ async function exportHotelList(contacts, round, label){
 // Pre-contest manager's download (and anyone on the Everyone view): the whole
 // list on screen -- summary by centre and district, confirmed students, the
 // hotel list and everyone.
+// Targeted download (Dec 2026): pick centres, categories, days, coordinators,
+// attendance and the columns you need; one clean sheet (or one per centre /
+// category). Used by coordinators (their own students) and pre-contest
+// managers / admins / contest managers (everyone).
+const CDL_COLS = [
+  ["basic","Student",[["name","Name",c=>c.name||""],["formB","Form B",c=>c.formB||""],["category","Category",c=>c.category||""],["district","District",c=>c.district||c.city||""],["centre","Test centre",c=>c.center||c.testCity||""]]],
+  ["more","More details",[["rollNo","Roll no",c=>c.rollNo??""],["father","Father name",c=>c.fatherName||""],["day","Test day",c=>c.testDay||""],["city","City",c=>c.city||""],["school","School",c=>c.school||""]]],
+  ["scores","Scores",[["r1","Round 1",c=>c.r1??""],["r2","Round 2",c=>c.r2??""],["r3","Round 3",c=>!c.result ? "pending" : c.result.absent ? "absent" : (c.result.r3??"")],["rank","Category rank",c=>c.result?.catRank!=null ? `${c.result.catRank}${c.result.tied?"=":""}` : ""],["hl","Highlighted",c=>c.result?.highlight ? "⭐ Yes" : ""]]],
+  ["contact","Phone numbers",[["phone","Phone",c=>c.phone||""],["wa","WhatsApp",c=>c.whatsapp||""],["alt","Other numbers",c=>(c.altPhones||[]).map(a=>`${a.label||""} ${a.number}`.trim()).join("; ")]]],
+  ["att","Confirmation & stay",[["status","Attendance",c=>c.status?attLabel(c.status):(wasContacted(c)?"Called, no answer yet":"Not contacted")],["accom","Accommodation",c=>accomText(c)],["guests","Guests",c=>c.status==="confirmed"?guestsOf(c):""],["comment","Comment",c=>c.reason||""]]],
+  ["calls","Calls",[["coord","Coordinator",c=>c.coordinatorEmail ? (c.coordinatorName||coordNameOf(c.coordinatorEmail)) : "Not assigned"],["calls","Calls",c=>c.callCount||0],["last","Last call",c=>c.lastContactAt ? String(c.lastContactAt).slice(0,16).replace("T"," ") : ""],["msg","Official message sent",c=>c.officialSentAt?"Yes":""]]],
+];
+const CDL_PRESETS = [
+  ["score","Score list",["name","formB","category","district","centre","r1","r2","r3","rank","hl"]],
+  ["contact","Contact list",["name","formB","category","district","centre","father","phone","wa","alt"]],
+  ["att","Confirmation & stay",["name","formB","category","district","centre","day","phone","status","accom","guests","comment"]],
+  ["all","Everything",CDL_COLS.flatMap(g=>g[2].map(x=>x[0]))],
+];
+const CDL_ATT = [["confirmed","Confirmed",c=>c.status==="confirmed"],["declined","Not coming",c=>c.status==="declined"],["pending","Contacted, no decision",c=>wasContacted(c) && c.status!=="confirmed" && c.status!=="declined"],["none","Not contacted",c=>!wasContacted(c)]];
+let cdlState = null;
+function openCallsDownload(rows, round, opts={}){
+  const cols = (()=>{ try{ return JSON.parse(localStorage.getItem("pmcqb-cdl-cols")||"null"); }catch(_){ return null; } })() || CDL_PRESETS[0][2];
+  const centreOf = c=>c.center||c.testCity||"(no centre)", dayOf = c=>c.testDay||"(no day)", coordOf = c=>c.coordinatorEmail||"";
+  const vals = f=>Array.from(new Set(rows.map(f))).sort();
+  const D = {centre:vals(centreOf), cat:vals(c=>c.category||"(no category)").sort((a,b)=>LEVELS.indexOf(a)-LEVELS.indexOf(b)), day:vals(dayOf), coord:vals(coordOf)};
+  const pick = (k, cur)=>new Set(cur && D[k].includes(cur) ? [cur] : D[k]);
+  const st = cdlState = {cols:new Set(cols), centre:pick("centre", opts.centre), cat:pick("cat", opts.category), day:pick("day", opts.day), coord:new Set(opts.coord!=null && D.coord.includes(opts.coord) ? [opts.coord] : D.coord), att:new Set(CDL_ATT.map(a=>a[0])), hlOnly:false,
+    sort: rows.some(c=>c.result && !c.result.absent) ? "r3" : "r2", split:"one"};
+  const root = document.getElementById("modal-root");
+  const allCols = CDL_COLS.flatMap(g=>g[2]);
+  const filtered = ()=>rows.filter(c=>st.centre.has(centreOf(c)) && st.cat.has(c.category||"(no category)") && st.day.has(dayOf(c)) && st.coord.has(coordOf(c)) && CDL_ATT.some(([k,,f])=>st.att.has(k) && f(c)) && (!st.hlOnly || c.result?.highlight));
+  const sortRows = list=>{ const num = v=>v==null||v===""||isNaN(+v) ? null : +v;
+    const key = {r3:c=>num(c.result && !c.result.absent ? c.result.r3 : null), r2:c=>num(c.r2), r1:c=>num(c.r1), rank:c=>c.result?.catRank??null}[st.sort];
+    return list.slice().sort((a,b)=>{
+      if(st.sort==="name") return String(a.name||"").localeCompare(String(b.name||""));
+      if(st.sort==="centre") return centreOf(a).localeCompare(centreOf(b)) || String(a.category||"").localeCompare(String(b.category||"")) || String(a.name||"").localeCompare(String(b.name||""));
+      const x = key(a), y = key(b); if(x==null && y==null) return String(a.name||"").localeCompare(String(b.name||"")); if(x==null) return 1; if(y==null) return -1;
+      return st.sort==="rank" ? x-y : y-x; }); };
+  const chosenCols = ()=>allCols.filter(c=>st.cols.has(c[0]));
+  const checks = (k, list, label)=>list.length<2 ? "" : `<div class="cdl-group"><div class="cdl-gh"><b>${label}</b> <a href="#" data-cdl-all="${k}">all</a> · <a href="#" data-cdl-none="${k}">none</a></div><div class="cdl-opts">${list.map(v=>`<label><input type="checkbox" data-cdl-f="${k}" value="${escapeHtml(v)}" ${st[k].has(v)?"checked":""}/> ${escapeHtml(k==="coord" ? coordNameOf(v, rows) : v)} <span class="hint">${rows.filter(c=>(k==="centre"?centreOf(c):k==="cat"?(c.category||"(no category)"):k==="day"?dayOf(c):coordOf(c))===v).length}</span></label>`).join("")}</div></div>`;
+  const draw = ()=>{
+    const list = sortRows(filtered()), cc = chosenCols();
+    const groupsN = st.split==="one" ? 1 : new Set(list.map(c=>st.split==="centre" ? centreOf(c) : st.split==="cat" ? (c.category||"") : centreOf(c)+"|"+(c.category||""))).size;
+    root.innerHTML = `<div class="overlay" id="cdl-ov"><div class="drawer wide cdl">
+      <div class="drawer-head"><div><h2 style="margin:0; font-size:17px;">⬇ Download a list</h2><div class="hint">${escapeHtml(round)} · ${rows.length} student(s) available</div></div><button class="btn small ghost" id="cdl-close">Close</button></div>
+      <div class="cdl-sec"><div class="cdl-title">1. Which students</div>
+        ${checks("centre", D.centre, "Test centre")}${checks("cat", D.cat, "Category")}${checks("day", D.day, "Test day")}${opts.showCoord ? checks("coord", D.coord, "Coordinator") : ""}
+        <div class="cdl-group"><div class="cdl-gh"><b>Attendance</b></div><div class="cdl-opts">${CDL_ATT.map(([k,l,f])=>`<label><input type="checkbox" data-cdl-att="${k}" ${st.att.has(k)?"checked":""}/> ${l} <span class="hint">${rows.filter(f).length}</span></label>`).join("")}
+          ${rows.some(c=>c.result?.highlight) ? `<label><input type="checkbox" id="cdl-hl" ${st.hlOnly?"checked":""}/> ⭐ Highlighted only</label>` : ""}</div></div></div>
+      <div class="cdl-sec"><div class="cdl-title">2. Which columns</div>
+        <div class="cdl-presets">${CDL_PRESETS.map(([k,l,cs])=>`<button class="btn small ${cs.length===st.cols.size && cs.every(x=>st.cols.has(x))?"primary":""}" data-cdl-preset="${k}">${l}</button>`).join("")}</div>
+        ${CDL_COLS.map(([g,gl,cs])=>`<div class="cdl-group"><div class="cdl-gh"><b>${gl}</b></div><div class="cdl-opts">${cs.map(([k,l])=>`<label><input type="checkbox" data-cdl-col="${k}" ${st.cols.has(k)?"checked":""}/> ${l}</label>`).join("")}</div></div>`).join("")}</div>
+      <div class="cdl-sec"><div class="cdl-title">3. Order and sheets</div>
+        <div class="cdl-opts"><label>Sort <select id="cdl-sort">${[["r3","Round 3 score, high → low"],["r2","Round 2 score, high → low"],["r1","Round 1 score, high → low"],["rank","Category rank"],["centre","Centre, category, name"],["name","Name"]].map(([k,l])=>`<option value="${k}" ${st.sort===k?"selected":""}>${l}</option>`).join("")}</select></label>
+          <label>Sheets <select id="cdl-split">${[["one","One sheet"],["centre","One sheet per centre"],["cat","One sheet per category"],["both","One sheet per centre and category"]].map(([k,l])=>`<option value="${k}" ${st.split===k?"selected":""}>${l}</option>`).join("")}</select></label></div></div>
+      <div class="cdl-sec"><div class="cdl-title">Preview — <b>${list.length}</b> student(s), ${cc.length} column(s)${groupsN>1?`, ${groupsN} sheets`:""}</div>
+        ${list.length && cc.length ? `<div class="table-wrap"><table class="data cd-table"><thead><tr>${cc.map(c=>`<th>${c[1]}</th>`).join("")}</tr></thead><tbody>${list.slice(0,5).map(r=>`<tr>${cc.map(c=>`<td>${escapeHtml(String(c[2](r)))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>${list.length>5?`<p class="hint">… and ${list.length-5} more</p>`:""}` : `<p class="hint">${cc.length?"No students match these choices.":"Tick at least one column."}</p>`}</div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;"><button class="btn primary" id="cdl-go" ${list.length&&cc.length?"":"disabled"}>⬇ Download Excel (${list.length})</button>
+        ${opts.full ? `<button class="btn small ghost" id="cdl-full" title="Summary, confirmed, hotel list and everyone — every column">Full calls workbook (all sheets)</button>` : ""}</div>
+    </div></div>`;
+    document.getElementById("cdl-close").addEventListener("click", closeModal);
+    document.getElementById("cdl-ov").addEventListener("click", e=>{ if(e.target.id==="cdl-ov") closeModal(); });
+    root.querySelectorAll("[data-cdl-f]").forEach(i=>i.addEventListener("change", ()=>{ const s = st[i.dataset.cdlF]; i.checked ? s.add(i.value) : s.delete(i.value); draw(); }));
+    root.querySelectorAll("[data-cdl-all]").forEach(a=>a.addEventListener("click", e=>{ e.preventDefault(); st[a.dataset.cdlAll] = new Set(D[a.dataset.cdlAll]); draw(); }));
+    root.querySelectorAll("[data-cdl-none]").forEach(a=>a.addEventListener("click", e=>{ e.preventDefault(); st[a.dataset.cdlNone] = new Set(); draw(); }));
+    root.querySelectorAll("[data-cdl-att]").forEach(i=>i.addEventListener("change", ()=>{ i.checked ? st.att.add(i.dataset.cdlAtt) : st.att.delete(i.dataset.cdlAtt); draw(); }));
+    document.getElementById("cdl-hl")?.addEventListener("change", e=>{ st.hlOnly = e.target.checked; draw(); });
+    root.querySelectorAll("[data-cdl-col]").forEach(i=>i.addEventListener("change", ()=>{ i.checked ? st.cols.add(i.dataset.cdlCol) : st.cols.delete(i.dataset.cdlCol); draw(); }));
+    root.querySelectorAll("[data-cdl-preset]").forEach(b=>b.addEventListener("click", ()=>{ st.cols = new Set(CDL_PRESETS.find(p=>p[0]===b.dataset.cdlPreset)[2]); draw(); }));
+    document.getElementById("cdl-sort").addEventListener("change", e=>{ st.sort = e.target.value; draw(); });
+    document.getElementById("cdl-split").addEventListener("change", e=>{ st.split = e.target.value; draw(); });
+    document.getElementById("cdl-full")?.addEventListener("click", ()=>opts.full().catch(err=>{ console.error(err); toast("Couldn't build the file ("+(err.message||err)+")"); }));
+    document.getElementById("cdl-go").addEventListener("click", async e=>{
+      e.target.disabled = true;
+      try{
+        try{ localStorage.setItem("pmcqb-cdl-cols", JSON.stringify([...st.cols])); }catch(_){}
+        const XLSX = await loadSheetJS(), wb = XLSX.utils.book_new(), cc = chosenCols();
+        const groups = new Map();
+        list.forEach(c=>{ const k = st.split==="one" ? "List" : st.split==="centre" ? centreOf(c) : st.split==="cat" ? (c.category||"(no category)") : `${centreOf(c)} ${c.category||""}`; (groups.get(k) || groups.set(k, []).get(k)).push(c); });
+        const used = new Set();
+        [...groups.keys()].sort().forEach(k=>{ let nm = String(k).replace(/[\\\/\?\*\[\]:]/g," ").slice(0,31).trim()||"Sheet"; let i = 2; while(used.has(nm)) nm = nm.slice(0,28)+" "+(i++); used.add(nm);
+          const ws = XLSX.utils.aoa_to_sheet([cc.map(c=>c[1]), ...groups.get(k).map(r=>cc.map(c=>c[2](r)))]);
+          ws["!cols"] = cc.map(c=>({wch: Math.min(40, Math.max(c[1].length+2, ...groups.get(k).slice(0,200).map(r=>String(c[2](r)).length+1)))}));
+          XLSX.utils.book_append_sheet(wb, ws, nm); });
+        const part = (k, lab)=>st[k].size===D[k].length ? "" : [...st[k]].map(v=>k==="coord"?coordNameOf(v, rows):v).join("+").slice(0,40);
+        const name = [roundSlug(round), part("centre"), part("cat"), part("day"), st.hlOnly?"highlighted":"", new Date().toISOString().slice(0,10)].filter(Boolean).join("_").replace(/[^\w+\-.]+/g,"_");
+        XLSX.writeFile(wb, name+".xlsx");
+        logActivity("calls_downloaded", `Downloaded a list of ${list.length} student(s) from "${round}" (${cc.map(c=>c[1]).join(", ")})`, roundSlug(round));
+      }catch(err){ console.error(err); toast("Couldn't build the file ("+(err.message||err)+")"); }
+      e.target.disabled = false;
+    });
+  };
+  draw();
+}
 async function exportCallsWorkbook(contacts, round, label, keepOrder){
   const XLSX = await loadSheetJS();
   const coordName = e=>allTeachers.find(t=>t.email===e)?.name || contacts.find(c=>c.coordinatorEmail===e)?.coordinatorName || e || "Not assigned";
@@ -10397,6 +10533,14 @@ function openDashDownloads(){
   if(!canManageContests){ toast("Only admins and contest managers can download files"); return; }
   const levels = LEVELS.filter(l=>cdPapers(cdGroup, l).length);
   const items = [
+    ["custom","Custom list…","Pick centres, categories, days and only the columns you need — scores, phones, confirmation", async ()=>{
+      if(!cdContactsReady){ ensureCdContacts(cdGroup); for(let i=0;i<30 && !cdContactsReady;i++) await new Promise(r=>setTimeout(r,100)); }
+      const rs = roundSlug(cdGroup), have = new Map([...cdContacts.values()].map(c=>[c.formB, c]));
+      const sd = new Map((studentsCache||[]).map(s=>[s.formB, s]));
+      const rows = [...have.values()].map(c=>{ const s = sd.get(c.formB); return s ? {...c, r1: scoreOrNull(s.round1Score), r2: scoreOrNull(s.round2Score)} : c; }).concat((studentsCache||[]).filter(s=>!have.has(s.formB)).map(s=>({...contactFields({...s, roster:rs, round:cdGroup}), id:studentDocId(rs, s.formB), coordinatorEmail:"", status:"", guests:0, callCount:0})));
+      document.getElementById("confirm-root").innerHTML = "";
+      openCallsDownload(rows, cdGroup, {category:cdLevel, showCoord:true});
+    }],
     ["students","Student list","Roll numbers, contact details, centres", exportRoundStudentsExcel],
     ["precontest","Attendance & accommodation","Who's coming, stays, guests, coordinators' call log", exportAttendanceExcel],
     ["registration","Registration status","Desk checks, remarks, who verified", exportRegistrationExcel],
