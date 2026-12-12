@@ -8733,7 +8733,7 @@ function deskHighlight(value, q){
 }
 let rdSel = 0, rdNumPad = (()=>{ try{ return localStorage.getItem("pmcqb-rd-numpad")==="1"; }catch(e){ return false; } })();
 function rdDeskCard(s, qv, why, selected){
-  return `<button type="button" class="re-card${selected?" rd-sel":""}" data-rd-open="${escapeHtml(s.formB)}">${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}<div class="re-card-main"><b>${deskHighlight(s.name||"—", qv)}</b> <span class="mono hint">${deskHighlight(s.formB, qv)}</span>${why?` <span class="pill" style="font-size:11px;">${escapeHtml(why)}</span>`:""}<div class="hint">${escapeHtml([s.fatherName?"s/o "+s.fatherName:"", s.category, s.center, s.testDay].filter(Boolean).join(" · "))}</div>${s.vssFlag?`<div class="hint" style="color:var(--gold); font-weight:600;">⚑ Already in VSS — ask how many classes${s.registration?.vssClasses!=null?` (said ${s.registration.vssClasses})`:""}</div>`:""}${s.registration?.dob?.flag && s.registration.dob.flag!=="match" && s.registration.dob.flag!=="norecord" ? `<div>${dobPill(s.registration.dob, true)}</div>` : ""}</div><div class="re-card-status">${regStatusPill(s)}<div class="hint" style="margin-top:3px;">${s.deskPhoto?"📷 ✓":"📷 —"} ${s.deskSlip?"🎫 ✓":""} ${s.certificate?"🏅 ✓":""}</div>${selected?`<div class="hint rd-enter">↵ Enter</div>`:""}</div></button>`;
+  return `<button type="button" class="re-card${selected?" rd-sel":""}" data-rd-open="${escapeHtml(s.formB)}">${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}<div class="re-card-main"><b>${deskHighlight(s.name||"—", qv)}</b> <span class="mono hint">${deskHighlight(s.formB, qv)}</span>${why?` <span class="pill" style="font-size:11px;">${escapeHtml(why)}</span>`:""}<div class="hint">${escapeHtml([s.fatherName?"s/o "+s.fatherName:"", s.category, s.center, s.testDay].filter(Boolean).join(" · "))}</div>${s.reRegistered?`<div class="hint" style="color:var(--accent); font-weight:600;">🔁 Registered again: ${escapeHtml(s.reRegistered.from||"—")} → ${escapeHtml(s.reRegistered.to||s.category||"")} — register for ${escapeHtml(s.category||"")}</div>`:""}${s.vssFlag?`<div class="hint" style="color:var(--gold); font-weight:600;">⚑ Already in VSS — ask how many classes${s.registration?.vssClasses!=null?` (said ${s.registration.vssClasses})`:""}</div>`:""}${s.registration?.dob?.flag && s.registration.dob.flag!=="match" && s.registration.dob.flag!=="norecord" ? `<div>${dobPill(s.registration.dob, true)}</div>` : ""}</div><div class="re-card-status">${regStatusPill(s)}<div class="hint" style="margin-top:3px;">${s.deskPhoto?"📷 ✓":"📷 —"} ${s.deskSlip?"🎫 ✓":""} ${s.certificate?"🏅 ✓":""}</div>${selected?`<div class="hint rd-enter">↵ Enter</div>`:""}</div></button>`;
 }
 let rdDay = (()=>{ try{ return localStorage.getItem("pmcqb-rd-day")||""; }catch(e){ return ""; } })();
 function renderRdList(){
@@ -9151,6 +9151,7 @@ async function openRdStudent(formB){
       <div class="re-entry-top"><button class="btn small ghost" id="rd-back">←</button>${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}
         <div style="flex:1; min-width:0;"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(formB)}</span><div class="hint">${escapeHtml([s.category, s.center].filter(Boolean).join(" · "))}</div></div></div>
       <div id="rd-status"></div>
+      ${s.reRegistered ? `<div class="callout" style="border-color:var(--accent); margin:6px 0;">🔁 <b>Registered again</b> by ${escapeHtml(s.reRegistered.byName||"admin")}: already sat <b>${escapeHtml(s.reRegistered.from||"—")}</b>${(s.sittings||[]).slice(-1)[0]?.testDay?` on ${escapeHtml(s.sittings.slice(-1)[0].testDay)}`:""}, now registering for <b>${escapeHtml(s.category||"")}</b>${s.testDay?` (${escapeHtml(s.testDay)})`:""}. Check them again as normal.</div>` : ""}
       <div class="rd-faces">
         <div><div class="hint">Photo on record (before today)</div><div class="rd-photo" id="rd-photo">${loadingState("")}</div></div>
         <div><div class="hint">Live photo — today <b style="color:var(--red);">required</b></div><div class="rd-photo rd-live" id="rd-live">${loadingState("")}</div></div>
@@ -10589,6 +10590,69 @@ const PROFILE_SYNC_KEYS = ["name","fatherName","dob","category","school","city",
    entry (with its scanned copy), clear a cheating report, clear a calling
    answer. Every action needs a reason and is kept in the student's history
    and the activity log. */
+/* Register again for another category (Dec 2026, real request: "some students
+   should come again for another category -- one already gave PMC-4 and should
+   be given PMC-5 on Sunday; let admin allow these students to register again").
+   One round doc per student, so the earlier sitting is archived on it:
+   students.sittings = [{category, testDay, center, rollNo, registration,
+   deskPhoto, deskSlip, certificate, closedAt, closedBy, closedByName, reason}],
+   then category / test day / centre change and the desk fields are cleared, so
+   the desk registers them afresh. Answers already entered stay on the earlier
+   category's paper (examSubmissions are per paper), so merit shows them in both
+   categories. A sheet printed for an earlier sitting's category is no longer
+   moved to the new paper automatically: scanning asks which paper it is. */
+function openReRegisterDialog(group, st, contact, done){
+  const root = document.getElementById("confirm-root");
+  const cats = levelsInRound(group).filter(l=>l!==st.category);
+  const dayList = Array.from(new Set([...(studentsCacheFor===roundSlug(group) ? (studentsCache||[]).map(x=>String(x.testDay||"").trim()) : []), String(st.testDay||"").trim()].filter(Boolean))).sort((a,b)=>parseDayDate(a)-parseDayDate(b));
+  const centres = Array.from(new Set([...(studentsCacheFor===roundSlug(group) ? (studentsCache||[]).map(x=>x.center) : []), st.center].filter(Boolean))).sort();
+  root.innerHTML = `<div class="overlay" style="z-index:230;"><div class="gate-card" style="width:min(480px,94vw); text-align:left;">
+    <h2 style="margin-top:0; font-size:17px;">🔁 Register ${escapeHtml(st.name||st.formB)} again</h2>
+    <p class="hint" style="margin-top:0;">Now: <b>${escapeHtml(st.category||"—")}</b>${st.testDay?` · ${escapeHtml(st.testDay)}`:""}${st.registration?` · ${st.registration.status==="verified"?"verified at the desk":"not verified"}`:" · not at the desk yet"}. This is kept as an earlier sitting with its answers.</p>
+    <div class="field"><label>New category *</label><select id="rr-cat"><option value="">— choose —</option>${cats.map(c=>`<option>${escapeHtml(c)}</option>`).join("")}</select>${cats.length?"":`<div class="hint" style="color:var(--red);">This round has no other category.</div>`}</div>
+    <div class="field"><label>Test day</label><input id="rr-day" list="rr-days" value="${escapeHtml(dayList.find(d=>d!==String(st.testDay||"").trim())||st.testDay||"")}" /><datalist id="rr-days">${dayList.map(d=>`<option value="${escapeHtml(d)}">`).join("")}</datalist></div>
+    <div class="field"><label>Test centre</label><input id="rr-centre" list="rr-centres" value="${escapeHtml(st.center||"")}" /><datalist id="rr-centres">${centres.map(d=>`<option value="${escapeHtml(d)}">`).join("")}</datalist></div>
+    <label class="hint" style="display:block; margin:6px 0;"><input type="checkbox" id="rr-roll" checked> keep roll number ${st.rollNo!=null?escapeHtml(String(st.rollNo)):"(none yet)"}</label>
+    <div class="field"><label>Reason *</label><input id="rr-why" placeholder="e.g. sat PMC-4 on Saturday, invited to PMC-5 on Sunday" /></div>
+    <div class="hint" id="rr-paper"></div>
+    <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:12px;"><button class="btn" id="rr-cancel">Cancel</button><button class="btn primary" id="rr-go">🔁 Register again</button></div>
+  </div></div>`;
+  const close = ()=>{ root.innerHTML = ""; };
+  const showPaper = ()=>{ const c = document.getElementById("rr-cat").value; const ps = c ? roundPaperFor(group, {...st, category:c}) : [];
+    document.getElementById("rr-paper").innerHTML = !c ? "" : ps.length ? `They will sit <b>${escapeHtml(paperDisplayName(ps[0]))}</b>. Give them a spare sheet (or print their sheet from the Students tab).` : `<span style="color:var(--red);">⚠ ${escapeHtml(c)} has no paper in this round yet.</span>`; };
+  document.getElementById("rr-cat").addEventListener("change", showPaper);
+  document.getElementById("rr-cancel").addEventListener("click", close);
+  document.getElementById("rr-go").addEventListener("click", async e=>{
+    const cat = document.getElementById("rr-cat").value, day = document.getElementById("rr-day").value.trim(), centre = document.getElementById("rr-centre").value.trim();
+    const keepRoll = document.getElementById("rr-roll").checked, why = document.getElementById("rr-why").value.trim();
+    if(!cat){ toast("Choose the new category"); return; }
+    if(!why){ toast("Write the reason"); document.getElementById("rr-why").focus(); return; }
+    e.target.disabled = true;
+    const t = new Date().toISOString(), by = currentUser.email, byName = currentUser.displayName || currentUser.email;
+    try{
+      const ref = doc(db,"students",st.id);
+      let sitting;
+      await runTransaction(db, async tx=>{
+        const snap = await tx.get(ref); if(!snap.exists()) throw new Error("This student is no longer on the round list");
+        const cur = snap.data();
+        sitting = {category:cur.category||"", testDay:cur.testDay||"", center:cur.center||"", rollNo:cur.rollNo??null, registration:cur.registration||null, deskPhoto:cur.deskPhoto||null, deskSlip:cur.deskSlip||null, certificate:cur.certificate||null, closedAt:t, closedBy:by, closedByName:byName, reason:why};
+        tx.update(ref, {sittings:[...(cur.sittings||[]), sitting], category:cat, testDay:day, center:centre,
+          ...(centre!==(cur.center||"") && cur.testCity===cur.center ? {testCity:centre} : {}),
+          registration:deleteField(), deskPhoto:deleteField(), deskSlip:deleteField(), certificate:deleteField(),
+          ...(keepRoll ? {} : {rollNo:deleteField(), rollFromDesk:deleteField()}),
+          reRegistered:{at:t, by, byName, from:cur.category||"", to:cat, reason:why},
+          regHistory:[...(cur.regHistory||[]).slice(-9), {status:"re_register", remark:`${cur.category||"—"} → ${cat}: ${why}`, by, byName, at:t}], updatedAt:t});
+      });
+      if(contact) await updateDoc(doc(db,"contactList",contact.id), {category:cat, testDay:day, center:centre, updatedAt:t}).catch(err=>console.warn(err));
+      if(studentsCacheFor===roundSlug(group)){ const s0 = (studentsCache||[]).find(x=>x.formB===st.formB); if(s0){ Object.assign(s0, {category:cat, testDay:day, center:centre, sittings:[...(s0.sittings||[]), sitting]}); ["registration","deskPhoto","deskSlip","certificate"].forEach(k=>delete s0[k]); if(!keepRoll){ delete s0.rollNo; delete s0.rollFromDesk; } } }
+      if(typeof meritMemoClear==="function") meritMemoClear();
+      auditStudent({kind:"registration", formB:st.formB, roster:roundSlug(group), round:group, summary:`Registered again: ${sitting.category||"—"}${sitting.testDay?` (${sitting.testDay})`:""} → ${cat}${day?` (${day})`:""}: ${why}`});
+      logActivity("re_registered", `${st.name||st.formB} registered again for ${cat} (was ${sitting.category||"—"}) in ${group}: ${why}`, st.id);
+      writeStudentSummary(group).catch(()=>{});
+      close(); done && done();
+    }catch(err){ console.error(err); toast("Couldn't register again ("+(err.code||err.message)+")"); e.target.disabled = false; }
+  });
+}
 async function renderAdminUndo(group, enr){
   const box = document.getElementById("rse-admin"); if(!box) return;
   const roster = roundSlug(group), formB = enr.formB;
@@ -10621,6 +10685,10 @@ async function renderAdminUndo(group, enr){
         <label class="hint"><input type="checkbox" id="au-photo" ${st.deskPhoto?"checked":""} ${st.deskPhoto?"":"disabled"}> also delete the desk photo</label>
         ${st.rollFromDesk ? `<label class="hint"><input type="checkbox" id="au-roll" checked> also take back roll ${escapeHtml(String(st.rollNo))} (the number is not reused)</label>` : ""}
         <button class="btn small" id="au-desk" style="color:var(--red);">↺ Reset desk record</button></div>` : ""}</div>
+    <div style="margin-bottom:10px;"><b>🔁 Register again for another category</b>
+      ${(st.sittings||[]).length ? `<div class="hint">Earlier sittings: ${(st.sittings||[]).map(x=>`${escapeHtml(x.category||"—")}${x.testDay?` · ${escapeHtml(x.testDay)}`:""}${x.registration?.status==="verified"?" · ✓ verified":""} (closed ${fmtDate(x.closedAt)} by ${escapeHtml(x.closedByName||"—")})`).join("; ")}</div>` : ""}
+      <div class="hint">Now: <b>${escapeHtml(st.category||"—")}</b>${st.testDay?` · ${escapeHtml(st.testDay)}`:""}${st.center?` · ${escapeHtml(st.center)}`:""}. Use this when the student already sat one category and should sit another (e.g. PMC-4 on Saturday, PMC-5 on Sunday). Their earlier registration and answers are kept; the desk sees them as new for the new category.</div>
+      <button class="btn small primary" id="au-rereg" style="margin-top:4px;">🔁 Register again…</button></div>
     <div style="margin-bottom:10px;"><b>Response entry</b>
       ${subs.length ? subs.map(x=>`<div style="margin-top:4px;">${subLine(x)}<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:3px;">
           <button class="btn small" data-au-fix="${escapeHtml(x.c.id)}">✎ Correct answers</button>
@@ -10632,6 +10700,7 @@ async function renderAdminUndo(group, enr){
       ${att ? `<button class="btn small" id="au-att" style="margin-top:4px;">↺ Clear attendance answer (calls log kept)</button>` : ""}</div>`;
   const reason = ()=>{ const v = (document.getElementById("au-reason")?.value||"").trim(); if(!v){ toast("Write the reason first"); document.getElementById("au-reason")?.focus(); } return v; };
   const after = msg=>{ toast(msg); renderAdminUndo(group, enr); if(currentTab==="dashboard") cdScheduleRender(); };
+  document.getElementById("au-rereg")?.addEventListener("click", ()=>openReRegisterDialog(group, st, contact, ()=>after("Registered again — the desk can now register them for the new category")));
   document.getElementById("au-desk")?.addEventListener("click", async e=>{
     const why = reason(); if(!why) return;
     const delPhoto = document.getElementById("au-photo")?.checked, takeRoll = !!document.getElementById("au-roll")?.checked;
@@ -12635,8 +12704,10 @@ function roundPaperFor(group, s){ return s?.category ? cdPapers(group, s.categor
    are), then answer i on the sheet is marked as question i of the student's
    own category's paper. A row whose kind differs (bubble vs box) can't be
    carried over and is flagged to enter by hand. */
-function studentPaperForSheet(sheetC, s){
+function studentPaperForSheet(sheetC, s, allowOld){
   if(!sheetC || !s?.category || s.category===sheetC.contestLevel) return null;
+  // a sheet for a category the student sat earlier (registered again since) is that sitting's sheet
+  if(!allowOld && (s.sittings||[]).some(x=>x.category===sheetC.contestLevel)) return null;
   const ps = roundPaperFor(paperRoundGroup(sheetC), s);
   return ps.find(x=>x.id!==sheetC.id && isContestPhysical(x)) || ps.find(x=>x.id!==sheetC.id) || null;
 }
@@ -12661,13 +12732,22 @@ function translateSheetAnswers(fromC, toC, values, flags, crops){
   return out;
 }
 // Re-points a scan result at the student's own paper, if their sheet was printed for another.
-function retargetScan(res, s){
+function retargetScan(res, s, force){
   const sheetC = res.sheetContest || res.contest;
-  const tgt = studentPaperForSheet(sheetC, s);
+  const tgt = force || studentPaperForSheet(sheetC, s);
+  if(!tgt && !res.sheetContest){ const t2 = studentPaperForSheet(sheetC, s, true); if(t2) return {...res, sittingChoice:{old:sheetC, now:t2, s}}; }
   if(!tgt || res.sheetContest) return res;
   if(!res.overlayUrl) res.overlayUrl = scanOverlayDataUrl(res);
   const tr = translateSheetAnswers(sheetC, tgt, res.values, res.flags, res.crops);
   return {...res, values:tr.values, flags:tr.flags, crops:tr.crops, extraNote:tr.extraNote||"", sheetContest:sheetC, contest:tgt};
+}
+// Sheet printed for a category the student sat before being registered again: ask which paper it is.
+async function resolveSittingChoice(res){
+  const ch = res?.sittingChoice; if(!ch) return res;
+  const pick = await choosePaperDialog([ch.old, ch.now], `This sheet was printed for ${ch.old.contestLevel}, but ${ch.s.name||ch.s.formB} was registered again for ${ch.now.contestLevel}. Which paper did they write on this sheet?`);
+  if(!pick) return null;
+  const r = {...res}; delete r.sittingChoice;
+  return pick.id===ch.old.id ? r : retargetScan(r, ch.s, ch.now);
 }
 async function markPaperPhysical(c){
   const coll = c.sessionId ? "contestSessions" : "contests", id = c.sessionId || c.id;
@@ -15837,6 +15917,7 @@ function applyScanResult(c, res){ setScanDraft(c, res); renderReEntry(c); }
 // spare sheet or an unreadable QR asks for the roll number / Form B. Then
 // the student opens with the scanned answers filled in, ready to check.
 async function handleScanResult(c, res){
+  if(res?.sittingChoice){ res = await resolveSittingChoice(res); if(!res){ toast("Scan not used"); return; } }
   const cc = res.contest || c;
   const qr = res.qr;
   if(qr?.otherPaper) toast("This sheet's QR code is for a paper that isn't open for entry here — read it with the selected paper. Check it's the right paper.");
@@ -15884,7 +15965,7 @@ function openWhoIsThisPopup(c, res){
       </div>
     </div></div>`;
   const close = ()=>{ root.innerHTML = ""; };
-  const pick = async s=>{ close(); const r2 = retargetScan({...res, contest: res.contest||c}, s), c2 = r2.contest||c; openStudentWithScan(c2, s, await existingEntryFor(c2, s.formB), r2); };
+  const pick = async s=>{ close(); let r2 = retargetScan({...res, contest: res.contest||c}, s); if(r2.sittingChoice){ r2 = await resolveSittingChoice(r2); if(!r2){ toast("Scan not used"); return; } } const c2 = r2.contest||c; openStudentWithScan(c2, s, await existingEntryFor(c2, s.formB), r2); };
   const draw = (note)=>{
     const box = document.getElementById("who-hits"); if(!box) return;
     box.innerHTML = (note ? `<div class="hint" style="margin:4px 2px;">${note}</div>` : "") + hits.slice(0,8).map((s,i)=>`<button type="button" class="re-card" data-who="${i}">${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}<div class="re-card-main"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span><div class="hint">${escapeHtml([s.fatherName?"s/o "+s.fatherName:"", s.district, s.center].filter(Boolean).join(" · "))}</div></div><div class="re-card-status"><span class="pill">Use</span></div></button>`).join("");
