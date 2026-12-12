@@ -12745,14 +12745,23 @@ function openCeremonySheet(levels){
   const st = {...DEFAULT_RESULT_SETTINGS, ...(cdSettings||{})};
   const ord = n=>n+(["th","st","nd","rd"][((n%100)-20)%10]||["th","st","nd","rd"][n%100]||"th");
   const PM = computeMerit(cdGroup, meritCfgFor("prize"));
+  /* Real report (Dec 2026): "according to the merit formula positions 2 and 3
+     are not tied, but the ceremony sheet says tie". The ceremony uses the
+     Prizes formula, which can differ from the Results tab (its own saved
+     formula, or an unsaved trial there). Say so, and offer to align them. */
+  const screenTrial = !!mtTrial && meritCfgKey(mtTrial)!==meritCfgKey(meritCfgFor("results"));
+  const screenCfg = screenTrial ? normMeritCfg(mtTrial) : meritCfgFor("results");
+  const differs = meritCfgKey(screenCfg)!==meritCfgKey(PM.cfg);
   const cats = levels.map(level=>{ const R = meritCategoryView(PM, level, st); return {level, R, awards:prizeAwards(level, R, st)}; }).filter(c=>c.awards.length);
   if(!cats.length){ toast("Set the prizes for at least one category first"); return; }
   const pending = cats.reduce((t,c)=>t+c.R.vssPending, 0);
   const total = cats.reduce((t,c)=>t+c.awards.reduce((s,a)=>s+(a.each||0)*a.winners.length,0),0);
   const root = document.getElementById("modal-root");
   root.innerHTML = `<div class="print-overlay" id="print-overlay">
-    <div class="print-toolbar"><button class="btn ghost small" id="cs-close">Close</button><button class="btn primary small" id="cs-print">Print</button><button class="btn small" id="cs-xlsx">⬇ Excel</button>
-      <span class="hint" style="margin-left:12px;">${pending?`⚠ ${pending} already-in-VSS decision(s) still pending — positions may change. `:""}Ties: ${st.prizeTie==="split"?"tied students share":"each tied student gets the prize"}.</span></div>
+    <div class="print-toolbar" style="flex-wrap:wrap;"><button class="btn ghost small" id="cs-close">Close</button><button class="btn primary small" id="cs-print">Print</button><button class="btn small" id="cs-xlsx">⬇ Excel</button>
+      <span class="hint" style="margin-left:12px;">${pending?`⚠ ${pending} already-in-VSS decision(s) still pending — positions may change. `:""}Ties: ${st.prizeTie==="split"?"tied students share":"each tied student gets the prize"}.</span>
+      ${differs ? `<div class="callout warn" id="cs-differs" style="margin:8px 0 0; width:100%;">⚠ <b>These positions use the Prizes formula</b>: ${escapeHtml(meritCfgText(PM.cfg))}.<br>The Results tab ranks with${screenTrial?" an <b>unsaved trial</b>":""}: ${escapeHtml(meritCfgText(screenCfg))}. That is why ranks or ties can differ.
+        ${canManageContests ? `<div style="margin-top:6px;"><button class="btn small primary" id="cs-align">Use the Results-tab formula for prizes</button></div>` : ""}</div>` : ""}</div>
     <div class="print-page ceremony">
       <h1 style="margin:0;">${escapeHtml(cdGroup)} — Award Ceremony</h1>
       <p class="hint" style="margin:2px 0 14px;">Results as of ${fmtDate(new Date().toISOString())} · total prize money Rs ${total.toLocaleString()} · ranked by: ${escapeHtml(meritCfgText(PM.cfg))}</p>
@@ -12761,6 +12770,15 @@ function openCeremonySheet(levels){
     </div></div>`;
   document.getElementById("cs-close").addEventListener("click", closeModal);
   document.getElementById("cs-print").addEventListener("click", ()=>window.print());
+  document.getElementById("cs-align")?.addEventListener("click", async e=>{
+    if(!(await confirmDialog(`Rank prizes with this formula?\n\n${meritCfgText(screenCfg)}${screenTrial?"\n\n(This is the unsaved trial on the Results tab; only the Prizes formula is saved.)":""}`))) return;
+    e.target.disabled = true;
+    try{
+      await saveResultFields({meritPrize: screenTrial ? screenCfg : null});
+      logActivity("result_settings", `Prizes formula for "${cdGroup}": ${screenTrial?meritCfgText(screenCfg):"same as Results"}`, roundSlug(cdGroup));
+      meritMemoClear(); toast("Prizes now use the same formula"); openCeremonySheet(levels);
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); e.target.disabled = false; }
+  });
   document.getElementById("cs-xlsx").addEventListener("click", async ()=>{
     const XLSX = await loadSheetJS();
     const rows = [["Category","Position","Title","Name","Father","School","District","Roll no","Final score","Tie","Prize (Rs)","Phone"]];
