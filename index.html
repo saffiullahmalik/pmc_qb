@@ -15577,7 +15577,7 @@ function openWhoIsThisPopup(c, res){
     if(/^[#\s\d]+$/.test(v) && d.length<=5){
       const local = (reStudents||[]).filter(s=>+s.rollNo===+d);
       hits = local; draw(local.length ? "" : "Looking up…");
-      if(!local.length){ const s = await findStudentByRoll(c, +d); if(my!==seq) return; hits = s ? [s] : []; draw(s ? (s.category && s.category!==c.contestLevel ? `⚠ Roll ${d} is listed for ${escapeHtml(s.category)}, not ${escapeHtml(c.contestLevel)}.` : "") : `No roll number ${d} in this round.`); }
+      if(!local.length){ const s = await findStudentByRoll(c, +d); if(my!==seq) return; hits = s ? [s] : []; draw(s ? (s.category && s.category!==c.contestLevel ? (studentPaperForSheet(c, s) ? `Roll ${d} sits ${escapeHtml(s.category)}: this ${escapeHtml(c.contestLevel)} sheet will be marked with the ${escapeHtml(s.category)} answer key.` : `⚠ Roll ${d} is listed for ${escapeHtml(s.category)}, not ${escapeHtml(c.contestLevel)}.`) : "") : `No roll number ${d} in this round.`); }
       return;
     }
     if(/^[\d\s-]+$/.test(v) && d.length>=5){
