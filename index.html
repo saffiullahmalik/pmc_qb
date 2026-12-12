@@ -8590,7 +8590,7 @@ const RD_STATIONS = [["all","All steps"],["photo","📷 Photo"],["verify","✓ V
 let rdStation = (()=>{ try{ return localStorage.getItem("pmcqb-rd-station")||"all"; }catch(e){ return "all"; } })();
 const RD_TABS = {
   photo: [["needphoto","Need photo", s=>!s.deskPhoto],["photodone","Photo taken", s=>!!s.deskPhoto]],
-  slip: [["slipwait","Verified, no slip yet", s=>s.registration?.status==="verified" && !s.deskSlip],["slipdone","Slip given", s=>!!s.deskSlip]],
+  slip: [["slipwait","Ready — slip not handed over", s=>s.registration?.status==="verified" && !!s.deskPhoto && !s.deskSlip],["slipnot","Photo or verification missing", s=>!s.deskSlip && !(s.registration?.status==="verified" && s.deskPhoto)],["slipdone","Slip handed over", s=>!!s.deskSlip]],
   cert: [["certwait","To write", s=>s.registration?.status==="verified" && !s.certificate],["certdone","Written", s=>!!s.certificate]],
   desk: [["waiting","Waiting", s=>!s.registration],["verified","Verified", s=>s.registration?.status==="verified"],["flagged","Not verified", s=>s.registration && s.registration.status!=="verified"]],
 };
@@ -8652,7 +8652,7 @@ function renderRdList(){
     <div class="re-tabs">${TABS.map(([k,l])=>`<button type="button" class="${rdTab===k&&!qv?"active":""}" data-rd-tab="${k}">${l} <b>${rdReady?groups[k].length:"…"}</b></button>`).join("")}</div>
     ${rdStation==="photo" ? `<p class="hint" style="margin:4px 2px;">Photo station: find the student, tap them, and the camera opens. The photo is taken when the face is straight and in the oval; check it and Save.</p>`
       : rdStation==="cert" ? `<p class="hint" style="margin:4px 2px;">Certificate station: students appear here as soon as the desk verifies them (first verified at the top). Tap a student, copy the name exactly as shown, then press <b>Certificate written</b> — they move to "Written", on every phone, so nobody writes a second one.</p>`
-      : rdStation==="slip" ? `<p class="hint" style="margin:4px 2px;">Slip station: tap a verified student to print their admit slip, or print everyone waiting at once (8 per page).${groups.slipwait?.length ? ` <button class="btn small" id="rd-slip-all">🖨 Print all ${groups.slipwait.length} (8 per page)</button>` : ""}</p>` : ""}
+      : rdStation==="slip" ? `<p class="hint" style="margin:4px 2px;">Slip station: type the Form B or roll number and tap the student. A slip can be handed over only when the <b>photo</b> (Desk 1–3) and the <b>verification</b> (Desk 4–7) are both done; otherwise the screen says which step is missing. Press <b>Slip handed over</b> when you give it.${groups.slipwait?.length ? ` <button class="btn small" id="rd-slip-all">🖨 Print the ${groups.slipwait.length} ready slips (8 per page)</button>` : ""}</p>` : ""}
     <input type="search" id="rd-q" placeholder="Form B (13 digits), roll no or name" value="${escapeHtml(rdQuery)}" inputmode="search" autocomplete="off" style="font-size:16px;" />
     <div id="rd-results">${list.length ? list.slice(0,80).map(s=>`<button type="button" class="re-card" data-rd-open="${escapeHtml(s.formB)}">${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}<div class="re-card-main"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span><div class="hint">${escapeHtml([s.fatherName?"s/o "+s.fatherName:"", s.category, s.center].filter(Boolean).join(" · "))}</div>${s.vssFlag?`<div class="hint" style="color:var(--gold); font-weight:600;">⚑ Already in VSS — ask how many classes${s.registration?.vssClasses!=null?` (said ${s.registration.vssClasses})`:""}</div>`:""}${s.registration?.dob?.flag && s.registration.dob.flag!=="match" ? `<div>${dobPill(s.registration.dob, true)}</div>` : ""}</div><div class="re-card-status">${regStatusPill(s)}<div class="hint" style="margin-top:3px;">${s.deskPhoto?"📷 ✓":"📷 —"} ${s.deskSlip?"🎫 ✓":""} ${s.certificate?"🏅 ✓":""}</div></div></button>`).join("")
       : `<div class="hint" style="margin:12px 2px;">${qv ? (d.length===13 && rdStation!=="slip" && rdStation!=="photo" && rdStation!=="cert" ? `Form B ${d} is not enrolled in this round${rdCenter?" at this centre":""}. <button class="btn small" id="rd-walkin">Look up the profile</button>` : "No match. Type all 13 digits of the Form B to look the student up.") : (rdTab==="waiting" || rdTab==="needphoto" || rdTab==="slipwait" || rdTab==="certwait") ? "Nobody waiting. 🎉" : "None."}</div>`}</div>`;
@@ -8671,11 +8671,7 @@ function rdOpenByStation(formB){
     openFacePhotoCapture(`Live photo — ${s.name||formB}${s.rollNo?` (roll ${s.rollNo})`:""}`, async url=>{ await saveDeskPhoto(s, url); toast("Photo saved"); rdQuery = ""; renderRdList(); });
     return;
   }
-  if(rdStation==="slip"){
-    if(s.registration?.status!=="verified"){ toast("Not verified yet — the verify desk must verify this student first"); return; }
-    printDeskSlips([s]);
-    return;
-  }
+  if(rdStation==="slip"){ openSlipDialog(s); return; }
   if(rdStation==="cert"){ openCertDialog(s); return; }
   openRdStudent(formB);
 }
@@ -8942,8 +8938,65 @@ async function printDeskSlips(list){
   const pages = pkChunk(list.slice().sort(pkByRoll), 8).map(ch=>({html: pkSlipsPage(rdGroup, ch, photos)}));
   renderCentrePackagePrint(rdGroup, rdCenter || "All centres", "", pages, []);
   const t = document.querySelector("#print-overlay .print-toolbar .hint"); if(t) t.textContent = `${list.length} admit slip(s), 8 per page. Print at 100% / "actual size", then cut along the dashed lines.`;
-  const deskSlip = {at:new Date().toISOString(), by:currentUser.email, byName:currentUser.displayName||currentUser.email};
-  for(const s of list){ try{ await updateDoc(doc(db,"students",s.id), {deskSlip, updatedAt:deskSlip.at}); s.deskSlip = deskSlip; }catch(err){ console.warn("slip mark", err); } }
+}
+/* Slip station (Dec 2026, real request: "if the slip person types the Form B
+   or roll number it should say your photo step is missing or verification;
+   only when both steps are done ... restrict the slip person to mark handed
+   over"). Shows both steps; "Slip handed over" appears only when both are
+   done and is written in a transaction (refuses if someone already handed
+   one over). Printing a slip no longer counts as handing it over. */
+function slipSteps(s){
+  const photo = !!s.deskPhoto, st = s.registration?.status;
+  return {photo, verified: st==="verified", rejected: st==="rejected", ready: photo && st==="verified"};
+}
+function openSlipDialog(s0){
+  const root = document.getElementById("confirm-root");
+  const close = ()=>{ root.innerHTML = ""; };
+  const s = rdList.get(s0.formB) || s0;
+  const k = slipSteps(s), h = s.deskSlip;
+  const step = (ok, label, bad, where)=>`<div style="display:flex; gap:10px; align-items:center; padding:8px 10px; border-radius:8px; margin:6px 0; background:${ok?"var(--accent-soft)":"var(--red-soft)"};">
+    <span style="font-size:22px;">${ok?"✅":"❌"}</span><div><b>${label}</b><div class="hint" style="color:${ok?"inherit":"var(--red)"};">${ok ? "Done" : bad+" — send the student to "+where}</div></div></div>`;
+  root.innerHTML = `<div class="overlay" style="z-index:220;"><div class="gate-card" style="width:min(480px,94vw); text-align:left;">
+    <h2 style="margin-top:0; font-size:16px;">🎫 Admit slip</h2>
+    <div style="display:flex; gap:12px; align-items:center;">${s.rollNo?`<span class="re-roll mono" style="font-size:22px;">${s.rollNo}</span>`:""}<div><div style="font-size:20px; font-weight:700;">${escapeHtml(s.name||"—")}</div><div class="hint">${escapeHtml([s.fatherName?"s/o "+s.fatherName:"", s.category, s.center, s.testDay].filter(Boolean).join(" · "))} · <span class="mono">${escapeHtml(s.formB)}</span></div></div></div>
+    ${step(k.photo, "Step 1 — Photo", "Photo step is missing", "a Photo desk (Desk 1, 2 or 3)")}
+    ${step(k.verified, "Step 2 — Verification", k.rejected ? "Marked NOT verified at the desk"+(s.registration?.remark?` (${escapeHtml(s.registration.remark)})`:"") : "Verification is missing", "a Verification desk (Desk 4, 5, 6 or 7)")}
+    ${h ? `<div class="callout" style="border-color:var(--accent); margin-top:8px;">✓ Slip already handed over by <b>${escapeHtml(h.byName||h.by||"—")}</b> · ${fmtDate(h.at)}. <b>Don't give another one.</b></div>`
+      : k.ready ? `<div class="callout" style="border-color:var(--accent); margin-top:8px;">Both steps done — give the student their admit slip${s.rollNo?` (roll <b>${s.rollNo}</b>)`:""}, then press <b>Slip handed over</b>.</div>`
+      : `<div class="callout warn" style="margin-top:8px;"><b>Don't give the slip yet.</b> ${!k.photo && !k.verified ? "Photo and verification are both missing — Photo desk first, then Verification." : !k.photo ? "The photo is missing." : "The verification is missing."}</div>`}
+    <div style="display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; margin-top:12px;">
+      ${h && canManageContests ? `<button class="btn" id="slip-undo" style="color:var(--red);">↺ Not handed over (undo)</button>` : ""}
+      ${k.ready ? `<button class="btn" id="slip-print">🖨 Print slip</button>` : ""}
+      <button class="btn" id="slip-close">Close</button>
+      ${!h && k.ready ? `<button class="btn primary" id="slip-done" style="font-size:16px;">✓ Slip handed over</button>` : ""}
+    </div></div></div>`;
+  const after = ()=>{ close(); rdQuery = ""; renderRdList(); };
+  document.getElementById("slip-close").addEventListener("click", close);
+  document.getElementById("slip-print")?.addEventListener("click", ()=>{ close(); printDeskSlips([s]); });
+  document.getElementById("slip-done")?.addEventListener("click", async e=>{
+    e.target.disabled = true;
+    const at = new Date().toISOString(), mark = {at, by:currentUser.email, byName:currentUser.displayName||currentUser.email};
+    try{
+      const ref = doc(db,"students",s.id);
+      const res = await runTransaction(db, async tx=>{
+        const snap = await tx.get(ref); const d = snap.data()||{};
+        if(d.deskSlip) return {already:d.deskSlip};
+        if(!d.deskPhoto || d.registration?.status!=="verified") return {notReady:true};
+        tx.update(ref, {deskSlip:mark, updatedAt:at}); return {ok:true};
+      });
+      if(res.already){ toast(`Already handed over by ${res.already.byName||res.already.by} — don't give another`); s.deskSlip = res.already; openSlipDialog(s); return; }
+      if(res.notReady){ toast("A step is missing — refresh and check"); e.target.disabled = false; return; }
+      s.deskSlip = mark;
+      auditStudent({kind:"registration", formB:s.formB, roster:s.roster||roundSlug(rdGroup), round:rdGroup, summary:`Admit slip handed over${s.rollNo?` (roll ${s.rollNo})`:""}`});
+      toast("Slip handed over ✓"); after();
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); e.target.disabled = false; }
+  });
+  document.getElementById("slip-undo")?.addEventListener("click", async ()=>{
+    if(!(await confirmDialog(`Mark the admit slip of ${s.name||s.formB} as NOT handed over?`))) return;
+    try{ await updateDoc(doc(db,"students",s.id), {deskSlip:deleteField(), updatedAt:new Date().toISOString()}); delete s.deskSlip;
+      auditStudent({kind:"registration", formB:s.formB, roster:s.roster||roundSlug(rdGroup), round:rdGroup, summary:"Admit slip marked as not handed over (undo)"}); toast("Undone"); after(); }
+    catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); }
+  });
 }
 let rdChecks = {}, rdRemark = "", rdDob = {};
 async function openRdStudent(formB){
@@ -10353,7 +10406,7 @@ function renderDashRegistration(body){
     .sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name||"").localeCompare(String(b.name||"")));
   const checks = s=>REG_CHECKS.map(c=>s.registration?.checks?.[c.k]==="ok"?"✓":s.registration?.checks?.[c.k]==="no"?"✗":"·").join(" ");
   body.innerHTML = `
-    <div class="cd-kpis">${cdKpi(all.length,"On the student list")}${cdKpi(n.verified,"Verified at the desk","good")}${cdKpi(all.filter(s=>s.deskPhoto).length,"Live photo taken")}${cdKpi(all.filter(s=>s.deskSlip).length,"Slip given")}${cdKpi(all.filter(s=>s.certificate).length,"Certificate written")}${cdKpi(n.rejected,"Not verified",n.rejected?"bad":"")}${(()=>{ const k = all.filter(s=>(DOB_SEV[s.registration?.dob?.flag]||0)>=1).length; return cdKpi(k,"Date of birth differs",k?"warn":""); })()}${cdKpi(n.waiting,"Not at the desk yet",n.waiting?"warn":"")}${cdContacts.size?cdKpi(confirmedWaiting,"Confirmed attending, not yet arrived",confirmedWaiting?"warn":""):""}</div>
+    <div class="cd-kpis">${cdKpi(all.length,"On the student list")}${cdKpi(n.verified,"Verified at the desk","good")}${cdKpi(all.filter(s=>s.deskPhoto).length,"Live photo taken")}${cdKpi(all.filter(s=>s.deskSlip).length,"Slip handed over")}${cdKpi(all.filter(s=>s.certificate).length,"Certificate written")}${cdKpi(n.rejected,"Not verified",n.rejected?"bad":"")}${(()=>{ const k = all.filter(s=>(DOB_SEV[s.registration?.dob?.flag]||0)>=1).length; return cdKpi(k,"Date of birth differs",k?"warn":""); })()}${cdKpi(n.waiting,"Not at the desk yet",n.waiting?"warn":"")}${cdContacts.size?cdKpi(confirmedWaiting,"Confirmed attending, not yet arrived",confirmedWaiting?"warn":""):""}</div>
     ${all.length ? regDayCentreTilesHtml(all, regOf) : ""}
     ${Object.keys(byDesk).length ? `<div class="cd-card"><div class="cd-card-title">Registrations by desk person</div><div class="cd-people">${Object.entries(byDesk).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<span class="pill">${escapeHtml(k)} · <b>${v}</b></span>`).join(" ")}</div></div>` : ""}
     <div class="cd-filters" style="margin-bottom:6px;">
