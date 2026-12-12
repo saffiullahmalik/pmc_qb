@@ -11381,7 +11381,9 @@ function renderDashMerit(body){
   const rk = (r,f)=>r[f]==null ? `<span class="hint">—</span>` : `${r[f]}${r[f+"Tied"]?"=":""}`;
   const th = (k,l,t)=>`<th data-mt-sort="${k}" class="mt-th ${mtSort.k===k?"on":""}" ${t?`title="${escapeHtml(t)}"`:""}>${l}${mtSort.k===k?(mtSort.dir>0?" ▲":" ▼"):""}</th>`;
   const miss = (r,k)=>r.missing?.includes(k) ? ` <span title="${cfg.missing==="zero"?"No score — counted as 0":"No score — left out, other weights scaled up"}" class="cd-warn">*</span>` : "";
-  const totals = {ranked: rows.filter(r=>r.rankable).length, prov: rows.filter(r=>r.status==="provisional").length, out: rows.filter(r=>!r.rankable).length, absent: absent.length, missing: rows.filter(r=>r.missing.length).length};
+  const inC = r=>!mtF.center || (r.center||r.testCity)===mtF.center;
+  const cRows = rows.filter(inC), cAbsent = absent.filter(inC);
+  const totals = {ranked: cRows.filter(r=>r.rankable).length, prov: cRows.filter(r=>r.status==="provisional").length, out: cRows.filter(r=>!r.rankable).length, absent: cAbsent.length, missing: cRows.filter(r=>r.missing.length).length};
   let compareHtml = "";
   if(trialOn){
     const N = +mtF.top || 10;
@@ -11395,9 +11397,15 @@ function renderDashMerit(body){
       </tbody></table></div><p class="hint" style="margin:6px 0 0;">The table shows the trial ranks; the Δ column is how far each student moved (▲ up / ▼ down). Nothing is saved until you click a Save button.</p></div>`;
   }
   const usesLine = MERIT_USES_LINE();
-  body.innerHTML = `${dayChips}
+  // Centre buttons next to the day buttons (Dec 2026, real request: "after the
+  // date filter add a centre filter to select one centre and get the result").
+  // Same filter as the Centre dropdown below (mtF.center).
+  const centreChips = centres.length>1 ? `<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:0 0 10px;"><span class="hint">Centre:</span><div class="cd-chips">
+    <button class="${!mtF.center?"active":""}" data-mt-centre="">All centres (${pool.length})</button>
+    ${centres.map(c=>`<button class="${mtF.center===c?"active":""}" data-mt-centre="${escapeHtml(c)}">📍 ${escapeHtml(c)} (${pool.filter(r=>(r.center||r.testCity)===c).length})</button>`).join("")}</div></div>` : "";
+  body.innerHTML = `${dayChips}${centreChips}
     <div class="cd-kpis">
-      ${cdKpi(rows.length, "Results"+(cdDay?` · ${escapeHtml(cdDay)}`:""))}${cdKpi(totals.ranked, "Ranked", "good")}
+      ${cdKpi(cRows.length, "Results"+(cdDay?` · ${escapeHtml(cdDay)}`:"")+(mtF.center?` · ${escapeHtml(mtF.center)}`:""))}${cdKpi(totals.ranked, "Ranked", "good")}
       ${cdKpi(totals.prov, "Provisional (VSS decision)", totals.prov?"warn":"")}
       ${cdKpi(totals.out, "Not ranked (excluded / not counted)", totals.out?"bad":"")}
       ${cdKpi(totals.absent, "No result (absent)")}
@@ -11476,6 +11484,7 @@ function renderDashMerit(body){
   document.getElementById("mt-prov")?.addEventListener("click", ()=>setF("status","provisional"));
   document.getElementById("mt-more")?.addEventListener("click", ()=>{ mtShow = 1e9; renderDashboardBody(); });
   wireCdDayChips(body);
+  body.querySelectorAll("[data-mt-centre]").forEach(b=>b.addEventListener("click", ()=>setF("center", b.dataset.mtCentre)));
   body.querySelectorAll("[data-mt-sort]").forEach(h=>h.addEventListener("click", ()=>{
     const k = h.dataset.mtSort;
     if(mtSort.k===k) mtSort.dir = -mtSort.dir;
