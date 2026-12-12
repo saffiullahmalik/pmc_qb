@@ -10282,6 +10282,39 @@ function updateSyncPill(){
 }
 window.addEventListener("online", ()=>{ updateSyncPill(); updateNetBanner(); });
 window.addEventListener("offline", ()=>{ updateSyncPill(); updateNetBanner(); });
+// Registration desk, day by day, one tile per centre (Dec 2026, real request:
+// "at admin end reg desk tab put students day wise on centre — those verified
+// at the desk — a complete day-wise tile of every centre"). Day and centre
+// come from the round's student list.
+function regDayCentreTilesHtml(all, regOf){
+  const cOf = s=>s.center||s.testCity||"(no centre)", dOf = s=>s.testDay||"(no day)";
+  const days = Array.from(new Set(all.map(dOf))).sort((a,b)=>(a==="(no day)")-(b==="(no day)") || a.localeCompare(b));
+  const tile = (ce, list)=>{
+    const n = list.length, v = list.filter(s=>regOf(s)==="verified").length, r = list.filter(s=>regOf(s)==="rejected").length, w = n-v-r;
+    const pct = n ? Math.round(v/n*100) : 0;
+    return `<div class="pb-cent">
+      <div class="pb-cent-h"><b>📍 ${escapeHtml(ce)}</b><span><b>${v}</b> / ${n} verified · ${pct}%</span></div>
+      <div class="cd-bar"><span style="width:${pct}%"></span></div>
+      <div class="pb-nums">
+        <div class="pb-stay"><b>${v}</b><span>✓ verified</span></div>
+        <div class="pb-pend"><b>${w}</b><span>not at desk yet</span></div>
+        <div class="pb-decl"><b>${r}</b><span>✗ not verified</span></div>
+        <div><b>${list.filter(s=>s.deskPhoto).length}</b><span>📷 photo</span></div>
+        <div><b>${list.filter(s=>s.certificate).length}</b><span>🏅 certificate</span></div>
+      </div></div>`;
+  };
+  const section = (title, list, cls)=>{
+    const cents = Array.from(new Set(list.map(cOf))).sort();
+    const v = list.filter(s=>regOf(s)==="verified").length;
+    return `<div class="pb-day ${cls||""}"><div class="pb-day-h">${title}<span>${v} of ${list.length} verified${list.length?` (${Math.round(v/list.length*100)}%)`:""}</span></div>
+      <div class="pb-cents">${cents.map(ce=>tile(ce, list.filter(s=>cOf(s)===ce))).join("")}</div></div>`;
+  };
+  const realDays = days.filter(d=>d!=="(no day)");
+  return `<div class="cd-card"><div class="cd-card-title">Verified at the desk — day by day, every centre</div>
+    ${days.map(d=>section(`📅 ${escapeHtml(d)}`, all.filter(s=>dOf(s)===d))).join("")}
+    ${realDays.length>1 ? section("🗓 All days — total per centre", all, "pb-total") : ""}
+  </div>`;
+}
 function renderDashRegistration(body){
   ensureCdStudentsLive(cdGroup);
   ensureCdContacts(cdGroup);
@@ -10300,9 +10333,7 @@ function renderDashRegistration(body){
   const checks = s=>REG_CHECKS.map(c=>s.registration?.checks?.[c.k]==="ok"?"✓":s.registration?.checks?.[c.k]==="no"?"✗":"·").join(" ");
   body.innerHTML = `
     <div class="cd-kpis">${cdKpi(all.length,"On the student list")}${cdKpi(n.verified,"Verified at the desk","good")}${cdKpi(all.filter(s=>s.deskPhoto).length,"Live photo taken")}${cdKpi(all.filter(s=>s.deskSlip).length,"Slip given")}${cdKpi(all.filter(s=>s.certificate).length,"Certificate written")}${cdKpi(n.rejected,"Not verified",n.rejected?"bad":"")}${(()=>{ const k = all.filter(s=>(DOB_SEV[s.registration?.dob?.flag]||0)>=1).length; return cdKpi(k,"Date of birth differs",k?"warn":""); })()}${cdKpi(n.waiting,"Not at the desk yet",n.waiting?"warn":"")}${cdContacts.size?cdKpi(confirmedWaiting,"Confirmed attending, not yet arrived",confirmedWaiting?"warn":""):""}</div>
-    ${Object.keys(byCenter).length ? `<div class="cd-card"><div class="cd-card-title">By centre</div><div class="table-wrap"><table class="data cd-table"><thead><tr><th>Centre</th><th>On list</th><th>Verified</th><th>Not verified</th><th>Waiting</th><th>Progress</th></tr></thead><tbody>
-      ${Object.entries(byCenter).sort((a,b)=>a[0].localeCompare(b[0])).map(([k,r])=>{ const pct = r.total?Math.round(r.verified/r.total*100):0; return `<tr><td>${escapeHtml(k)}</td><td class="mono">${r.total}</td><td class="mono">${r.verified}</td><td class="mono ${r.rejected?"cd-bad":""}">${r.rejected}</td><td class="mono">${r.waiting}</td><td><div class="cd-bar"><span style="width:${pct}%"></span></div><span class="hint mono">${pct}%</span></td></tr>`; }).join("")}
-    </tbody></table></div></div>` : ""}
+    ${all.length ? regDayCentreTilesHtml(all, regOf) : ""}
     ${Object.keys(byDesk).length ? `<div class="cd-card"><div class="cd-card-title">Registrations by desk person</div><div class="cd-people">${Object.entries(byDesk).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<span class="pill">${escapeHtml(k)} · <b>${v}</b></span>`).join(" ")}</div></div>` : ""}
     <div class="cd-filters" style="margin-bottom:6px;">
       <input type="search" id="rg-q" placeholder="Search name, Form B, roll no" value="${escapeHtml(rgQuery)}" style="min-width:220px;" />
