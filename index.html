@@ -8735,9 +8735,16 @@ let rdSel = 0, rdNumPad = (()=>{ try{ return localStorage.getItem("pmcqb-rd-nump
 function rdDeskCard(s, qv, why, selected){
   return `<button type="button" class="re-card${selected?" rd-sel":""}" data-rd-open="${escapeHtml(s.formB)}">${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}<div class="re-card-main"><b>${deskHighlight(s.name||"—", qv)}</b> <span class="mono hint">${deskHighlight(s.formB, qv)}</span>${why?` <span class="pill" style="font-size:11px;">${escapeHtml(why)}</span>`:""}<div class="hint">${escapeHtml([s.fatherName?"s/o "+s.fatherName:"", s.category, s.center, s.testDay].filter(Boolean).join(" · "))}</div>${s.vssFlag?`<div class="hint" style="color:var(--gold); font-weight:600;">⚑ Already in VSS — ask how many classes${s.registration?.vssClasses!=null?` (said ${s.registration.vssClasses})`:""}</div>`:""}${s.registration?.dob?.flag && s.registration.dob.flag!=="match" && s.registration.dob.flag!=="norecord" ? `<div>${dobPill(s.registration.dob, true)}</div>` : ""}</div><div class="re-card-status">${regStatusPill(s)}<div class="hint" style="margin-top:3px;">${s.deskPhoto?"📷 ✓":"📷 —"} ${s.deskSlip?"🎫 ✓":""} ${s.certificate?"🏅 ✓":""}</div>${selected?`<div class="hint rd-enter">↵ Enter</div>`:""}</div></button>`;
 }
+let rdDay = (()=>{ try{ return localStorage.getItem("pmcqb-rd-day")||""; }catch(e){ return ""; } })();
 function renderRdList(){
   const body = document.getElementById("rd-body"); if(!body) return;
-  const all = [...rdList.values()];
+  const everyone = [...rdList.values()];
+  // Test day filter (Dec 2026, real request: "add day filter on reg desk") -- per device, like the centre
+  const dayCount = {}; everyone.forEach(s=>{ const k = String(s.testDay||"").trim(); dayCount[k] = (dayCount[k]||0)+1; });
+  const days = Object.keys(dayCount).filter(Boolean).sort((a,b)=>parseDayDate(a)-parseDayDate(b) || a.localeCompare(b));
+  if(rdDay && !dayCount[rdDay]) rdDay = "";
+  const all = rdDay ? everyone.filter(s=>String(s.testDay||"").trim()===rdDay) : everyone;
+  const dayChips = days.length>1 || (days.length===1 && dayCount[""]) ? `<div class="cd-chips" id="rd-days"><button type="button" class="${!rdDay?"active":""}" data-rd-day="">All days (${everyone.length})</button>${days.map(d=>`<button type="button" class="${rdDay===d?"active":""}" data-rd-day="${escapeHtml(d)}">📅 ${escapeHtml(d)} (${dayCount[d]})</button>`).join("")}</div>` : "";
   const TABS = rdTabsNow();
   if(!TABS.some(t=>t[0]===rdTab)) rdTab = TABS[0][0];
   const groups = Object.fromEntries(TABS.map(([k,,f])=>[k, all.filter(f)]));
@@ -8748,17 +8755,19 @@ function renderRdList(){
       <button type="button" class="btn" id="rd-pad" title="Switch keyboard">${rdNumPad?"abc":"123"}</button>
       <button type="button" class="btn" id="rd-clear" title="Clear" ${rdQuery?"":"hidden"}>✕</button>
     </div>
+    ${dayChips}
     <div class="re-tabs" id="rd-tabs">${TABS.map(([k,l])=>`<button type="button" class="${rdTab===k&&!rdQuery.trim()?"active":""}" data-rd-tab="${k}">${l} <b>${rdReady?groups[k].length:"…"}</b></button>`).join("")}</div>
     ${rdStation==="photo" ? `<p class="hint" style="margin:4px 2px;">Photo station: find the student, tap them, and the camera opens. The photo is taken when the face is straight and in the oval; check it and Save.</p>`
       : rdStation==="cert" ? `<p class="hint" style="margin:4px 2px;">Certificate station: students appear here as soon as the desk verifies them (first verified at the top). Tap a student, copy the name exactly as shown, then press <b>Certificate written</b> — they move to "Written", on every phone, so nobody writes a second one.</p>`
-      : rdStation==="slip" ? `<p class="hint" style="margin:4px 2px;">Slip station: search the student and tap them. A slip can be handed over only when the <b>photo</b> (Desk 1–3) and the <b>verification</b> (Desk 4–7) are both done; otherwise the screen says which step is missing. Press <b>Slip handed over</b> when you give it.${groups.slipwait?.length ? ` <button class="btn small" id="rd-slip-all">🖨 Print the ${groups.slipwait.length} ready slips (8 per page)</button>` : ""}</p>` : ""}
+      : rdStation==="slip" ? `<p class="hint" style="margin:4px 2px;">Slip station: search the student and tap them. A slip can be handed over only when the <b>photo</b> (Desk 1–3) and the <b>verification</b> (Desk 4–7) are both done; otherwise the screen says which step is missing. Press <b>Slip handed over</b> when you give it.The slips are pre-printed: find the student's slip by roll number and hand it over.</p>` : ""}
     <div id="rd-results"></div>`;
   let list = [];
   const paint = ()=>{
     const qv = rdQuery.trim(), d = qv.replace(/\D/g,"");
     const box = document.getElementById("rd-results"); if(!box) return;
     let hits;
-    if(qv){ hits = deskSearch(all, qv); }
+    let otherDay = false;
+    if(qv){ hits = deskSearch(all, qv); if(!hits.length && rdDay){ hits = deskSearch(everyone, qv); otherDay = hits.length>0; } }
     else {
       const src = groups[rdTab];
       const sorted = src.slice().sort(rdStation==="cert"
@@ -8768,20 +8777,23 @@ function renderRdList(){
     }
     list = hits.map(h=>h.s);
     if(rdSel>=list.length) rdSel = 0;
-    const exactFb = d.length===13 && list.some(s=>String(s.formB).replace(/\D/g,"")===d);
+    const exactFb = d.length===13 && everyone.some(s=>String(s.formB).replace(/\D/g,"")===d);
     const walkIn = qv && d.length===13 && !exactFb && rdStation!=="slip" && rdStation!=="photo" && rdStation!=="cert"
       ? `<div class="callout" style="margin:6px 0;">Form B ${d} is not on this round's list${rdCenter?" at this centre":""}. <button class="btn small" id="rd-walkin">Look up the profile / add as walk-in</button></div>` : "";
     const where = qv && list.length ? `<div class="hint" style="margin:6px 2px 0;">${list.length} found${list.length>80?" — showing the best 80, type more to narrow":""} · searching every tab. ${list.length>1?"↑ ↓ to choose, Enter to open.":"Enter to open."}</div>` : "";
-    box.innerHTML = walkIn + where + (list.length
+    const otherNote = otherDay ? `<div class="callout warn" style="margin:6px 0;">Not on <b>${escapeHtml(rdDay)}</b> — found on another test day (shown below with their day). Check with the admin before registering.</div>` : "";
+    box.innerHTML = walkIn + otherNote + where + (list.length
       ? hits.slice(0,80).map((h,i)=>rdDeskCard(h.s, qv, qv ? [h.why, tabName(TABS.find(([,,f])=>f(h.s))?.[0])].filter(Boolean).join(" · ") : "", qv && i===rdSel)).join("")
-      : `<div class="hint" style="margin:12px 2px;">${qv ? (walkIn ? "" : `No match for “${escapeHtml(qv)}”. Try the last 4 digits of the Form B or phone, or part of the name.`) : (rdTab==="waiting" || rdTab==="needphoto" || rdTab==="slipwait" || rdTab==="certwait") ? "Nobody waiting. 🎉" : "None."}</div>`);
+      : `<div class="hint" style="margin:12px 2px;">${qv ? (walkIn ? "" : `No match for “${escapeHtml(qv)}”${rdDay?` on ${escapeHtml(rdDay)} <button class="btn small" id="rd-day-all">Search all days</button>`:""}. Try the last 4 digits of the Form B or phone, or part of the name.`) : (rdTab==="waiting" || rdTab==="needphoto" || rdTab==="slipwait" || rdTab==="certwait") ? "Nobody waiting. 🎉" : "None."}</div>`);
     document.getElementById("rd-walkin")?.addEventListener("click", ()=>rdWalkIn(d));
+    document.getElementById("rd-day-all")?.addEventListener("click", ()=>{ rdDay = ""; try{ localStorage.setItem("pmcqb-rd-day", ""); }catch(_){} renderRdList(); });
     box.querySelectorAll("[data-rd-open]").forEach(b=>b.addEventListener("click", ()=>rdOpenByStation(b.dataset.rdOpen)));
     document.getElementById("rd-clear").hidden = !rdQuery;
     body.querySelectorAll("[data-rd-tab]").forEach(b=>b.classList.toggle("active", !qv && b.dataset.rdTab===rdTab));
   };
   paint();
   body.querySelectorAll("[data-rd-tab]").forEach(b=>b.addEventListener("click", ()=>{ rdTab = b.dataset.rdTab; rdQuery = ""; rdSel = 0; renderRdList(); }));
+  body.querySelectorAll("[data-rd-day]").forEach(b=>b.addEventListener("click", ()=>{ rdDay = b.dataset.rdDay; try{ localStorage.setItem("pmcqb-rd-day", rdDay); }catch(_){} rdSel = 0; renderRdList(); }));
   const q = document.getElementById("rd-q");
   // only the results redraw while typing, so the box keeps focus and the phone keyboard stays up
   q.addEventListener("input", ()=>{ rdQuery = q.value; rdSel = 0; paint(); });
@@ -8793,7 +8805,6 @@ function renderRdList(){
   document.getElementById("rd-clear").addEventListener("click", ()=>{ rdQuery = ""; q.value = ""; rdSel = 0; paint(); q.focus(); });
   document.getElementById("rd-pad").addEventListener("click", ()=>{ rdNumPad = !rdNumPad; try{ localStorage.setItem("pmcqb-rd-numpad", rdNumPad?"1":"0"); }catch(_){} q.setAttribute("inputmode", rdNumPad?"numeric":"search"); document.getElementById("rd-pad").textContent = rdNumPad?"abc":"123"; q.blur(); setTimeout(()=>q.focus(), 30); });
   if(window.matchMedia("(pointer:fine)").matches && !rdOpen){ q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
-  document.getElementById("rd-slip-all")?.addEventListener("click", ()=>printDeskSlips(groups.slipwait));
 }
 function rdOpenByStation(formB){
   const s = rdList.get(formB); if(!s) return;
@@ -9092,17 +9103,15 @@ function openSlipDialog(s0){
     ${step(k.photo, "Step 1 — Photo", "Photo step is missing", "a Photo desk (Desk 1, 2 or 3)")}
     ${step(k.verified, "Step 2 — Verification", k.rejected ? "Marked NOT verified at the desk"+(s.registration?.remark?` (${escapeHtml(s.registration.remark)})`:"") : "Verification is missing", "a Verification desk (Desk 4, 5, 6 or 7)")}
     ${h ? `<div class="callout" style="border-color:var(--accent); margin-top:8px;">✓ Slip already handed over by <b>${escapeHtml(h.byName||h.by||"—")}</b> · ${fmtDate(h.at)}. <b>Don't give another one.</b></div>`
-      : k.ready ? `<div class="callout" style="border-color:var(--accent); margin-top:8px;">Both steps done — give the student their admit slip${s.rollNo?` (roll <b>${s.rollNo}</b>)`:""}, then press <b>Slip handed over</b>.</div>`
+      : k.ready ? `<div class="callout" style="border-color:var(--accent); margin-top:8px;">Both steps done — give the student their pre-printed admit slip${s.rollNo?` (roll <b>${s.rollNo}</b>)`:""}, then press <b>Slip handed over</b>.</div>`
       : `<div class="callout warn" style="margin-top:8px;"><b>Don't give the slip yet.</b> ${!k.photo && !k.verified ? "Photo and verification are both missing — Photo desk first, then Verification." : !k.photo ? "The photo is missing." : "The verification is missing."}</div>`}
     <div style="display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; margin-top:12px;">
       ${h && canManageContests ? `<button class="btn" id="slip-undo" style="color:var(--red);">↺ Not handed over (undo)</button>` : ""}
-      ${k.ready ? `<button class="btn" id="slip-print">🖨 Print slip</button>` : ""}
       <button class="btn" id="slip-close">Close</button>
       ${!h && k.ready ? `<button class="btn primary" id="slip-done" style="font-size:16px;">✓ Slip handed over</button>` : ""}
     </div></div></div>`;
   const after = ()=>{ close(); rdQuery = ""; renderRdList(); };
   document.getElementById("slip-close").addEventListener("click", close);
-  document.getElementById("slip-print")?.addEventListener("click", ()=>{ close(); printDeskSlips([s]); });
   document.getElementById("slip-done")?.addEventListener("click", async e=>{
     e.target.disabled = true;
     const at = new Date().toISOString(), mark = {at, by:currentUser.email, byName:currentUser.displayName||currentUser.email};
@@ -9252,10 +9261,9 @@ async function rdSave(s, status){
     const body = document.getElementById("rd-body");
     body.innerHTML = `<div class="rd-done"><div class="hint">Roll number for</div><div style="font-size:18px; font-weight:700;">${escapeHtml(s.name||s.formB)}</div><div class="rd-big-roll mono">${res.roll}</div>
       <div class="hint">${res.assigned ? "New roll number given" : "Roll number already on record"} · ${escapeHtml(s.category||"")}${s.center?` · ${escapeHtml(s.center)}`:""}</div>
-      <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:16px;"><button class="btn" id="rd-slip1" style="min-height:48px;">🖨 Print admit slip</button><button class="btn primary" id="rd-next" style="min-height:48px; min-width:200px; justify-content:center;">Next student</button></div>
+      <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:16px;"><button class="btn primary" id="rd-next" style="min-height:48px; min-width:200px; justify-content:center;">Next student</button></div>
       <div class="hint" style="margin-top:6px;">Or send the student to the slip desk.</div></div>`;
     document.getElementById("rd-next").addEventListener("click", ()=>{ rdOpen = null; rdQuery = ""; renderRdList(); });
-    document.getElementById("rd-slip1").addEventListener("click", ()=>{ const cur = rdList.get(s.formB) || s; printDeskSlips([{...cur, rollNo: res.roll, registration:{...(cur.registration||{}), status:"verified"}}]); });
   }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); btns.forEach(b=>b && (b.disabled = false)); }
 }
 async function renderRegLog(){
