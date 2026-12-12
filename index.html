@@ -11323,10 +11323,13 @@ function renderDashMerit(body){
   const MS = trialOn ? computeMerit(cdGroup, saved) : null;
   const levels = cdLevel ? [cdLevel] : M.levels.filter(l=>M.byLevel[l]?.papers.length);
   const rankField = MT_RANKS.find(x=>x[0]===mtRankBy)?.[2] || "catRank";
-  const rows = M.rows.filter(r=>levels.includes(r.level));
+  const dayOf = cdDayOfFn();
+  const rowsAllDays = M.rows.filter(r=>levels.includes(r.level));
+  const dayChips = cdDayChipsHtml(d=>rowsAllDays.filter(r=>!d || dayOf(r.formB, r.testDay)===d).length);
+  const rows = cdDay ? rowsAllDays.filter(r=>dayOf(r.formB, r.testDay)===cdDay) : rowsAllDays;
   const savedBy = MS ? new Map(MS.rows.map(r=>[r.formB+"|"+r.level, r])) : null;
   const deltaOf = r=>{ if(!savedBy) return null; const s = savedBy.get(r.formB+"|"+r.level); if(!s || s[rankField]==null || r[rankField]==null) return null; return s[rankField]-r[rankField]; };
-  const absent = levels.flatMap(l=>(M.byLevel[l]?.absent||[]).map(s=>({formB:s.formB, level:l, name:s.name||"", school:s.school||"", district:s.district||"", city:s.city||"", center:s.center||"", testCity:s.testCity||"", rollNo:s.rollNo??null, phone:s.phone||"", status:"absent", r1:meritNum(s.round1Score), r2:meritNum(s.round2Score), vssFinal:meritNum(s.vssFinalScore), comp:{}, missing:[], final:null})));
+  const absent = levels.flatMap(l=>(M.byLevel[l]?.absent||[]).filter(s=>!cdDay || (s.testDay||"")===cdDay).map(s=>({formB:s.formB, level:l, name:s.name||"", school:s.school||"", district:s.district||"", city:s.city||"", center:s.center||"", testCity:s.testCity||"", rollNo:s.rollNo??null, phone:s.phone||"", status:"absent", r1:meritNum(s.round1Score), r2:meritNum(s.round2Score), vssFinal:meritNum(s.vssFinalScore), comp:{}, missing:[], final:null})));
   const pool = mtF.status==="absent" ? absent : rows;
   const opts = f=>Array.from(new Set(pool.map(f).filter(Boolean))).sort((a,b)=>a.localeCompare(b));
   const dists = opts(r=>r.district||r.city), schools = opts(r=>r.school), centres = opts(r=>r.center||r.testCity);
@@ -11369,9 +11372,9 @@ function renderDashMerit(body){
       </tbody></table></div><p class="hint" style="margin:6px 0 0;">The table shows the trial ranks; the Δ column is how far each student moved (▲ up / ▼ down). Nothing is saved until you click a Save button.</p></div>`;
   }
   const usesLine = MERIT_USES_LINE();
-  body.innerHTML = `
+  body.innerHTML = `${dayChips}
     <div class="cd-kpis">
-      ${cdKpi(rows.length, "Results")}${cdKpi(totals.ranked, "Ranked", "good")}
+      ${cdKpi(rows.length, "Results"+(cdDay?` · ${escapeHtml(cdDay)}`:""))}${cdKpi(totals.ranked, "Ranked", "good")}
       ${cdKpi(totals.prov, "Provisional (VSS decision)", totals.prov?"warn":"")}
       ${cdKpi(totals.out, "Not ranked (excluded / not counted)", totals.out?"bad":"")}
       ${cdKpi(totals.absent, "No result (absent)")}
@@ -11403,7 +11406,7 @@ function renderDashMerit(body){
       <button class="btn small" id="mt-xlsx">⬇ This table (Excel)</button>
       <button class="btn small" id="cd-ceremony">🎤 Ceremony sheet</button>
     </div>
-    <p class="hint" style="margin:4px 0 6px;">${list.length} student(s) shown${cdLevel?` in ${escapeHtml(cdLevel)}`:" — all categories"}. Ranks are always worked out over the whole category (or all categories), not just the filtered rows. Click a column heading to sort.${mtRankBy!=="cat"&&mtRankBy!=="all"?` Sorted by ${escapeHtml(mtRankBy)}, then rank inside it.`:""}</p>
+    <p class="hint" style="margin:4px 0 6px;">${list.length} student(s) shown${cdLevel?` in ${escapeHtml(cdLevel)}`:" — all categories"}${cdDay?` sitting on ${escapeHtml(cdDay)}`:""}. Ranks are always worked out over the whole category (or all categories), not just the filtered rows. Click a column heading to sort.${mtRankBy!=="cat"&&mtRankBy!=="all"?` Sorted by ${escapeHtml(mtRankBy)}, then rank inside it.`:""}</p>
     ${list.length===0 ? emptyState(mtF.status==="absent" ? "Everyone on the list has a result." : "No students match.") : `
     <div class="cd-card" style="padding:0;"><div class="table-wrap"><table class="data cd-table mt-table">
       <thead><tr>${th("rank", MT_RANKS.find(x=>x[0]===mtRankBy)[0]==="cat"?"Rank":"Rank*", "Rank within: "+MT_RANKS.find(x=>x[0]===mtRankBy)[1])}${trialOn?th("delta","Δ","Places moved compared with the saved formula"):""}${th("roll","Roll")}${th("name","Name")}${cdLevel?"":th("cat","Category")}${th("district","District")}${th("school","School")}${th("centre","Centre")}
@@ -11448,6 +11451,7 @@ function renderDashMerit(body){
   document.getElementById("mt-clear")?.addEventListener("click", ()=>{ mtF = {district:"", school:"", center:"", status:"", q:"", top:""}; mtShow = 200; renderDashboardBody(); });
   document.getElementById("mt-prov")?.addEventListener("click", ()=>setF("status","provisional"));
   document.getElementById("mt-more")?.addEventListener("click", ()=>{ mtShow = 1e9; renderDashboardBody(); });
+  wireCdDayChips(body);
   body.querySelectorAll("[data-mt-sort]").forEach(h=>h.addEventListener("click", ()=>{
     const k = h.dataset.mtSort;
     if(mtSort.k===k) mtSort.dir = -mtSort.dir;
@@ -12284,27 +12288,50 @@ async function loadAndRenderDashboard(){
   renderDashboardBody();
 }
 // Entry/checking progress for a round (optionally one category).
-function dashProgress(group, level){
+/* Test day on Responses and Results (Dec 2026, real request: "response and
+   result dashboard should be date wise"). A student's day is the round
+   list's testDay (else the day saved on their result). cdDay "" = all days. */
+let cdDay = "";
+function cdDayMap(){ return new Map((studentsCache||[]).map(s=>[s.formB, s.testDay||""])); }
+function cdDayOfFn(){ const m = cdDayMap(); return (formB, fallback)=>m.get(formB) || fallback || ""; }
+function cdDaysList(){
+  const set = new Set((studentsCache||[]).map(s=>s.testDay).filter(Boolean));
+  return Array.from(set).sort((a,b)=>(parseDayDate(a)-parseDayDate(b)) || a.localeCompare(b));
+}
+function parseDayDate(d){ const m = String(d||"").match(/(\d{1,2})\s+([A-Za-z]{3})/); if(!m) return 9e15; const t = Date.parse(m[1]+" "+m[2]+" 2026"); return isNaN(t) ? 9e15 : t; }
+function cdDayChipsHtml(countOf){
+  const days = cdDaysList();
+  if(days.length<2){ if(cdDay && !days.includes(cdDay)) cdDay = ""; return ""; }
+  if(cdDay && !days.includes(cdDay)) cdDay = "";
+  return `<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:0 0 10px;"><span class="hint">Test day:</span><div class="cd-chips">
+    <button class="${!cdDay?"active":""}" data-cd-day="">All days${countOf?` (${countOf("")})`:""}</button>
+    ${days.map(d=>`<button class="${cdDay===d?"active":""}" data-cd-day="${escapeHtml(d)}">📅 ${escapeHtml(d)}${countOf?` (${countOf(d)})`:""}</button>`).join("")}</div></div>`;
+}
+function wireCdDayChips(body){ body.querySelectorAll("[data-cd-day]").forEach(b=>b.addEventListener("click", ()=>{ cdDay = b.dataset.cdDay; if(typeof mtShow!=="undefined") mtShow = 200; renderDashboardBody(); })); }
+function dashProgress(group, level, day){
   const papers = cdPapers(group, level);
   const paperIds = new Set(papers.map(c=>c.id));
   const levels = new Set(papers.map(c=>c.contestLevel));
-  const subs = (cdSubs||[]).filter(s=>paperIds.has(s.contestId));
-  const all = studentsCache||[];
-  const hasCats = all.some(s=>s.category);
+  const dayOf = cdDayOfFn();
+  const subsAllDays = (cdSubs||[]).filter(s=>paperIds.has(s.contestId));
+  const subs = day ? subsAllDays.filter(s=>dayOf(s.formB, s.testDay)===day) : subsAllDays;
+  const allDays = studentsCache||[];
+  const all = day ? allDays.filter(s=>(s.testDay||"")===day) : allDays;
+  const hasCats = allDays.some(s=>s.category);
   const expected = hasCats ? all.filter(s=>levels.has(s.category)) : all;
   const byFormB = new Map(all.map(s=>[s.formB, s]));
   const blank = ()=>({expected:0, entered:0, scanned:0, verified:0, issue:0, toCheck:0});
-  const tot = blank(), byCenter = {}, byLevel = {}, byPerson = {};
+  const tot = blank(), byCenter = {}, byLevel = {}, byPerson = {}, byDay = {};
   const enteredSet = new Set();
   const row = (map, k)=>map[k] || (map[k] = blank());
-  expected.forEach(s=>{ tot.expected++; row(byCenter, s.center||"(no centre)").expected++; row(byLevel, s.category||"(no category)").expected++; });
+  expected.forEach(s=>{ tot.expected++; row(byCenter, s.center||"(no centre)").expected++; row(byLevel, s.category||"(no category)").expected++; row(byDay, s.testDay||"(no day)").expected++; });
   subs.forEach(sub=>{
     const st = byFormB.get(sub.formB);
     const center = st?.center || sub.center || "(no centre)";
     const lv = sub.contestLevel || "(no category)";
     const key = sub.formB+"|"+lv;
     const first = !enteredSet.has(key); enteredSet.add(key);
-    [tot, row(byCenter, center), row(byLevel, lv)].forEach(r=>{
+    [tot, row(byCenter, center), row(byLevel, lv), row(byDay, dayOf(sub.formB, sub.testDay)||"(no day)")].forEach(r=>{
       if(first) r.entered++;
       if(sub.hasScan) r.scanned++;
       if(sub.verifyStatus==="ok") r.verified++;
@@ -12314,7 +12341,7 @@ function dashProgress(group, level){
     const who = sub.source==="manual_entry" ? (sub.updatedByName||sub.enteredByName||"—") : "Quilgo import";
     byPerson[who] = (byPerson[who]||0)+1;
   });
-  return {papers, subs, tot, byCenter, byLevel, byPerson, hasCats};
+  return {papers, subs, tot, byCenter, byLevel, byPerson, byDay, hasCats};
 }
 function cdKpi(n, label, tone){ return `<div class="cd-kpi ${tone||""}"><div class="n">${n}</div><div class="l">${label}</div></div>`; }
 function cdProgressTable(title, map, firstCol){
@@ -12564,16 +12591,17 @@ function previewScoresImport({header, rows}){
   });
 }
 function renderDashOverview(body){
-  const P = dashProgress(cdGroup, cdLevel);
+  const dayChips = cdDayChipsHtml(d=>dashProgress(cdGroup, cdLevel, d).tot.entered);
+  const P = dashProgress(cdGroup, cdLevel, cdDay);
   const t = P.tot, pend = Math.max(0, t.expected-t.entered);
   const physical = P.papers.some(isContestPhysical);
-  body.innerHTML = `
+  body.innerHTML = `${dayChips}
     <div class="cd-kpis">
-      ${cdKpi(t.expected, "On the student list")}
-      ${(()=>{ const reg = (studentsCache||[]).filter(s=>s.registration?.status==="verified" && (!cdLevel || s.category===cdLevel)).length; return reg ? cdKpi(reg, "Verified at the desk", "good") : ""; })()}
+      ${cdKpi(t.expected, "On the student list"+(cdDay?` · ${escapeHtml(cdDay)}`:""))}
+      ${(()=>{ const reg = (studentsCache||[]).filter(s=>s.registration?.status==="verified" && (!cdLevel || s.category===cdLevel) && (!cdDay || (s.testDay||"")===cdDay)).length; return reg ? cdKpi(reg, "Verified at the desk", "good") : ""; })()}
       ${cdKpi(t.entered, "Results in", "good")}
-      ${(()=>{ const ids = new Set(P.papers.map(c=>c.id)); const n = (cdSubs||[]).filter(s=>ids.has(s.contestId) && s.enteredWithoutRegistration).length; return n ? cdKpi(n, "Entered without registration", "warn") : ""; })()}
-      ${(()=>{ const ids = new Set(P.papers.map(c=>c.id)); const n = (cdSubs||[]).filter(s=>ids.has(s.contestId) && s.cheating).length; return n ? cdKpi(n, "🚩 Reported for cheating (see Results)", "bad") : ""; })()}
+      ${(()=>{ const n = P.subs.filter(s=>s.enteredWithoutRegistration).length; return n ? cdKpi(n, "Entered without registration", "warn") : ""; })()}
+      ${(()=>{ const n = P.subs.filter(s=>s.cheating).length; return n ? cdKpi(n, "🚩 Reported for cheating (see Results)", "bad") : ""; })()}
       ${cdKpi(pend, "Pending entry", pend?"warn":"")}
       ${physical ? cdKpi(t.scanned, "Scanned sheets") : ""}
       ${physical ? cdKpi(t.toCheck, "Waiting for a check", t.toCheck?"warn":"") : ""}
@@ -12582,14 +12610,16 @@ function renderDashOverview(body){
     </div>
     ${!P.hasCats && (studentsCache||[]).length ? `<p class="hint">The student list has no Category column, so every student counts as expected for every category.</p>` : ""}
     ${(studentsCache||[]).length===0 ? `<div class="callout warn">No student list yet — upload it in the <a href="#" data-goto-students>Students</a> tab to see who is still pending.</div>` : ""}
-    ${!cdLevel ? cdProgressTable("By category", P.byLevel, "Category") : ""}
-    ${cdProgressTable("By centre", P.byCenter, "Centre")}
+    ${!cdDay && cdDaysList().length>1 ? cdProgressTable("By test day", P.byDay, "Test day") : ""}
+    ${!cdLevel ? cdProgressTable("By category"+(cdDay?` — ${escapeHtml(cdDay)}`:""), P.byLevel, "Category") : ""}
+    ${cdProgressTable("By centre"+(cdDay?` — ${escapeHtml(cdDay)}`:""), P.byCenter, "Centre")}
     <div class="cd-card"><div class="cd-card-title">Papers in this round${cdLevel?` — ${escapeHtml(cdLevel)}`:""}</div>
       <div class="table-wrap"><table class="data cd-table"><thead><tr><th>Category</th><th>Paper</th><th>Questions</th><th>Results</th><th>Held</th></tr></thead><tbody>
       ${P.papers.slice().sort((a,b)=>LEVELS.indexOf(a.contestLevel)-LEVELS.indexOf(b.contestLevel)||(a.day-b.day)||(a.slot-b.slot)).map(c=>`<tr><td>${escapeHtml(c.contestLevel)}</td><td>${escapeHtml(paperDisplayName(c))}</td><td class="mono">${paperQuestions(c).length}</td><td class="mono">${P.subs.filter(s=>s.contestId===c.id).length}</td><td>${isContestPhysical(c)?"🏫 On paper":"Quilgo"}</td></tr>`).join("")}
       </tbody></table></div></div>
     ${Object.keys(P.byPerson).length ? `<div class="cd-card"><div class="cd-card-title">Entries by person</div><div class="cd-people">${Object.entries(P.byPerson).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<span class="pill">${escapeHtml(k)} · <b>${n}</b></span>`).join(" ")}</div></div>` : ""}`;
   body.querySelector("[data-goto-students]")?.addEventListener("click", e=>{ e.preventDefault(); cdTab = "students"; renderContestDashboard(); });
+  wireCdDayChips(body);
 }
 function renderDashItems(body){
   if(!cdLevel){ body.innerHTML = emptyState("Pick a category above."); return; }
