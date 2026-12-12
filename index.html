@@ -8560,14 +8560,19 @@ let rdUnsub = null, rdFor = "", rdList = new Map(), rdReady = false, rdTab = "wa
 // Desk stations (Dec 2026, real request: "one desk account takes only the
 // photo, another checks the details, another gives the registration slip").
 // Chosen per device; "All steps" does everything at one desk.
-const RD_STATIONS = [["all","All steps"],["photo","📷 Photo"],["verify","✓ Verify"],["slip","🎫 Slip"]];
+// "🏅 Certificate" (Dec 2026, real request: "one person writes the certificate
+// of participation for students verified at registration; he should get an
+// updated list so he never writes duplicates") -- marks students.certificate
+// in a transaction, so two writers can't both take the same student.
+const RD_STATIONS = [["all","All steps"],["photo","📷 Photo"],["verify","✓ Verify"],["slip","🎫 Slip"],["cert","🏅 Certificate"]];
 let rdStation = (()=>{ try{ return localStorage.getItem("pmcqb-rd-station")||"all"; }catch(e){ return "all"; } })();
 const RD_TABS = {
   photo: [["needphoto","Need photo", s=>!s.deskPhoto],["photodone","Photo taken", s=>!!s.deskPhoto]],
   slip: [["slipwait","Verified, no slip yet", s=>s.registration?.status==="verified" && !s.deskSlip],["slipdone","Slip given", s=>!!s.deskSlip]],
+  cert: [["certwait","To write", s=>s.registration?.status==="verified" && !s.certificate],["certdone","Written", s=>!!s.certificate]],
   desk: [["waiting","Waiting", s=>!s.registration],["verified","Verified", s=>s.registration?.status==="verified"],["flagged","Not verified", s=>s.registration && s.registration.status!=="verified"]],
 };
-function rdTabsNow(){ return RD_TABS[rdStation==="photo" ? "photo" : rdStation==="slip" ? "slip" : "desk"]; }
+function rdTabsNow(){ return RD_TABS[rdStation==="photo" ? "photo" : rdStation==="slip" ? "slip" : rdStation==="cert" ? "cert" : "desk"]; }
 function stopRdSubs(){ if(rdUnsub){ rdUnsub(); rdUnsub = null; } rdFor = ""; rdReady = false; }
 function rdRounds(){ return allRoundGroups(true); }
 function renderRegDesk(){
@@ -8618,14 +8623,17 @@ function renderRdList(){
   const isNum = /^[#\s\d-]+$/.test(qv);
   const match = s=>!qv || (isNum ? (d.length<=5 ? +s.rollNo===+d : String(s.formB).includes(d)) : [s.name,s.fatherName,s.school].some(v=>String(v||"").toLowerCase().includes(qv)));
   const src = qv ? all : groups[rdTab];
-  const list = src.filter(match).sort((a,b)=>String(a.name||"").localeCompare(String(b.name||"")));
+  const list = src.filter(match).sort(rdStation==="cert" && !qv
+    ? (rdTab==="certdone" ? (a,b)=>String(b.certificate?.at||"").localeCompare(String(a.certificate?.at||"")) : (a,b)=>String(a.registration?.at||"").localeCompare(String(b.registration?.at||"")))
+    : (a,b)=>String(a.name||"").localeCompare(String(b.name||"")));
   body.innerHTML = `
     <div class="re-tabs">${TABS.map(([k,l])=>`<button type="button" class="${rdTab===k&&!qv?"active":""}" data-rd-tab="${k}">${l} <b>${rdReady?groups[k].length:"…"}</b></button>`).join("")}</div>
     ${rdStation==="photo" ? `<p class="hint" style="margin:4px 2px;">Photo station: find the student, tap them, and the camera opens. The photo is taken when the face is straight and in the oval; check it and Save.</p>`
+      : rdStation==="cert" ? `<p class="hint" style="margin:4px 2px;">Certificate station: students appear here as soon as the desk verifies them (first verified at the top). Tap a student, copy the name exactly as shown, then press <b>Certificate written</b> — they move to "Written", on every phone, so nobody writes a second one.</p>`
       : rdStation==="slip" ? `<p class="hint" style="margin:4px 2px;">Slip station: tap a verified student to print their admit slip, or print everyone waiting at once (8 per page).${groups.slipwait?.length ? ` <button class="btn small" id="rd-slip-all">🖨 Print all ${groups.slipwait.length} (8 per page)</button>` : ""}</p>` : ""}
     <input type="search" id="rd-q" placeholder="Form B (13 digits), roll no or name" value="${escapeHtml(rdQuery)}" inputmode="search" autocomplete="off" style="font-size:16px;" />
-    <div id="rd-results">${list.length ? list.slice(0,80).map(s=>`<button type="button" class="re-card" data-rd-open="${escapeHtml(s.formB)}">${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}<div class="re-card-main"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span><div class="hint">${escapeHtml([s.fatherName?"s/o "+s.fatherName:"", s.category, s.center].filter(Boolean).join(" · "))}</div>${s.vssFlag?`<div class="hint" style="color:var(--gold); font-weight:600;">⚑ Already in VSS — ask how many classes${s.registration?.vssClasses!=null?` (said ${s.registration.vssClasses})`:""}</div>`:""}${s.registration?.dob?.flag && s.registration.dob.flag!=="match" ? `<div>${dobPill(s.registration.dob, true)}</div>` : ""}</div><div class="re-card-status">${regStatusPill(s)}<div class="hint" style="margin-top:3px;">${s.deskPhoto?"📷 ✓":"📷 —"} ${s.deskSlip?"🎫 ✓":""}</div></div></button>`).join("")
-      : `<div class="hint" style="margin:12px 2px;">${qv ? (d.length===13 && rdStation!=="slip" && rdStation!=="photo" ? `Form B ${d} is not enrolled in this round${rdCenter?" at this centre":""}. <button class="btn small" id="rd-walkin">Look up the profile</button>` : "No match. Type all 13 digits of the Form B to look the student up.") : (rdTab==="waiting" || rdTab==="needphoto" || rdTab==="slipwait") ? "Nobody waiting. 🎉" : "None."}</div>`}</div>`;
+    <div id="rd-results">${list.length ? list.slice(0,80).map(s=>`<button type="button" class="re-card" data-rd-open="${escapeHtml(s.formB)}">${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}<div class="re-card-main"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span><div class="hint">${escapeHtml([s.fatherName?"s/o "+s.fatherName:"", s.category, s.center].filter(Boolean).join(" · "))}</div>${s.vssFlag?`<div class="hint" style="color:var(--gold); font-weight:600;">⚑ Already in VSS — ask how many classes${s.registration?.vssClasses!=null?` (said ${s.registration.vssClasses})`:""}</div>`:""}${s.registration?.dob?.flag && s.registration.dob.flag!=="match" ? `<div>${dobPill(s.registration.dob, true)}</div>` : ""}</div><div class="re-card-status">${regStatusPill(s)}<div class="hint" style="margin-top:3px;">${s.deskPhoto?"📷 ✓":"📷 —"} ${s.deskSlip?"🎫 ✓":""} ${s.certificate?"🏅 ✓":""}</div></div></button>`).join("")
+      : `<div class="hint" style="margin:12px 2px;">${qv ? (d.length===13 && rdStation!=="slip" && rdStation!=="photo" && rdStation!=="cert" ? `Form B ${d} is not enrolled in this round${rdCenter?" at this centre":""}. <button class="btn small" id="rd-walkin">Look up the profile</button>` : "No match. Type all 13 digits of the Form B to look the student up.") : (rdTab==="waiting" || rdTab==="needphoto" || rdTab==="slipwait" || rdTab==="certwait") ? "Nobody waiting. 🎉" : "None."}</div>`}</div>`;
   body.querySelectorAll("[data-rd-tab]").forEach(b=>b.addEventListener("click", ()=>{ rdTab = b.dataset.rdTab; rdQuery = ""; renderRdList(); }));
   const q = document.getElementById("rd-q");
   q.addEventListener("input", ()=>{ rdQuery = q.value; renderRdList(); const q2 = document.getElementById("rd-q"); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); });
@@ -8646,7 +8654,56 @@ function rdOpenByStation(formB){
     printDeskSlips([s]);
     return;
   }
+  if(rdStation==="cert"){ openCertDialog(s); return; }
   openRdStudent(formB);
+}
+// Certificate of participation: shows exactly what to write, then marks it
+// written in a transaction (refuses if someone else already marked it).
+function openCertDialog(s){
+  const root = document.getElementById("confirm-root");
+  const close = ()=>{ root.innerHTML = ""; };
+  const c = s.certificate;
+  const notVerified = s.registration?.status!=="verified";
+  const row = (l,v)=>v ? `<div style="margin:6px 0;"><div class="hint">${l}</div><div style="font-size:20px; font-weight:700;">${escapeHtml(String(v))}</div></div>` : "";
+  root.innerHTML = `<div class="overlay" style="z-index:220;"><div class="gate-card" style="width:min(480px,94vw); text-align:left;">
+    <h2 style="margin-top:0; font-size:16px;">🏅 Certificate of participation</h2>
+    ${c ? `<div class="callout" style="border-color:var(--accent);">✓ Already written by <b>${escapeHtml(c.byName||c.by||"—")}</b> · ${fmtDate(c.at)}. <b>Don't write another one.</b></div>` : ""}
+    ${notVerified && !c ? `<div class="callout warn">Not verified at the desk yet — wait until the verify desk verifies this student.</div>` : ""}
+    ${row("Name", s.name)}${row("Father's name", s.fatherName)}${row("School", s.school)}
+    <div style="display:flex; gap:18px; flex-wrap:wrap;">${row("Category", s.category)}${row("Roll number", s.rollNo)}${row("Centre", s.center)}</div>
+    <div style="display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; margin-top:12px;">
+      ${c ? `<button class="btn" id="cert-undo" style="color:var(--red);">↺ Not written (undo)</button>` : ""}
+      <button class="btn" id="cert-close">Close</button>
+      ${!c && !notVerified ? `<button class="btn primary" id="cert-done" style="font-size:16px;">✓ Certificate written</button>` : ""}
+    </div></div></div>`;
+  document.getElementById("cert-close").addEventListener("click", close);
+  document.getElementById("cert-done")?.addEventListener("click", async e=>{
+    e.target.disabled = true;
+    const mark = {at:new Date().toISOString(), by:currentUser.email, byName:currentUser.displayName||currentUser.email};
+    try{
+      const res = await runTransaction(db, async tx=>{
+        const ref = doc(db,"students",s.id), snap = await tx.get(ref);
+        const cur = snap.data()?.certificate;
+        if(cur) return {already:cur};
+        tx.update(ref, {certificate:mark, updatedAt:mark.at});
+        return {ok:true};
+      });
+      if(res.already){ toast(`Already written by ${res.already.byName||res.already.by} — don't write another`); s.certificate = res.already; openCertDialog(s); return; }
+      s.certificate = mark;
+      auditStudent({kind:"registration", formB:s.formB, roster:s.roster, round:rdGroup, summary:`Certificate of participation written${s.rollNo?` (roll ${s.rollNo})`:""}`});
+      close(); toast("🏅 Marked as written"); rdQuery = ""; renderRdList();
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); e.target.disabled = false; }
+  });
+  document.getElementById("cert-undo")?.addEventListener("click", async e=>{
+    if(!(await confirmDialog(`Mark ${s.name||s.formB}'s certificate as NOT written? Only do this if no certificate was actually written for them.`, {danger:true}))) return;
+    e.target.disabled = true;
+    try{
+      await updateDoc(doc(db,"students",s.id), {certificate:deleteField(), updatedAt:new Date().toISOString()});
+      delete s.certificate;
+      auditStudent({kind:"registration", formB:s.formB, roster:s.roster, round:rdGroup, summary:"Certificate mark removed (not written)"});
+      close(); toast("Moved back to “To write”"); renderRdList();
+    }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); e.target.disabled = false; }
+  });
 }
 // A student who is not on this round's list: find the profile and enrol
 // them for their category's paper (marked as a walk-in).
@@ -10241,7 +10298,7 @@ function renderDashRegistration(body){
     .sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name||"").localeCompare(String(b.name||"")));
   const checks = s=>REG_CHECKS.map(c=>s.registration?.checks?.[c.k]==="ok"?"✓":s.registration?.checks?.[c.k]==="no"?"✗":"·").join(" ");
   body.innerHTML = `
-    <div class="cd-kpis">${cdKpi(all.length,"On the student list")}${cdKpi(n.verified,"Verified at the desk","good")}${cdKpi(all.filter(s=>s.deskPhoto).length,"Live photo taken")}${cdKpi(all.filter(s=>s.deskSlip).length,"Slip given")}${cdKpi(n.rejected,"Not verified",n.rejected?"bad":"")}${(()=>{ const k = all.filter(s=>(DOB_SEV[s.registration?.dob?.flag]||0)>=1).length; return cdKpi(k,"Date of birth differs",k?"warn":""); })()}${cdKpi(n.waiting,"Not at the desk yet",n.waiting?"warn":"")}${cdContacts.size?cdKpi(confirmedWaiting,"Confirmed attending, not yet arrived",confirmedWaiting?"warn":""):""}</div>
+    <div class="cd-kpis">${cdKpi(all.length,"On the student list")}${cdKpi(n.verified,"Verified at the desk","good")}${cdKpi(all.filter(s=>s.deskPhoto).length,"Live photo taken")}${cdKpi(all.filter(s=>s.deskSlip).length,"Slip given")}${cdKpi(all.filter(s=>s.certificate).length,"Certificate written")}${cdKpi(n.rejected,"Not verified",n.rejected?"bad":"")}${(()=>{ const k = all.filter(s=>(DOB_SEV[s.registration?.dob?.flag]||0)>=1).length; return cdKpi(k,"Date of birth differs",k?"warn":""); })()}${cdKpi(n.waiting,"Not at the desk yet",n.waiting?"warn":"")}${cdContacts.size?cdKpi(confirmedWaiting,"Confirmed attending, not yet arrived",confirmedWaiting?"warn":""):""}</div>
     ${Object.keys(byCenter).length ? `<div class="cd-card"><div class="cd-card-title">By centre</div><div class="table-wrap"><table class="data cd-table"><thead><tr><th>Centre</th><th>On list</th><th>Verified</th><th>Not verified</th><th>Waiting</th><th>Progress</th></tr></thead><tbody>
       ${Object.entries(byCenter).sort((a,b)=>a[0].localeCompare(b[0])).map(([k,r])=>{ const pct = r.total?Math.round(r.verified/r.total*100):0; return `<tr><td>${escapeHtml(k)}</td><td class="mono">${r.total}</td><td class="mono">${r.verified}</td><td class="mono ${r.rejected?"cd-bad":""}">${r.rejected}</td><td class="mono">${r.waiting}</td><td><div class="cd-bar"><span style="width:${pct}%"></span></div><span class="hint mono">${pct}%</span></td></tr>`; }).join("")}
     </tbody></table></div></div>` : ""}
@@ -10304,7 +10361,8 @@ async function renderAdminUndo(group, enr){
     reg ? `${reg.status==="verified"?"✓ Verified":"✗ Not verified"} by ${escapeHtml(reg.byName||reg.by||"—")} · ${fmtDate(reg.at)}${reg.remark?` · “${escapeHtml(reg.remark)}”`:""}` : "Not at the desk yet",
     st.rollNo!=null ? `Roll ${escapeHtml(String(st.rollNo))}${st.rollFromDesk?" (given at the desk)":" (from the uploaded list)"}` : "",
     st.deskPhoto ? `📷 desk photo ${fmtDate(st.deskPhoto.at)}` : "",
-    st.deskSlip ? `🎫 slip ${fmtDate(st.deskSlip.at)}` : ""].filter(Boolean).join(" · ");
+    st.deskSlip ? `🎫 slip ${fmtDate(st.deskSlip.at)}` : "",
+    st.certificate ? `🏅 certificate written by ${escapeHtml(st.certificate.byName||st.certificate.by||"—")} ${fmtDate(st.certificate.at)}` : ""].filter(Boolean).join(" · ");
   const hasDesk = !!(reg || st.deskPhoto || st.deskSlip || st.rollFromDesk);
   const subLine = x=>`<div class="hint">${escapeHtml(paperShortLabel(x.c))}: entered by ${escapeHtml(x.updatedByName||x.enteredByName||"—")} · ${fmtDate(x.updatedAt)} · ${x.entryMethod==="scan"||x.hasScan?"scanned":"typed"} · ${x.score??0}/${x.totalQuestions??"?"}${x.verifyStatus==="ok"?" · ✓ checked":x.verifyStatus==="issue"?" · ✗ sent back":""}${x.cheating?` · <span style="color:var(--red);">🚩 cheating reported</span>`:""}</div>`;
   const att = contact && (contact.status || contact.accommodation || contact.guests);
@@ -13003,6 +13061,7 @@ async function previewRoundReset(parts){
         if(s.registration || s.regHistory){ patch.registration = deleteField(); patch.regHistory = deleteField(); regs++; }
         if(s.deskPhoto) patch.deskPhoto = deleteField();
         if(s.deskSlip) patch.deskSlip = deleteField();
+        if(s.certificate) patch.certificate = deleteField();
         if(s.rollNo!=null && (s.rollFromDesk || deskRolls.has(s.formB))){ patch.rollNo = deleteField(); patch.rollFromDesk = deleteField(); rolls++; }
         if(s.walkIn) walk++;
         if(!listDeleted && Object.keys(patch).length) plan.updates.push([doc(db,"students",s.id), patch]);

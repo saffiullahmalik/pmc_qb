@@ -379,3 +379,6 @@ Changing anything in the formula shows a **trial ranking**. A Δ column shows ho
 - **Re-creating a removed person:** "Remove" takes away access but keeps their login. If you create the same email again, the portal now asks "A login already exists — give it access again?" and does it. They keep their **old** password; if they've forgotten it, they press "Forgot password?" on the sign-in screen.
 - **Pre-contest managers** no longer see an empty Calls tab on their first sign-in.
 - **Opening the portal** now shows a short loading screen (logo and spinner) until it knows who you are, then either the sign-in screen or only your own tabs. It no longer shows every tab first and then hides them. If the internet drops during this step, the loading screen says so and has a "Try again" button.
+
+### Certificate of participation (registration desk)
+At the Registration Desk, choose the **🏅 Certificate** station. Every student verified at the desk appears under **To write**, first-verified first. Tap a student, copy the name and details exactly as shown, then press **Certificate written**. The student moves to **Written** on every phone at once, so nobody writes a second certificate. If two people tap the same student, the second one is told who already wrote it. Pressed by mistake? Open the student and use **Not written (undo)**.
