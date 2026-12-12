@@ -12832,8 +12832,15 @@ function renderStudentListSection(){
 async function readTableFile(file){
   if(/\.xlsx?$/i.test(file.name)){
     const XLSX = await loadSheetJS();
-    const wb = XLSX.read(await file.arrayBuffer(), {type:"array"});
-    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, defval:"", raw:false});
+    const wb = XLSX.read(await file.arrayBuffer(), {type:"array", cellDates:true});
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const rows = XLSX.utils.sheet_to_json(ws, {header:1, defval:"", raw:false});
+    // Real Excel date cells come back as ISO (yyyy-mm-dd), never as their
+    // displayed text: Excel often shows dates month-first (6/10/14), which
+    // would be read as 6 October (Dec 2026, date of birth upload).
+    const rawRows = XLSX.utils.sheet_to_json(ws, {header:1, defval:"", raw:true});
+    const iso = d=>{ const t = new Date(d.getTime()+12*36e5); return `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,"0")}-${String(t.getDate()).padStart(2,"0")}`; };
+    rows.forEach((r,i)=>{ const rr = rawRows[i]||[]; rr.forEach((v,j)=>{ if(v instanceof Date && !isNaN(v)) r[j] = iso(v); }); });
     const header = (rows.shift()||[]).map(h=>String(h).trim());
     return {header, rows: rows.map(r=>r.map(v=>String(v??""))).filter(r=>r.some(v=>v.trim()!==""))};
   }
