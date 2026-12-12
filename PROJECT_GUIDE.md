@@ -382,3 +382,8 @@ Changing anything in the formula shows a **trial ranking**. A Δ column shows ho
 
 ### Certificate of participation (registration desk)
 At the Registration Desk, choose the **🏅 Certificate** station. Every student verified at the desk appears under **To write**, first-verified first. Tap a student, copy the name and details exactly as shown, then press **Certificate written**. The student moves to **Written** on every phone at once, so nobody writes a second certificate. If two people tap the same student, the second one is told who already wrote it. Pressed by mistake? Open the student and use **Not written (undo)**.
+
+### A student registered in the wrong category (e.g. PMC-6 but really PMC-4)
+1. Contest Dashboard → find the student → change **Category** to the right one → Save. Merit, results and the answer key now follow the new category.
+2. The student can still write on the QR sheet printed for the old category. When it's scanned, Response Entry opens the new category's paper, says "Sheet printed for PMC-6, student sits PMC-4", and marks answer 1 on the sheet as question 1 of the new paper, and so on. Rows that don't match (a bubble row where the new paper has a written answer) are highlighted to type in by hand.
+3. If answers were already entered on the old paper, open the student again (as admin): under "Admin — undo or correct staff mistakes" press **⇄ Mark with the PMC-4 key**, give the reason, and the result moves to the new paper, re-marked.

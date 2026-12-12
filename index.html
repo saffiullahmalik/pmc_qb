@@ -7836,7 +7836,7 @@ async function saveReEntry(c, graded, force){
   let proofSaved = false;
   if(proof?.sheet){
     try{
-      await setDoc(doc(db,"scanProofs",id), {contestId:c.id, formB:s.formB, name:s.name||"", rollNo:s.rollNo??null, center:reCenter||s.center||"", sheet:proof.sheet, photo:proof.photo||"",
+      await setDoc(doc(db,"scanProofs",id), {contestId:c.id, formB:s.formB, name:s.name||"", rollNo:s.rollNo??null, center:reCenter||s.center||"", sheet:proof.sheet, photo:proof.photo||"", sheetContestId: reScan?.moved?.fromId || null,
         scannedBy:by, scannedByName:byName, scannedAt:now, score, totalQuestions:total});
       proofSaved = true;
     }catch(err){ console.error(err); toast("The scanned copy couldn't be stored ("+(err.code||err.message)+") — the answers will still be saved"); }
@@ -7874,6 +7874,7 @@ async function saveReEntry(c, graded, force){
         regStatus, enteredWithoutRegistration: regStatus!=="verified",
         hasScan, scanAt: proofSaved ? now : (existing?.scanAt || null),
         qrMatched: reScan ? !!reScan.qrMatched : (existing?.qrMatched || false),
+        sheetContestId: reScan ? (reScan.moved?.fromId || null) : (existing?.sheetContestId || null),
         verifyStatus: hasScan ? "pending" : "no_scan", verifyNote: "", verifiedBy: null, verifiedByName: null, verifiedAt: null,
       };
       tx.set(ref, body);
@@ -10377,6 +10378,7 @@ async function renderAdminUndo(group, enr){
       ${subs.length ? subs.map(x=>`<div style="margin-top:4px;">${subLine(x)}<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:3px;">
           <button class="btn small" data-au-fix="${escapeHtml(x.c.id)}">✎ Correct answers</button>
           ${x.cheating ? `<button class="btn small" data-au-cheat="${escapeHtml(x.id)}">Clear cheating report</button>` : ""}
+          ${(()=>{ const t = studentPaperForSheet(x.c, st); return t ? `<button class="btn small primary" data-au-move="${escapeHtml(x.id)}" data-au-to="${escapeHtml(t.id)}">⇄ Mark with the ${escapeHtml(t.contestLevel)} key (was ${escapeHtml(x.c.contestLevel)})</button>` : ""; })()}
           <button class="btn small" data-au-del="${escapeHtml(x.id)}" style="color:var(--red);">🗑 Delete this entry</button></div></div>`).join("")
         : `<div class="hint">No answers entered for this student.</div>`}</div>
     <div><b>Calls &amp; attendance</b><div class="hint">${contact ? `${escapeHtml(contact.status ? ({confirmed:"Confirmed",declined:"Not coming",no_response:"No response"})[contact.status]||contact.status : "No answer yet")}${contact.coordinatorName?` · coordinator ${escapeHtml(contact.coordinatorName)}`:""}` : "Not on the calling list"}</div>
@@ -10428,6 +10430,44 @@ async function renderAdminUndo(group, enr){
       after("Cheating report cleared");
     }catch(err){ console.error(err); toast("Couldn't clear ("+(err.code||err.message)+")"); b.disabled = false; }
   }));
+  // Result entered on the old category's paper: re-mark it with the student's
+  // current category's key (answer i -> question i) and move it there.
+  box.querySelectorAll("[data-au-move]").forEach(b=>b.addEventListener("click", async ()=>{
+    const x = subs.find(y=>y.id===b.dataset.auMove), tgt = contests.find(c=>c.id===b.dataset.auTo);
+    if(!x || !tgt) return;
+    const why = reason(); if(!why) return;
+    const fq = paperQuestions(x.c), tq = paperQuestions(tgt);
+    const byQ = new Map((x.answers||[]).map(a=>[a.questionId, a.chosenLabel||""]));
+    const vals = fq.map(q=>{ const v = byQ.get(q.id)||""; return answerTypeOf(q)==="numeric_multi" ? (v ? v.split(" | ") : []) : v; });
+    const tr = translateSheetAnswers(x.c, tgt, vals, {}, {});
+    const answers = tq.map((q,i)=>({questionId:q.id, ...gradeResponse(q, tr.values[i])}));
+    const score = answers.reduce((t,a)=>t+(a.score||0), 0), total = tq.length;
+    const nFlags = Object.keys(tr.flags).length;
+    if(await existingEntryFor(tgt, formB)){ toast(`${st.name||formB} already has a result on the ${tgt.contestLevel} paper — delete one of them first`); return; }
+    if(!(await confirmDialog(`Move ${st.name||formB}'s result from the ${x.c.contestLevel} paper to the ${tgt.contestLevel} paper?\n\nAnswer 1 on the sheet becomes question 1 of ${tgt.contestLevel}, and so on, marked with the ${tgt.contestLevel} key.\nScore: ${x.score??0}/${x.totalQuestions??fq.length} (${x.c.contestLevel} key) → ${score}/${total} (${tgt.contestLevel} key).${nFlags?`\n\n⚠ ${nFlags} question(s) couldn't be carried over (bubble vs box rows differ, or not on the sheet) — they are saved blank and the result is sent back to check against the sheet.`:""}${tr.extraNote?`\n${tr.extraNote}.`:""}`))) return;
+    b.disabled = true;
+    try{
+      const t = now(), newId = `${tgt.id}_${formB}`;
+      const {c:_c, id:_id, ...old} = x;
+      const body = {...old, answers, score, totalQuestions:total, scorePercentage: total ? Math.round(score/total*1000)/10 : 0,
+        completelyFilled: answers.every(a=>a.chosenLabel!==""), contestId:tgt.id, contestLevel:tgt.contestLevel||"", day:tgt.day??null, slot:tgt.slot??null,
+        sheetContestId: x.sheetContestId || x.c.id, movedFrom:{contestId:x.c.id, contestLevel:x.c.contestLevel||"", score:x.score??0, at:t, by, byName, reason:why},
+        updatedBy:by, updatedByName:byName, updatedAt:t,
+        entryHistory:[...(x.entryHistory||[]).slice(-9), {by, byName, at:t, score, kind:"moved_paper", from:x.c.contestLevel||""}],
+        ...(nFlags ? {verifyStatus:"issue", verifyNote:`Moved from ${x.c.contestLevel}: ${nFlags} question(s) need entering from the sheet`, verifiedBy:null, verifiedByName:null, verifiedAt:null} : {})};
+      const batch = writeBatch(db);
+      batch.set(doc(db,"examSubmissions",newId), body);
+      batch.delete(doc(db,"examSubmissions",x.id));
+      if(x.hasScan){
+        const ps = await getDoc(doc(db,"scanProofs",x.id)).catch(()=>null);
+        if(ps?.exists()){ batch.set(doc(db,"scanProofs",newId), {...ps.data(), contestId:tgt.id, sheetContestId: ps.data().sheetContestId || x.c.id, score, totalQuestions:total}); batch.delete(doc(db,"scanProofs",x.id)); }
+      }
+      await batch.commit();
+      auditStudent({kind:"admin_reset", formB, roster, round:group, summary:`Result moved from ${x.c.contestLevel} to ${tgt.contestLevel} paper (${x.score??0} → ${score}/${total}): ${why}`});
+      logActivity("response_moved", `Moved ${st.name||formB}'s result from ${x.c.contestLevel} to ${tgt.contestLevel} (${score}/${total}): ${why}`, tgt.id);
+      after(nFlags ? `Moved — ${nFlags} question(s) to enter from the sheet (sent to Needs fixing)` : "Moved and re-marked");
+    }catch(err){ console.error(err); toast("Couldn't move ("+(err.code||err.message)+")"); b.disabled = false; }
+  }));
   box.querySelectorAll("[data-au-fix]").forEach(b=>b.addEventListener("click", ()=>{
     vfContestId = b.dataset.auFix; vfCenter = ""; vfOpen = formB; vfPendingOpen = true; stopVfSubs();
     closeModal(); switchTab("verify");
@@ -10475,7 +10515,7 @@ async function openRoundStudentEditor(group, formB){
         : `<div class="field" style="margin:0;"><label>${f.l}</label><input name="${f.k}" value="${escapeHtml(cur[f.k]??"")}" ${f.k==="formB"&&formB?"readonly":""} ${f.k==="formB"||f.k==="rollNo"?'inputmode="numeric"':f.num?'inputmode="decimal" placeholder="—"':""} /></div>`).join("")}
     </form>
     <p class="hint">Saved to this round's list and the student's profile${cdContacts.size?", and to the calling list if they're on it":""}. Every change is recorded in the student's history.</p>
-    ${enr ? (()=>{ const ps = roundPaperFor(group, enr); return `<div class="callout" style="margin-top:6px;">Paper: ${!enr.category ? "<b>none</b> — choose a category above" : ps.length ? ps.map(c=>`<b>${escapeHtml(paperDisplayName(c))}</b>${isContestPhysical(c)?"":" <span class=\"hint\">(not yet marked as held on paper)</span>"}`).join(", ") : `<b>no ${escapeHtml(enr.category)} paper in this round yet</b> — build or copy one in the Contests tab`}. <span class="hint">A student sits their category's paper; change the category to change the paper.</span></div>`; })() : ""}
+    ${enr ? (()=>{ const ps = roundPaperFor(group, enr); return `<div class="callout" style="margin-top:6px;">Paper: ${!enr.category ? "<b>none</b> — choose a category above" : ps.length ? ps.map(c=>`<b>${escapeHtml(paperDisplayName(c))}</b>${isContestPhysical(c)?"":" <span class=\"hint\">(not yet marked as held on paper)</span>"}`).join(", ") : `<b>no ${escapeHtml(enr.category)} paper in this round yet</b> — build or copy one in the Contests tab`}. <span class="hint">A student sits their category's paper; change the category to change the paper. If they write on a sheet printed for another category (e.g. a PMC-6 QR sheet), scanning it marks the answers with this category's key automatically.</span></div>`; })() : ""}
     <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">${formB ? `<button class="btn" id="rse-profile">👤 Full profile (photos, history)</button>` : ""}${enr ? `<button class="btn" id="rse-sheet">🖨 Print response sheet</button><button class="btn ghost" id="rse-remove" style="color:var(--red);">Remove from this round</button>` : ""}<span style="flex:1;"></span><button class="btn primary" id="rse-save">${formB?"Save changes":"Add student"}</button></div>
     ${formB && enr && isAdminUser ? `<div class="cd-card" id="rse-admin" style="margin-top:12px; border-left:3px solid var(--red);"><div class="cd-card-title">Admin — undo or correct staff mistakes</div>${loadingState("")}</div>` : ""}`;
   // Photos (Dec 2026, real request: "where is the complete profile with
@@ -10589,6 +10629,12 @@ async function openRoundStudentEditor(group, formB){
       }
       if(isNew || enrPatch.center || enrPatch.category || enrPatch.rollNo!==undefined) await writeStudentSummary(group);
       toast(isNew ? "Student added" : "Saved");
+      if(!isNew && enrPatch.category && cur.category){
+        const olds = cdPapers(group, cur.category).filter(c=>!isContestArchived(c)); let has = false;
+        for(const c of olds){ const d = await getDoc(doc(db,"examSubmissions",`${c.id}_${rec.formB}`)).catch(()=>null); if(d?.exists()){ has = true; break; } }
+        if(has && isAdminUser){ toast(`${rec.name} already has a result on the ${cur.category} paper — use "⇄ Mark with the ${enrPatch.category} key" below to move it`); openRoundStudentEditor(group, rec.formB); if(currentTab==="dashboard") renderDashboardBody(); return; }
+        if(has) toast(`${rec.name} already has a result on the ${cur.category} paper — ask an admin to move it to ${enrPatch.category}`);
+      }
       closeModal();
       if(currentTab==="dashboard") renderDashboardBody();
     }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); btn.disabled = false; }
@@ -12295,6 +12341,48 @@ let rsQuery = "", rsShow = 150, rsVssOnly = false;
    Students tab shows each category's paper, what is missing, and prints one
    student's QR sheet in one click. */
 function roundPaperFor(group, s){ return s?.category ? cdPapers(group, s.category).filter(c=>!isContestArchived(c)) : []; }
+/* Sheet printed for one category, student sits another (Dec 2026, real
+   report: "parents say their kid is registered in PMC-6 but he is PMC-4 ...
+   they're giving the paper on the PMC-6 QR coded sheet; let me change the
+   answer key of any student"). The admin changes the student's category;
+   the old QR sheet is still read with ITS OWN layout (where the bubbles
+   are), then answer i on the sheet is marked as question i of the student's
+   own category's paper. A row whose kind differs (bubble vs box) can't be
+   carried over and is flagged to enter by hand. */
+function studentPaperForSheet(sheetC, s){
+  if(!sheetC || !s?.category || s.category===sheetC.contestLevel) return null;
+  const ps = roundPaperFor(paperRoundGroup(sheetC), s);
+  return ps.find(x=>x.id!==sheetC.id && isContestPhysical(x)) || ps.find(x=>x.id!==sheetC.id) || null;
+}
+function translateSheetAnswers(fromC, toC, values, flags, crops){
+  const fq = paperQuestions(fromC), tq = paperQuestions(toC);
+  const out = {values:[], flags:{}, crops:{}};
+  const blank = q=>answerTypeOf(q)==="numeric_multi" ? answerPartsOf(q).map(()=>"") : "";
+  const kind = q=>isMcq(q) ? "mcq" : answerTypeOf(q)==="numeric_multi" ? "multi" : "typed";
+  tq.forEach((q,i)=>{
+    const sq = fq[i];
+    if(!sq){ out.values[i] = blank(q); out.flags[i] = `not on the ${fromC.contestLevel} sheet (it has ${fq.length} questions) — enter by hand`; return; }
+    if(kind(q)!==kind(sq)){ out.values[i] = blank(q); out.flags[i] = `the ${fromC.contestLevel} sheet has a ${isMcq(sq)?"bubble":"box"} row here — read the sheet and enter by hand`; return; }
+    let v = values?.[i];
+    if(kind(q)==="multi"){ const n = answerPartsOf(q).length, arr = Array.isArray(v) ? v : []; v = Array.from({length:n}, (_,k)=>arr[k]||""); if(arr.slice(n).some(x=>String(x||"").trim())) out.flags[i] = "more boxes filled on the sheet than this question has — check"; }
+    out.values[i] = v ?? "";
+    if(flags?.[i]) out.flags[i] = flags[i];
+    if(kind(q)==="mcq" && v && String(v).toUpperCase().charCodeAt(0)-65 >= getQuestionOptions(q).length) out.flags[i] = `option ${String(v).toUpperCase()} doesn't exist on this ${toC.contestLevel} question — marked wrong`;
+    if(crops?.[i]) out.crops[i] = crops[i];
+  });
+  const extra = fq.slice(tq.length).filter((_,k)=>{ const v = values?.[tq.length+k]; return Array.isArray(v) ? v.some(x=>String(x||"").trim()) : String(v||"").trim(); }).length;
+  if(extra) out.extraNote = `${extra} answer(s) after question ${tq.length} on the sheet were ignored (the ${toC.contestLevel} paper has ${tq.length} questions)`;
+  return out;
+}
+// Re-points a scan result at the student's own paper, if their sheet was printed for another.
+function retargetScan(res, s){
+  const sheetC = res.sheetContest || res.contest;
+  const tgt = studentPaperForSheet(sheetC, s);
+  if(!tgt || res.sheetContest) return res;
+  if(!res.overlayUrl) res.overlayUrl = scanOverlayDataUrl(res);
+  const tr = translateSheetAnswers(sheetC, tgt, res.values, res.flags, res.crops);
+  return {...res, values:tr.values, flags:tr.flags, crops:tr.crops, extraNote:tr.extraNote||"", sheetContest:sheetC, contest:tgt};
+}
 async function markPaperPhysical(c){
   const coll = c.sessionId ? "contestSessions" : "contests", id = c.sessionId || c.id;
   await updateDoc(doc(db, coll, id), {physical:true});
@@ -14747,7 +14835,18 @@ function alignSheetRows(warped, layout){
 // Draws what was SAVED onto a flattened scanned sheet: green = saved
 // answer marked correct, red = marked wrong, dashed blue = the correct
 // bubble, typed answers written by their box. k = image pixels per mm.
-function drawSavedAnswersOnSheet(g, c, ansBy, k, showKey){
+// The paper whose layout the scanned sheet has, and the saved answers keyed
+// by that sheet's questions (by position, when the student sat another paper).
+function sheetDrawArgs(c, sub, proof){
+  const sid = sub?.sheetContestId || proof?.sheetContestId;
+  const sc = sid && sid!==c?.id ? contests.find(x=>x.id===sid) : null;
+  const byId = new Map((sub?.answers||[]).map(a=>[a.questionId, a]));
+  if(!sc || !c) return [c, byId];
+  const tq = paperQuestions(c), fq = paperQuestions(sc), m = new Map();
+  fq.forEach((q,i)=>{ const a = tq[i] && byId.get(tq[i].id); if(a && isMcq(q)===isMcq(tq[i])) m.set(q.id, {...a, result:a.result}); });
+  return [sc, m, true];
+}
+function drawSavedAnswersOnSheet(g, c, ansBy, k, showKey, moved){
   // showKey (admins / contest managers only): green = right, red = wrong,
   // dashed blue = the right answer. Without it (response reviewers) every
   // saved mark is plain blue, so the checker never learns the answer key.
@@ -14755,7 +14854,7 @@ function drawSavedAnswersOnSheet(g, c, ansBy, k, showKey){
   responseSheetLayout(c).items.forEach(it=>{
     const a = ansBy.get(it.q.id);
     if(it.type==="mcq"){
-      if(showKey){
+      if(showKey && !moved){
         const ci = getQuestionOptions(it.q).findIndex(o=>o.id===getCorrectOptionId(it.q));
         const cb = it.bubbles[ci];
         if(cb){ g.setLineDash([4,3]); g.strokeStyle = "#1d6fd8"; g.lineWidth = 1.5; g.beginPath(); g.arc(cb.cx*k, cb.cy*k, cb.r*k+4, 0, Math.PI*2); g.stroke(); g.setLineDash([]); }
@@ -14913,7 +15012,7 @@ async function openVfItem(c, formB){
     img.onload = ()=>{
       const cv = document.createElement("canvas"); cv.width = img.width; cv.height = img.height; cv.style.width = "100%"; cv.style.display = "block";
       const g = cv.getContext("2d"); g.drawImage(img, 0, 0);
-      drawSavedAnswersOnSheet(g, c, new Map((sub.answers||[]).map(a=>[a.questionId, a])), img.width/RS.W, canManageContests);
+      { const [dc, dm, mv] = sheetDrawArgs(c, sub, proof); drawSavedAnswersOnSheet(g, dc, dm, img.width/RS.W, canManageContests, mv); }
       box.innerHTML = ""; box.appendChild(cv);
       if(proof.photo){ const a = document.createElement("button"); a.className = "btn small"; a.textContent = "Show original photo"; a.style.margin = "6px"; a.onclick = ()=>{ const w = window.open(""); if(w){ const im = w.document.createElement("img"); im.src = proof.photo; im.style.maxWidth = "100%"; w.document.body.appendChild(im); } }; box.appendChild(a); }
     };
@@ -15028,6 +15127,7 @@ async function openScanProof(contestId, formB){
     <div class="hint" style="margin-bottom:8px;"><b>${escapeHtml(sub?.name||proof.name||"—")}</b> · <span class="mono">${escapeHtml(formB)}</span> · ${escapeHtml(c ? contestPaperLabel(c) : contestId)}<br>
       Scanned by ${escapeHtml(proof.scannedByName||proof.scannedBy||"—")} on ${fmtDate(proof.scannedAt)} · score when scanned ${proof.score??"—"}/${proof.totalQuestions??"—"}${sub?` · saved score now <b>${sub.score??0}/${sub.totalQuestions??qs.length}</b> (last saved by ${escapeHtml(sub.updatedByName||"—")})`:""}</div>
     ${changed ? `<div class="callout warn" style="margin-bottom:8px;">The answers were changed after this scan. Compare the marks below with the sheet.</div>` : ""}
+    ${(sub?.sheetContestId||proof.sheetContestId) && (sub?.sheetContestId||proof.sheetContestId)!==contestId ? (()=>{ const sc = contests.find(x=>x.id===(sub?.sheetContestId||proof.sheetContestId)); return `<div class="callout" style="margin-bottom:8px;">⇄ Written on a sheet printed for <b>${escapeHtml(sc?.contestLevel||"another paper")}</b>; marked with the ${escapeHtml(c?.contestLevel||"")} answer key by question number.</div>`; })() : ""}
     <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
       <button class="btn small primary" data-sp-view="sheet">Sheet with saved answers</button>
       ${proof.photo ? `<button class="btn small" data-sp-view="photo">Original photo</button>` : ""}
@@ -15046,7 +15146,8 @@ async function openScanProof(contestId, formB){
     const g = cv.getContext("2d");
     g.drawImage(img, 0, 0);
     if(!c) return;
-    drawSavedAnswersOnSheet(g, c, ansBy, img.width/RS.W, canManageContests);
+    const [dc, dm, mv] = sheetDrawArgs(c, sub, proof);
+    drawSavedAnswersOnSheet(g, dc, dm, img.width/RS.W, canManageContests, mv);
   };
   img.src = proof.sheet;
   if(proof.photo) photoImg.src = proof.photo;
@@ -15117,6 +15218,7 @@ async function scanFromCanvas(c, cv){
   const res = await readResponseSheetPixels(cc, gray, work.width, work.height, true, sols);
   res.proof = makeScanProof(res, cv);
   res.qr = qr; res.contest = cc;
+  if(qr?.formB){ const s = await findStudentForScan(cc, qr.formB); if(s) return retargetScan(res, s); }
   return res;
 }
 const SCAN_HELP = "Couldn't find the sheet. Make sure all four black corner squares are inside the photo (step back a little), the sheet lies flat, and the light is even. Angle and rotation don't matter.";
@@ -15405,7 +15507,8 @@ function setScanDraft(c, res){
     if(answerTypeOf(q)==="numeric_multi") return Array.isArray(v) ? v : answerPartsOf(q).map(()=>"");
     return v ?? "";
   });
-  reScan = {flags:{...res.flags}, crops:res.crops, overlay: scanOverlayDataUrl(res), read: qs.length, proof: res.proof||null, qrMatched: !!(res.qr?.formB && reStudent && res.qr.formB===reStudent.formB), qr: res.qr||null};
+  reScan = {flags:{...res.flags}, crops:res.crops, overlay: res.overlayUrl || scanOverlayDataUrl(res), read: qs.length,
+    moved: res.sheetContest ? {fromId:res.sheetContest.id, from:res.sheetContest.contestLevel, to:c.contestLevel, note:res.extraNote||""} : null, proof: res.proof||null, qrMatched: !!(res.qr?.formB && reStudent && res.qr.formB===reStudent.formB), qr: res.qr||null};
   reCursor = 0;
 }
 function applyScanResult(c, res){ setScanDraft(c, res); renderReEntry(c); }
@@ -15460,7 +15563,7 @@ function openWhoIsThisPopup(c, res){
       </div>
     </div></div>`;
   const close = ()=>{ root.innerHTML = ""; };
-  const pick = async s=>{ close(); openStudentWithScan(c, s, await existingEntryFor(c, s.formB), res); };
+  const pick = async s=>{ close(); const r2 = retargetScan({...res, contest: res.contest||c}, s), c2 = r2.contest||c; openStudentWithScan(c2, s, await existingEntryFor(c2, s.formB), r2); };
   const draw = (note)=>{
     const box = document.getElementById("who-hits"); if(!box) return;
     box.innerHTML = (note ? `<div class="hint" style="margin:4px 2px;">${note}</div>` : "") + hits.slice(0,8).map((s,i)=>`<button type="button" class="re-card" data-who="${i}">${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}<div class="re-card-main"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span><div class="hint">${escapeHtml([s.fatherName?"s/o "+s.fatherName:"", s.district, s.center].filter(Boolean).join(" · "))}</div></div><div class="re-card-status"><span class="pill">Use</span></div></button>`).join("");
@@ -15500,6 +15603,7 @@ function renderReScanStatus(){
     <div class="callout ${n?"warn":""}" style="display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap;">
       <img src="${reScan.overlay}" alt="Scanned sheet with detected answers circled" class="re-overlay" id="re-overlay-img" title="Click to enlarge" />
       <div style="flex:1; min-width:200px;">
+        ${reScan.moved ? `<div style="margin-bottom:6px; padding:6px 8px; border-radius:6px; background:var(--gold-soft,#fff4d6); border:1px solid var(--gold,#c90);"><b>⇄ Sheet printed for ${escapeHtml(reScan.moved.from)}, student sits ${escapeHtml(reScan.moved.to)}.</b> Answers were moved by question number and are marked with the ${escapeHtml(reScan.moved.to)} answer key.${reScan.moved.note?` ${escapeHtml(reScan.moved.note)}.`:""}</div>` : ""}
         <b>Scanned ${reScan.read} answers.</b>${reScan.qrMatched ? " ✓ QR code matches this student." : reScan.qr?.spare ? " (Spare sheet.)" : ""} Green circles show the bubbles read as filled.
         ${n ? `<br><b>${n} row(s) highlighted in orange need checking</b> against the paper (two marks, faint marks, and every handwritten answer). Fix any mistakes below, then Review &amp; save.` : `<br>Nothing looked uncertain — still glance over the answers before saving.`}
         <br><span class="hint">When you save, the flattened sheet and the photo are kept with the answers as proof (admins can view them in the Contest Dashboard).</span>
