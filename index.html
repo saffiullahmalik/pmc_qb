@@ -732,6 +732,12 @@
   .rs-page{ display:flex; justify-content:center; }
   .re-roll{ display:inline-flex; align-items:center; justify-content:center; min-width:34px; height:26px; padding:0 6px; border-radius:7px; background:var(--accent); color:#fff; font-weight:700; font-size:13px; flex:0 0 auto; }
   .re-card .re-roll{ margin-right:8px; }
+  .rd-search{ display:flex; gap:6px; position:sticky; top:0; z-index:5; background:var(--bg); padding:6px 0; }
+  .rd-search input{ flex:1; min-width:0; font-size:17px; min-height:48px; padding:8px 12px; }
+  .rd-search .btn{ min-height:48px; min-width:48px; justify-content:center; }
+  .re-card.rd-sel{ border-color:var(--accent); box-shadow:0 0 0 2px var(--accent-soft); }
+  .re-card mark{ background:var(--gold-soft); color:inherit; padding:0 1px; border-radius:3px; }
+  .rd-enter{ color:var(--accent); font-weight:600; }
   .re-scan-main .btn{ min-height:52px; font-size:16px; }
   .vf-split{ display:grid; grid-template-columns:minmax(0,1.35fr) minmax(330px,1fr); gap:10px; align-items:start; }
   .vf-split #vf-sheet{ position:sticky; top:8px; max-height:calc(100vh - 24px); }
@@ -8649,34 +8655,144 @@ function renderRegDesk(){
     }, err=>{ console.error(err); const b = document.getElementById("rd-body"); if(b) b.innerHTML = `<div class="callout warn">Couldn't load (${escapeHtml(err.code||err.message)}).</div>`; });
   } else if(rdOpen) openRdStudent(rdOpen); else renderRdList();
 }
+/* Desk search (Dec 2026, real request: "search by the first or last digits of
+   the Form B, phone number or name, wherever the match starts"). One box finds
+   a student by: roll number (exact), Form B (start, end or anywhere; dashes
+   ignored), phone / WhatsApp / other numbers (0300…, 92300…, +92…), name,
+   father's name, school, district or city (word starts first). Several words
+   must all match ("ali 4567" = an Ali whose Form B or phone has 4567).
+   Returns [{s, score, why}] best first; lower score = better. */
+function deskPhoneDigits(v){ let d = String(v||"").replace(/\D/g,""); if(/^92\d{9,10}$/.test(d)) d = "0"+d.slice(2); if(/^3\d{9}$/.test(d)) d = "0"+d; return d; }
+function deskSearch(list, q){
+  const toks = String(q||"").toLowerCase().replace(/[⁦-⁩]/g,"").trim().split(/\s+/).filter(Boolean);
+  if(!toks.length) return list.map(s=>({s, score:99, why:""}));
+  // a phone number or Form B typed with spaces/dashes is one number, not several words
+  const joined = toks.join("");
+  const words = (/^[+\d][\d\-+()]*$/.test(joined) && toks.length>1) ? [joined] : toks;
+  const out = [];
+  list.forEach(s=>{
+    const fb = String(s.formB||"").replace(/\D/g,"");
+    const phones = [s.phone, s.whatsapp, ...(Array.isArray(s.altPhones)?s.altPhones.map(a=>a?.number||a):[])].map(deskPhoneDigits).filter(x=>x.length>=7);
+    const text = [["name",s.name],["father",s.fatherName],["school",s.school],["district",s.district],["city",s.city]].map(([k,v])=>[k, String(v||"").toLowerCase()]);
+    let worst = 0; const why = [];
+    for(const w of words){
+      let best = null;
+      if(/^[+\d][\d\-+()]*$/.test(w)){
+        const d = w.replace(/\D/g,""), pd = deskPhoneDigits(w);
+        if(!d) return;
+        const cand = [];
+        if(s.rollNo!=null && s.rollNo!=="" && d.length<=5 && +s.rollNo===+d) cand.push([0,`Roll ${s.rollNo}`]);
+        if(fb===d) cand.push([0,"Form B"]);
+        else if(d.length>=3 && fb.startsWith(d)) cand.push([2,"Form B starts "+d]);
+        else if(d.length>=3 && fb.endsWith(d)) cand.push([2.5,"Form B ends "+d]);
+        else if(d.length>=5 && fb.includes(d)) cand.push([5,"Form B has "+d]);
+        phones.forEach(ph=>{
+          if(ph===pd) cand.push([1,"Phone "+ph]);
+          else if(pd.length>=4 && ph.startsWith(pd)) cand.push([4,"Phone "+ph]);
+          else if(d.length>=3 && ph.endsWith(d)) cand.push([3,"Phone "+ph]);
+          else if(d.length>=5 && ph.includes(d)) cand.push([6,"Phone "+ph]);
+        });
+        if(cand.length) best = cand.sort((a,b)=>a[0]-b[0])[0];
+      }
+      if(!best && (words.length>1 || !/^[+\d][\d\-+()]*$/.test(w))){ // words, or a number that is part of a name ("Student 2")
+        for(const [k,v] of text){
+          if(!v) continue;
+          const sc = v.startsWith(w) ? 10 : (" "+v).includes(" "+w) ? 11 : v.includes(w) ? 13 : null;
+          if(sc==null) continue;
+          const val = sc + (k==="name" ? 0 : k==="father" ? 4 : 6);
+          if(!best || val<best[0]) best = [val, k==="name" ? "" : k==="father" ? "Father's name" : k[0].toUpperCase()+k.slice(1)];
+        }
+      }
+      if(!best) return;
+      worst = Math.max(worst, best[0]); if(best[1]) why.push(best[1]);
+    }
+    out.push({s, score:worst, why:why.join(" · ")});
+  });
+  return out.sort((a,b)=>a.score-b.score || String(a.s.name||"").localeCompare(String(b.s.name||"")));
+}
+// Wraps the typed part of a value in <mark> (digits ignore dashes/spaces in the value).
+function deskHighlight(value, q){
+  const v = String(value||""); if(!q) return escapeHtml(v);
+  const toks = String(q).toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const joinedDigits = toks.join("").replace(/\D/g,"");
+  for(const t of [...toks, joinedDigits].filter(Boolean)){
+    const isNum = /^\d+$/.test(t.replace(/[^\d]/g,"")) && /\d/.test(t) && !/[a-z]/.test(t);
+    if(isNum){
+      const d = t.replace(/\D/g,""); if(d.length<3) continue;
+      const map = []; let digits = ""; [...v].forEach((ch,i)=>{ if(/\d/.test(ch)){ map.push(i); digits += ch; } });
+      let at = digits.startsWith(d) ? 0 : digits.endsWith(d) ? digits.length-d.length : digits.indexOf(d);
+      if(at<0) continue;
+      const a = map[at], b = map[at+d.length-1]+1;
+      return escapeHtml(v.slice(0,a))+"<mark>"+escapeHtml(v.slice(a,b))+"</mark>"+escapeHtml(v.slice(b));
+    } else {
+      const i = v.toLowerCase().indexOf(t); if(i<0) continue;
+      return escapeHtml(v.slice(0,i))+"<mark>"+escapeHtml(v.slice(i,i+t.length))+"</mark>"+escapeHtml(v.slice(i+t.length));
+    }
+  }
+  return escapeHtml(v);
+}
+let rdSel = 0, rdNumPad = (()=>{ try{ return localStorage.getItem("pmcqb-rd-numpad")==="1"; }catch(e){ return false; } })();
+function rdDeskCard(s, qv, why, selected){
+  return `<button type="button" class="re-card${selected?" rd-sel":""}" data-rd-open="${escapeHtml(s.formB)}">${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}<div class="re-card-main"><b>${deskHighlight(s.name||"—", qv)}</b> <span class="mono hint">${deskHighlight(s.formB, qv)}</span>${why?` <span class="pill" style="font-size:11px;">${escapeHtml(why)}</span>`:""}<div class="hint">${escapeHtml([s.fatherName?"s/o "+s.fatherName:"", s.category, s.center, s.testDay].filter(Boolean).join(" · "))}</div>${s.vssFlag?`<div class="hint" style="color:var(--gold); font-weight:600;">⚑ Already in VSS — ask how many classes${s.registration?.vssClasses!=null?` (said ${s.registration.vssClasses})`:""}</div>`:""}${s.registration?.dob?.flag && s.registration.dob.flag!=="match" && s.registration.dob.flag!=="norecord" ? `<div>${dobPill(s.registration.dob, true)}</div>` : ""}</div><div class="re-card-status">${regStatusPill(s)}<div class="hint" style="margin-top:3px;">${s.deskPhoto?"📷 ✓":"📷 —"} ${s.deskSlip?"🎫 ✓":""} ${s.certificate?"🏅 ✓":""}</div>${selected?`<div class="hint rd-enter">↵ Enter</div>`:""}</div></button>`;
+}
 function renderRdList(){
   const body = document.getElementById("rd-body"); if(!body) return;
   const all = [...rdList.values()];
   const TABS = rdTabsNow();
   if(!TABS.some(t=>t[0]===rdTab)) rdTab = TABS[0][0];
   const groups = Object.fromEntries(TABS.map(([k,,f])=>[k, all.filter(f)]));
-  const qv = rdQuery.trim().toLowerCase(), d = qv.replace(/\D/g,"");
-  const isNum = /^[#\s\d-]+$/.test(qv);
-  const match = s=>!qv || (isNum ? (d.length<=5 ? +s.rollNo===+d : String(s.formB).includes(d)) : [s.name,s.fatherName,s.school].some(v=>String(v||"").toLowerCase().includes(qv)));
-  const src = qv ? all : groups[rdTab];
-  const list = src.filter(match).sort(rdStation==="cert" && !qv
-    ? (rdTab==="certdone" ? (a,b)=>String(b.certificate?.at||"").localeCompare(String(a.certificate?.at||"")) : (a,b)=>String(a.registration?.at||"").localeCompare(String(b.registration?.at||"")))
-    : (a,b)=>String(a.name||"").localeCompare(String(b.name||"")));
+  const tabName = k=>TABS.find(t=>t[0]===k)?.[1]||"";
   body.innerHTML = `
-    <div class="re-tabs">${TABS.map(([k,l])=>`<button type="button" class="${rdTab===k&&!qv?"active":""}" data-rd-tab="${k}">${l} <b>${rdReady?groups[k].length:"…"}</b></button>`).join("")}</div>
+    <div class="rd-search">
+      <input type="search" id="rd-q" placeholder="Form B (first or last digits), phone, roll no or name" value="${escapeHtml(rdQuery)}" inputmode="${rdNumPad?"numeric":"search"}" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" />
+      <button type="button" class="btn" id="rd-pad" title="Switch keyboard">${rdNumPad?"abc":"123"}</button>
+      <button type="button" class="btn" id="rd-clear" title="Clear" ${rdQuery?"":"hidden"}>✕</button>
+    </div>
+    <div class="re-tabs" id="rd-tabs">${TABS.map(([k,l])=>`<button type="button" class="${rdTab===k&&!rdQuery.trim()?"active":""}" data-rd-tab="${k}">${l} <b>${rdReady?groups[k].length:"…"}</b></button>`).join("")}</div>
     ${rdStation==="photo" ? `<p class="hint" style="margin:4px 2px;">Photo station: find the student, tap them, and the camera opens. The photo is taken when the face is straight and in the oval; check it and Save.</p>`
       : rdStation==="cert" ? `<p class="hint" style="margin:4px 2px;">Certificate station: students appear here as soon as the desk verifies them (first verified at the top). Tap a student, copy the name exactly as shown, then press <b>Certificate written</b> — they move to "Written", on every phone, so nobody writes a second one.</p>`
-      : rdStation==="slip" ? `<p class="hint" style="margin:4px 2px;">Slip station: type the Form B or roll number and tap the student. A slip can be handed over only when the <b>photo</b> (Desk 1–3) and the <b>verification</b> (Desk 4–7) are both done; otherwise the screen says which step is missing. Press <b>Slip handed over</b> when you give it.${groups.slipwait?.length ? ` <button class="btn small" id="rd-slip-all">🖨 Print the ${groups.slipwait.length} ready slips (8 per page)</button>` : ""}</p>` : ""}
-    <input type="search" id="rd-q" placeholder="Form B (13 digits), roll no or name" value="${escapeHtml(rdQuery)}" inputmode="search" autocomplete="off" style="font-size:16px;" />
-    <div id="rd-results">${list.length ? list.slice(0,80).map(s=>`<button type="button" class="re-card" data-rd-open="${escapeHtml(s.formB)}">${s.rollNo?`<span class="re-roll mono">${s.rollNo}</span>`:""}<div class="re-card-main"><b>${escapeHtml(s.name||"—")}</b> <span class="mono hint">${escapeHtml(s.formB)}</span><div class="hint">${escapeHtml([s.fatherName?"s/o "+s.fatherName:"", s.category, s.center].filter(Boolean).join(" · "))}</div>${s.vssFlag?`<div class="hint" style="color:var(--gold); font-weight:600;">⚑ Already in VSS — ask how many classes${s.registration?.vssClasses!=null?` (said ${s.registration.vssClasses})`:""}</div>`:""}${s.registration?.dob?.flag && s.registration.dob.flag!=="match" ? `<div>${dobPill(s.registration.dob, true)}</div>` : ""}</div><div class="re-card-status">${regStatusPill(s)}<div class="hint" style="margin-top:3px;">${s.deskPhoto?"📷 ✓":"📷 —"} ${s.deskSlip?"🎫 ✓":""} ${s.certificate?"🏅 ✓":""}</div></div></button>`).join("")
-      : `<div class="hint" style="margin:12px 2px;">${qv ? (d.length===13 && rdStation!=="slip" && rdStation!=="photo" && rdStation!=="cert" ? `Form B ${d} is not enrolled in this round${rdCenter?" at this centre":""}. <button class="btn small" id="rd-walkin">Look up the profile</button>` : "No match. Type all 13 digits of the Form B to look the student up.") : (rdTab==="waiting" || rdTab==="needphoto" || rdTab==="slipwait" || rdTab==="certwait") ? "Nobody waiting. 🎉" : "None."}</div>`}</div>`;
-  body.querySelectorAll("[data-rd-tab]").forEach(b=>b.addEventListener("click", ()=>{ rdTab = b.dataset.rdTab; rdQuery = ""; renderRdList(); }));
+      : rdStation==="slip" ? `<p class="hint" style="margin:4px 2px;">Slip station: search the student and tap them. A slip can be handed over only when the <b>photo</b> (Desk 1–3) and the <b>verification</b> (Desk 4–7) are both done; otherwise the screen says which step is missing. Press <b>Slip handed over</b> when you give it.${groups.slipwait?.length ? ` <button class="btn small" id="rd-slip-all">🖨 Print the ${groups.slipwait.length} ready slips (8 per page)</button>` : ""}</p>` : ""}
+    <div id="rd-results"></div>`;
+  let list = [];
+  const paint = ()=>{
+    const qv = rdQuery.trim(), d = qv.replace(/\D/g,"");
+    const box = document.getElementById("rd-results"); if(!box) return;
+    let hits;
+    if(qv){ hits = deskSearch(all, qv); }
+    else {
+      const src = groups[rdTab];
+      const sorted = src.slice().sort(rdStation==="cert"
+        ? (rdTab==="certdone" ? (a,b)=>String(b.certificate?.at||"").localeCompare(String(a.certificate?.at||"")) : (a,b)=>String(a.registration?.at||"").localeCompare(String(b.registration?.at||"")))
+        : (a,b)=>String(a.name||"").localeCompare(String(b.name||"")));
+      hits = sorted.map(s=>({s, score:99, why:""}));
+    }
+    list = hits.map(h=>h.s);
+    if(rdSel>=list.length) rdSel = 0;
+    const exactFb = d.length===13 && list.some(s=>String(s.formB).replace(/\D/g,"")===d);
+    const walkIn = qv && d.length===13 && !exactFb && rdStation!=="slip" && rdStation!=="photo" && rdStation!=="cert"
+      ? `<div class="callout" style="margin:6px 0;">Form B ${d} is not on this round's list${rdCenter?" at this centre":""}. <button class="btn small" id="rd-walkin">Look up the profile / add as walk-in</button></div>` : "";
+    const where = qv && list.length ? `<div class="hint" style="margin:6px 2px 0;">${list.length} found${list.length>80?" — showing the best 80, type more to narrow":""} · searching every tab. ${list.length>1?"↑ ↓ to choose, Enter to open.":"Enter to open."}</div>` : "";
+    box.innerHTML = walkIn + where + (list.length
+      ? hits.slice(0,80).map((h,i)=>rdDeskCard(h.s, qv, qv ? [h.why, tabName(TABS.find(([,,f])=>f(h.s))?.[0])].filter(Boolean).join(" · ") : "", qv && i===rdSel)).join("")
+      : `<div class="hint" style="margin:12px 2px;">${qv ? (walkIn ? "" : `No match for “${escapeHtml(qv)}”. Try the last 4 digits of the Form B or phone, or part of the name.`) : (rdTab==="waiting" || rdTab==="needphoto" || rdTab==="slipwait" || rdTab==="certwait") ? "Nobody waiting. 🎉" : "None."}</div>`);
+    document.getElementById("rd-walkin")?.addEventListener("click", ()=>rdWalkIn(d));
+    box.querySelectorAll("[data-rd-open]").forEach(b=>b.addEventListener("click", ()=>rdOpenByStation(b.dataset.rdOpen)));
+    document.getElementById("rd-clear").hidden = !rdQuery;
+    body.querySelectorAll("[data-rd-tab]").forEach(b=>b.classList.toggle("active", !qv && b.dataset.rdTab===rdTab));
+  };
+  paint();
+  body.querySelectorAll("[data-rd-tab]").forEach(b=>b.addEventListener("click", ()=>{ rdTab = b.dataset.rdTab; rdQuery = ""; rdSel = 0; renderRdList(); }));
   const q = document.getElementById("rd-q");
-  q.addEventListener("input", ()=>{ rdQuery = q.value; renderRdList(); const q2 = document.getElementById("rd-q"); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); });
-  q.addEventListener("keydown", e=>{ if(e.key==="Enter" && list.length===1){ e.preventDefault(); rdOpenByStation(list[0].formB); } });
-  if(window.matchMedia("(pointer:fine)").matches && !rdOpen) q.focus();
-  document.getElementById("rd-walkin")?.addEventListener("click", ()=>rdWalkIn(d));
-  body.querySelectorAll("[data-rd-open]").forEach(b=>b.addEventListener("click", ()=>rdOpenByStation(b.dataset.rdOpen)));
+  // only the results redraw while typing, so the box keeps focus and the phone keyboard stays up
+  q.addEventListener("input", ()=>{ rdQuery = q.value; rdSel = 0; paint(); });
+  q.addEventListener("keydown", e=>{
+    if(e.key==="ArrowDown" || e.key==="ArrowUp"){ if(!rdQuery.trim() || !list.length) return; e.preventDefault(); rdSel = (rdSel + (e.key==="ArrowDown"?1:-1) + Math.min(list.length,80)) % Math.min(list.length,80); paint(); document.querySelector("#rd-results .rd-sel")?.scrollIntoView({block:"nearest"}); }
+    else if(e.key==="Enter" && list.length && (rdQuery.trim() || list.length===1)){ e.preventDefault(); rdOpenByStation(list[rdQuery.trim() ? rdSel : 0].formB); }
+    else if(e.key==="Escape" && rdQuery){ rdQuery = ""; q.value = ""; paint(); }
+  });
+  document.getElementById("rd-clear").addEventListener("click", ()=>{ rdQuery = ""; q.value = ""; rdSel = 0; paint(); q.focus(); });
+  document.getElementById("rd-pad").addEventListener("click", ()=>{ rdNumPad = !rdNumPad; try{ localStorage.setItem("pmcqb-rd-numpad", rdNumPad?"1":"0"); }catch(_){} q.setAttribute("inputmode", rdNumPad?"numeric":"search"); document.getElementById("rd-pad").textContent = rdNumPad?"abc":"123"; q.blur(); setTimeout(()=>q.focus(), 30); });
+  if(window.matchMedia("(pointer:fine)").matches && !rdOpen){ q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
   document.getElementById("rd-slip-all")?.addEventListener("click", ()=>printDeskSlips(groups.slipwait));
 }
 function rdOpenByStation(formB){
@@ -9031,7 +9147,7 @@ async function openRdStudent(formB){
         <div><div class="hint">Live photo — today <b style="color:var(--red);">required</b></div><div class="rd-photo rd-live" id="rd-live">${loadingState("")}</div></div>
       </div>
       <div class="cd-card" style="margin-top:8px;"><div class="cd-card-title">Details</div><div id="rd-bio" class="hint">${loadingState("")}</div></div>
-      <div class="cd-card"><div class="cd-card-title">Checks</div>
+      <div class="cd-card"><div class="cd-card-title" style="display:flex; align-items:center; gap:8px;">Checks <span style="flex:1;"></span><button type="button" class="btn small" id="rd-all-ok" title="Every document seen and the face matches">✓ All ${REG_CHECKS.length} OK</button></div>
         ${REG_CHECKS.map(c=>`<div class="rd-check" data-rd-check="${c.k}"><span class="rd-check-l">${escapeHtml(c.l)}</span><button type="button" class="btn rd-yes" data-v="ok">✓</button><button type="button" class="btn rd-no" data-v="no">✗</button></div>`).join("")}
         ${s.vssFlag ? `<div class="rd-vss"><div><b>⚑ Already in VSS.</b> Ask the student: <b>“How many VSS classes did you take?”</b></div>
           <div style="display:flex; gap:8px; align-items:center; margin-top:6px;"><input type="number" id="rd-vss-classes" inputmode="numeric" min="0" max="999" step="1" placeholder="Number of classes" value="${prev?.vssClasses ?? ""}" style="width:170px; min-height:44px; font-size:16px;" /><span class="hint">Enter 0 if none. Needed to verify.</span></div></div>` : ""}
@@ -9060,8 +9176,11 @@ async function openRdStudent(formB){
     const res = document.getElementById("rd-dob-res");
     if(res) res.innerHTML = rdDob.flag ? `${dobPill(rdDob)}${(DOB_SEV[rdDob.flag]||0)>=1?` <span style="color:var(--red);">Write in the remark what the Form-B says.</span>`:""}${rdDob.auto===false?` <span class="hint">(set by hand)</span>`:""}` : `<span style="color:var(--gold);">Not checked yet.</span>`;
     const ph = document.getElementById("rd-need-photo");
-    if(ph){ const need = [!hasPhoto?"take the live photo":"", !rdDob.flag?"check the date of birth":""].filter(Boolean); ph.hidden = !need.length; ph.textContent = need.length ? `Still to do before Verify: ${need.join(" and ")}.` : ""; }
+    if(ph){ const miss = REG_CHECKS.filter(c=>rdChecks[c.k]!=="ok").map(c=>c.l.split(" —")[0].toLowerCase());
+      const need = [!hasPhoto?"take the live photo":"", miss.length?`tick ✓ ${miss.join(", ")}`:"", !rdDob.flag?"check the date of birth":"", !vssOk?"enter the number of VSS classes":""].filter(Boolean);
+      ph.hidden = !need.length; ph.textContent = need.length ? `Still to do before Verify: ${need.join("; ")}.` : ""; }
   };
+  document.getElementById("rd-all-ok")?.addEventListener("click", ()=>{ REG_CHECKS.forEach(c=>{ rdChecks[c.k] = "ok"; }); paintChecks(); });
   body.querySelectorAll("[data-rd-check] button").forEach(b=>b.addEventListener("click", ()=>{ const k = b.closest("[data-rd-check]").dataset.rdCheck; rdChecks[k] = rdChecks[k]===b.dataset.v ? undefined : b.dataset.v; paintChecks(); }));
   document.getElementById("rd-remark").addEventListener("input", e=>{ rdRemark = e.target.value; });
   document.getElementById("rd-vss-classes")?.addEventListener("input", ()=>paintChecks());
@@ -10414,17 +10533,18 @@ function renderDashRegistration(body){
   const byCenter = {}, byDesk = {};
   all.forEach(s=>{ const k = s.center||"(no centre)"; const r = byCenter[k] || (byCenter[k] = {total:0, verified:0, rejected:0, waiting:0}); r.total++; r[regOf(s)]++;
     if(s.registration?.by){ const who = s.registration.byName||s.registration.by; byDesk[who] = (byDesk[who]||0)+1; } });
-  const qv = rgQuery.trim().toLowerCase(), qd = qv.replace(/\D/g,"");
+  const qv = rgQuery.trim().toLowerCase();
+  const rgHit = new Map(qv ? deskSearch(all, qv).map((h,i)=>[h.s.formB, i]) : []);
   const list = all.filter(s=>(!rgFilter || regOf(s)===rgFilter || (rgFilter==="dob" && (DOB_SEV[s.registration?.dob?.flag]||0)>=1) || (rgFilter==="confirmed_waiting" && regOf(s)==="waiting" && contactsBy.get(s.formB)?.status==="confirmed"))
-      && (!qv || String(s.name||"").toLowerCase().includes(qv) || (qd && (String(s.formB).includes(qd) || String(s.rollNo||"")===qd))))
-    .sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name||"").localeCompare(String(b.name||"")));
+      && (!qv || rgHit.has(s.formB)))
+    .sort(qv ? (a,b)=>rgHit.get(a.formB)-rgHit.get(b.formB) : (a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name||"").localeCompare(String(b.name||"")));
   const checks = s=>REG_CHECKS.map(c=>s.registration?.checks?.[c.k]==="ok"?"✓":s.registration?.checks?.[c.k]==="no"?"✗":"·").join(" ");
   body.innerHTML = `
     <div class="cd-kpis">${cdKpi(all.length,"On the student list")}${cdKpi(n.verified,"Verified at the desk","good")}${cdKpi(all.filter(s=>s.deskPhoto).length,"Live photo taken")}${cdKpi(all.filter(s=>s.deskSlip).length,"Slip handed over")}${cdKpi(all.filter(s=>s.certificate).length,"Certificate written")}${cdKpi(n.rejected,"Not verified",n.rejected?"bad":"")}${(()=>{ const k = all.filter(s=>(DOB_SEV[s.registration?.dob?.flag]||0)>=1).length; return cdKpi(k,"Date of birth differs",k?"warn":""); })()}${cdKpi(n.waiting,"Not at the desk yet",n.waiting?"warn":"")}${cdContacts.size?cdKpi(confirmedWaiting,"Confirmed attending, not yet arrived",confirmedWaiting?"warn":""):""}</div>
     ${all.length ? regDayCentreTilesHtml(all, regOf) : ""}
     ${Object.keys(byDesk).length ? `<div class="cd-card"><div class="cd-card-title">Registrations by desk person</div><div class="cd-people">${Object.entries(byDesk).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<span class="pill">${escapeHtml(k)} · <b>${v}</b></span>`).join(" ")}</div></div>` : ""}
     <div class="cd-filters" style="margin-bottom:6px;">
-      <input type="search" id="rg-q" placeholder="Search name, Form B, roll no" value="${escapeHtml(rgQuery)}" style="min-width:220px;" />
+      <input type="search" id="rg-q" placeholder="Name, Form B or phone (any digits), roll no" value="${escapeHtml(rgQuery)}" style="min-width:220px;" />
       <select id="rg-filter">${[["","Everyone"],["waiting","Not at the desk yet"],["verified","Verified"],["rejected","Not verified"],["confirmed_waiting","Confirmed attending, not yet arrived"],["dob","Date of birth differs"]].map(([k,l])=>`<option value="${k}" ${rgFilter===k?"selected":""}>${l}</option>`).join("")}</select>
       <span class="hint">${list.length} shown · click a row to edit the student</span></div>
     ${list.length===0 ? emptyState(all.length ? "Nobody matches." : "No student list for this round yet.") : `
@@ -12597,8 +12717,9 @@ function renderRoundStudentTable(){
   // "Already in VSS" students (PMC students who are already VSS students).
   const nVss = all.filter(s=>s.vssFlag).length;
   if(!nVss) rsVssOnly = false;
-  const qv = rsQuery.trim().toLowerCase(), qd = qv.replace(/\D/g,"");
-  const list = all.filter(s=>(!rsVssOnly || s.vssFlag) && (!qv || [s.name,s.fatherName,s.school,s.city,s.district,s.center].some(v=>String(v||"").toLowerCase().includes(qv)) || (qd && (String(s.formB).includes(qd) || String(s.rollNo||"")===qd))))
+  const qv = rsQuery.trim().toLowerCase();
+  const rsHit = new Map(qv ? deskSearch(all, qv).map((h,i)=>[h.s.formB, i]) : []);
+  const list = all.filter(s=>(!rsVssOnly || s.vssFlag) && (!qv || rsHit.has(s.formB) || String(s.center||"").toLowerCase().includes(qv)))
     .sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name||"").localeCompare(String(b.name||"")));
   const paperOf = s=>{ const ps = roundPaperFor(cdGroup, s); return ps.length ? `<span title="${escapeHtml(ps.map(paperDisplayName).join(", "))}">✓ ${escapeHtml(s.category)}${ps.length>1?` (${ps.length})`:""}</span>` : `<span style="color:var(--red);">⚠ none</span>`; };
   box.innerHTML = renderRoundPapersHtml(cdGroup) + `<div class="cd-card-title" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">Students on this list${cdLevel?` — ${escapeHtml(cdLevel)}`:""} (${all.length}) <span style="flex:1;"></span><input type="search" id="rs-q" placeholder="Search" value="${escapeHtml(rsQuery)}" />${nVss?`<label class="btn small" style="cursor:pointer; ${rsVssOnly?"border-color:var(--gold); color:var(--gold);":""}" title="PMC students who are already in VSS"><input type="checkbox" id="rs-vss" ${rsVssOnly?"checked":""} /> ⚑ Already in VSS only (${nVss})</label>`:""}${canManageContests?`<label class="btn small" style="cursor:pointer;" title="Excel or CSV with Form B and any of: Round 1, Round 2, VSS final. Only those scores change.">⬆ Upload scores<input type="file" id="rs-scores-file" accept=".csv,.xlsx,.xls" style="display:none;" /></label>`:""}<button class="btn small" id="rs-add">+ Add student</button></div>
