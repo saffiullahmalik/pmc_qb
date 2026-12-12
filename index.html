@@ -8511,6 +8511,27 @@ function parseDob(v){
   if(isNaN(dt) || dt.getUTCMonth()!==mo-1 || y<1950 || y>2100) return null;
   return dt.toISOString().slice(0,10);
 }
+/* A student's date of birth (Dec 2026, real request: "add date of birth of
+   students"): the DOB the desk read off the original Form-B wins, then the
+   DOB on record (round list, else profile). Age is worked out on the
+   student's test day (else today). */
+function studentDobInfo(sd){
+  if(!sd) return {dob:"", src:""};
+  const d = sd.registration?.dob;
+  if(d?.onDocument) return {dob:d.onDocument, src:"Form-B (desk)"};
+  const rec = d?.onRecord || parseDob(sd.dob) || parseDob(profilesCache?.get(sd.formB)?.dob);
+  return rec ? {dob:rec, src:"record"} : {dob:"", src:""};
+}
+function ageOn(dob, testDay){
+  if(!dob) return null;
+  const b = new Date(dob+"T00:00:00Z"); if(isNaN(b)) return null;
+  let ref = typeof parseDayDate==="function" ? parseDayDate(testDay) : 9e15; ref = ref<9e15 ? new Date(ref) : new Date();
+  let y = ref.getFullYear()-b.getUTCFullYear(), m = ref.getMonth()-b.getUTCMonth();
+  if(ref.getDate()<b.getUTCDate()) m--;
+  if(m<0){ y--; m += 12; }
+  return y<0 ? null : {y, m, text:`${y}y ${m}m`, months:y*12+m};
+}
+function fmtDob(iso){ if(!iso) return ""; const [y,m,d] = iso.split("-"); return `${d}-${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][+m-1]}-${y}`; }
 // Difference between two ISO dates: {flag, diffDays, diffText}.
 function dobDiff(a, b){
   a = parseDob(a); b = parseDob(b);
@@ -10354,7 +10375,7 @@ function renderDashRegistration(body){
 
 /* --- Edit / add a student for a round, from any stage (managers) --- */
 const ROUND_EDIT_FIELDS = [
-  {k:"formB", l:"Form B *"}, {k:"name", l:"Name *"}, {k:"fatherName", l:"Father name"}, {k:"category", l:"Category"},
+  {k:"formB", l:"Form B *"}, {k:"name", l:"Name *"}, {k:"fatherName", l:"Father name"}, {k:"dob", l:"Date of birth (e.g. 10-06-2014)"}, {k:"category", l:"Category"},
   {k:"school", l:"School"}, {k:"city", l:"City"}, {k:"district", l:"District"}, {k:"phone", l:"Phone"}, {k:"whatsapp", l:"WhatsApp"},
   {k:"center", l:"Test centre"}, {k:"testDay", l:"Test day"}, {k:"testCity", l:"Test city"}, {k:"rollNo", l:"Roll no"},
   {k:"vssFlag", l:"Already in VSS"}, {k:"inviteGroup", l:"Invite group (picks the official message)"},
@@ -10364,7 +10385,7 @@ const ROUND_EDIT_FIELDS = [
 // to find round 1 and round 2 scores ... also need to upload the VSS sem final score").
 const SCORE_FIELDS = [{k:"round1Score", l:"Round 1"}, {k:"round2Score", l:"Round 2"}, {k:"vssFinalScore", l:"VSS semester final"}];
 const fmtScore = v=>v==null||v==="" ? "" : String(Math.round(+v*100)/100);
-const PROFILE_SYNC_KEYS = ["name","fatherName","category","school","city","district","phone","whatsapp","center"];
+const PROFILE_SYNC_KEYS = ["name","fatherName","dob","category","school","city","district","phone","whatsapp","center"];
 /* Admin undo (Dec 2026, real request: "let admin overwrite, reset or delete
    any mistake done by response entry staff or the reg desk -- erase that
    specific student or entry so the flow remains in control"). In the round
@@ -10613,6 +10634,7 @@ async function openRoundStudentEditor(group, formB){
     if(rec.formB.length!==13 && !(await confirmDialog(`Form B "${rec.formB}" has ${rec.formB.length} digits, not 13. Save anyway?`))) return;
     if(!rec.name){ toast("Enter the student's name"); return; }
     if(rec.rollNo && !/^\d+$/.test(rec.rollNo)){ toast("Roll number must be a number"); return; }
+    if(rec.dob){ const d = parseDob(rec.dob); if(!d){ toast("Date of birth not understood — write it like 10-06-2014"); return; } rec.dob = d; }
     for(const f of ROUND_EDIT_FIELDS.filter(f=>f.num)){ if(rec[f.k]==="") { rec[f.k] = null; continue; } const n = parseScoreCell(rec[f.k]); if(n==null){ toast(`${f.l} must be a number`); return; } rec[f.k] = n; }
     const isNew = !enr;
     if(!formB && studentsCacheFor===roster && (studentsCache||[]).some(s=>s.formB===rec.formB)){ toast("Already on this round's list — opening it"); openRoundStudentEditor(group, rec.formB); return; }
@@ -10678,8 +10700,8 @@ async function exportRoundStudentsExcel(){
   const XLSX = await loadSheetJS();
   const all = (studentsCache||[]).filter(s=>!cdLevel || s.category===cdLevel);
   const rows = all.slice().sort((a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name).localeCompare(String(b.name)));
-  const ws = XLSX.utils.aoa_to_sheet([["Roll No","Form B","Name","Father Name","Category","Test Center","Test Day","District","City","School","Phone","Already in VSS","Round 1","Round 2","VSS Final"],
-    ...rows.map(s=>[s.rollNo??"", s.formB, s.name||"", s.fatherName||"", s.category||"", s.center||"", s.testDay||"", s.district||"", s.city||"", s.school||"", s.phone||"", s.vssFlag?"Yes":"No", s.round1Score??"", s.round2Score??"", s.vssFinalScore??""])]);
+  const ws = XLSX.utils.aoa_to_sheet([["Roll No","Form B","Name","Father Name","Date of Birth","Age on test day","Category","Test Center","Test Day","District","City","School","Phone","Already in VSS","Round 1","Round 2","VSS Final"],
+    ...rows.map(s=>{ const di = studentDobInfo(s); return [s.rollNo??"", s.formB, s.name||"", s.fatherName||"", fmtDob(di.dob), ageOn(di.dob, s.testDay)?.text||"", s.category||"", s.center||"", s.testDay||"", s.district||"", s.city||"", s.school||"", s.phone||"", s.vssFlag?"Yes":"No", s.round1Score??"", s.round2Score??"", s.vssFinalScore??""]; })]);
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Students");
   XLSX.writeFile(wb, xlsxName("students"));
 }
@@ -11119,6 +11141,7 @@ function computeMerit(group, cfgIn, subsAll){
       return {...r, enteredBy:[...r.enteredBy].join(", "), studentId: sd?.id||null, onList: !!sd, rollNo: sd?.rollNo ?? null, fatherName: sd?.fatherName||"",
         name: sd?.name||r.name, school: sd?.school||r.school, city: sd?.city||r.city, district: sd?.district||r.district, testCity: sd?.testCity||r.testCity||"", center: sd?.center||r.center||"", testDay: sd?.testDay||"",
         phone: sd?.phone||"", vssFlag, decision, vssClasses: sd?.registration?.vssClasses ?? null, notCounted: decision==="exclude", dob: sd?.registration?.dob || null, dobFlag: sd?.registration?.dob?.flag || "",
+        ...(()=>{ const di = studentDobInfo(sd), ag = ageOn(di.dob, sd?.testDay); return {dobDate: di.dob, dobSrc: di.src, age: ag}; })(),
         r1: meritNum(sd?.round1Score), r2: meritNum(sd?.round2Score), vssFinal: meritNum(sd?.vssFinalScore),
         catchment: sd?.catchment||"", catchmentArea: sd?.catchmentArea||"", admission: sd?.admission||null};
     });
@@ -11329,7 +11352,7 @@ function renderDashMerit(body){
   const rows = cdDay ? rowsAllDays.filter(r=>dayOf(r.formB, r.testDay)===cdDay) : rowsAllDays;
   const savedBy = MS ? new Map(MS.rows.map(r=>[r.formB+"|"+r.level, r])) : null;
   const deltaOf = r=>{ if(!savedBy) return null; const s = savedBy.get(r.formB+"|"+r.level); if(!s || s[rankField]==null || r[rankField]==null) return null; return s[rankField]-r[rankField]; };
-  const absent = levels.flatMap(l=>(M.byLevel[l]?.absent||[]).filter(s=>!cdDay || (s.testDay||"")===cdDay).map(s=>({formB:s.formB, level:l, name:s.name||"", school:s.school||"", district:s.district||"", city:s.city||"", center:s.center||"", testCity:s.testCity||"", rollNo:s.rollNo??null, phone:s.phone||"", status:"absent", r1:meritNum(s.round1Score), r2:meritNum(s.round2Score), vssFinal:meritNum(s.vssFinalScore), comp:{}, missing:[], final:null})));
+  const absent = levels.flatMap(l=>(M.byLevel[l]?.absent||[]).filter(s=>!cdDay || (s.testDay||"")===cdDay).map(s=>({formB:s.formB, level:l, name:s.name||"", school:s.school||"", district:s.district||"", city:s.city||"", center:s.center||"", testCity:s.testCity||"", rollNo:s.rollNo??null, phone:s.phone||"", status:"absent", ...(()=>{ const di = studentDobInfo(s), ag = ageOn(di.dob, s.testDay); return {dobDate: di.dob, dobSrc: di.src, age: ag}; })(), r1:meritNum(s.round1Score), r2:meritNum(s.round2Score), vssFinal:meritNum(s.vssFinalScore), comp:{}, missing:[], final:null})));
   const pool = mtF.status==="absent" ? absent : rows;
   const opts = f=>Array.from(new Set(pool.map(f).filter(Boolean))).sort((a,b)=>a.localeCompare(b));
   const dists = opts(r=>r.district||r.city), schools = opts(r=>r.school), centres = opts(r=>r.center||r.testCity);
@@ -11342,7 +11365,7 @@ function renderDashMerit(body){
   if(mtF.status && mtF.status!=="absent") list = list.filter(r=>mtF.status==="missing" ? r.missing.length : mtF.status==="vss" ? r.vssFlag : mtF.status==="dob" ? (DOB_SEV[r.dobFlag]||0)>=1 : mtF.status==="cheat" ? !!r.cheats?.length : r.status===mtF.status);
   if(mtF.top && mtF.status!=="absent") list = list.filter(r=>r[rankField]!=null && r[rankField]<=+mtF.top);
   const SORT = {rank:r=>r[rankField], roll:r=>meritNum(r.rollNo), name:r=>r.name, cat:r=>r.level, district:r=>r.district||r.city, school:r=>r.school, centre:r=>r.center||r.testCity,
-    r1:r=>r.r1, r2:r=>r.r2, r3:r=>r.status==="absent"?null:r.r3pct, vss:r=>r.vssFinal, final:r=>r.final, tie:r=>r.status==="absent"?null:r.hard,
+    dob:r=>r.dobDate||null, r1:r=>r.r1, r2:r=>r.r2, r3:r=>r.status==="absent"?null:r.r3pct, vss:r=>r.vssFinal, final:r=>r.final, tie:r=>r.status==="absent"?null:r.hard,
     catRank:r=>r.catRank, distRank:r=>r.distRank, schoolRank:r=>r.schoolRank, centreRank:r=>r.centreRank, combRank:r=>r.combRank, delta:r=>deltaOf(r)};
   const get = SORT[mtSort.k] || SORT.rank;
   const grouped = mtSort.k==="rank" && ["district","school","centre"].includes(mtRankBy);
@@ -11409,7 +11432,7 @@ function renderDashMerit(body){
     <p class="hint" style="margin:4px 0 6px;">${list.length} student(s) shown${cdLevel?` in ${escapeHtml(cdLevel)}`:" — all categories"}${cdDay?` sitting on ${escapeHtml(cdDay)}`:""}. Ranks are always worked out over the whole category (or all categories), not just the filtered rows. Click a column heading to sort.${mtRankBy!=="cat"&&mtRankBy!=="all"?` Sorted by ${escapeHtml(mtRankBy)}, then rank inside it.`:""}</p>
     ${list.length===0 ? emptyState(mtF.status==="absent" ? "Everyone on the list has a result." : "No students match.") : `
     <div class="cd-card" style="padding:0;"><div class="table-wrap"><table class="data cd-table mt-table">
-      <thead><tr>${th("rank", MT_RANKS.find(x=>x[0]===mtRankBy)[0]==="cat"?"Rank":"Rank*", "Rank within: "+MT_RANKS.find(x=>x[0]===mtRankBy)[1])}${trialOn?th("delta","Δ","Places moved compared with the saved formula"):""}${th("roll","Roll")}${th("name","Name")}${cdLevel?"":th("cat","Category")}${th("district","District")}${th("school","School")}${th("centre","Centre")}
+      <thead><tr>${th("rank", MT_RANKS.find(x=>x[0]===mtRankBy)[0]==="cat"?"Rank":"Rank*", "Rank within: "+MT_RANKS.find(x=>x[0]===mtRankBy)[1])}${trialOn?th("delta","Δ","Places moved compared with the saved formula"):""}${th("roll","Roll")}${th("name","Name")}${th("dob","DOB / age","Date of birth (from the original Form-B at the desk, else the record) and age on the test day")}${cdLevel?"":th("cat","Category")}${th("district","District")}${th("school","School")}${th("centre","Centre")}
         ${th("r1","R1")}${th("r2","R2")}${th("r3","R3 %","Round 3 as % of the paper"+(DIFFS.every(d=>cfg.diffW[d.v]===cfg.diffW.medium)?"":" (difficulty points)"))}${th("vss","VSS")}${th("final","Final")}${th("tie","Tie pts","Sum of (1 − p) over questions answered correctly")}
         ${th("catRank","Cat #","Rank in the category (national)")}${th("distRank","Dist #","Rank in the district, within the category")}${th("schoolRank","Sch #","Rank in the school, within the category")}${th("centreRank","Ctr #","Rank at the centre, within the category")}${th("combRank","All #","Rank across all categories together")}
         <th>VSS / notes</th><th>Scan</th></tr></thead>
@@ -11417,6 +11440,7 @@ function renderDashMerit(body){
         <td class="mono">${r.status==="absent" ? `<span class="pill">No result</span>` : r.status==="excluded" ? `<span class="pill" style="background:var(--red-soft); color:var(--red);">Excluded</span>` : r.status==="notcounted" ? `<span class="pill" style="background:var(--red-soft); color:var(--red);">Not counted</span>` : r.status==="flagout" ? `<span class="pill" style="background:var(--red-soft); color:var(--red);" title="${escapeHtml("Left out: "+r.flagOut.join(", "))}">Left out</span>` : `<b>${rk(r, rankField)}</b>${r.status==="provisional"?` <span title="Provisional: VSS decision pending" class="cd-warn">⚑</span>`:""}`}</td>
         ${trialOn ? `<td class="mono">${d==null?"—":d>0?`<span style="color:var(--accent);">▲${d}</span>`:d<0?`<span style="color:var(--red);">▼${-d}</span>`:"·"}</td>` : ""}
         <td class="mono">${r.rollNo??""}</td><td><a href="#" data-cd-edit="${escapeHtml(r.formB)}">${escapeHtml(r.name||"—")}</a>${(r.cheats||[]).map(ch=>`<div class="cheat-tag">🚩 Cheating: ${escapeHtml((ch.reasons||[]).join(", "))} — ${escapeHtml(ch.remark||"")} <span class="hint">(${escapeHtml(ch.byName||ch.by||"")})</span>${canManageContests?` <button class="btn small" data-cheat-merit="${escapeHtml(ch.subId)}" data-v="${ch.meritStatus==="excluded"?"eligible":"excluded"}">${ch.meritStatus==="excluded"?"Count again":"Exclude from merit"}</button>`:""}</div>`).join("")}</td>
+        <td class="mono" style="white-space:nowrap;" title="${escapeHtml(r.dobSrc?"From the "+r.dobSrc:"No date of birth")}">${r.dobDate?`${fmtDob(r.dobDate)}${r.age?`<div class="hint">${r.age.text}</div>`:""}`:`<span class="hint">—</span>`}</td>
         ${cdLevel?"":`<td>${escapeHtml(r.level)}</td>`}<td>${escapeHtml(r.district||r.city||"")}</td><td>${escapeHtml(r.school||"")}</td><td>${escapeHtml(r.center||r.testCity||"")}</td>
         <td class="mono">${fmt(r.r1)}${miss(r,"r1")}</td><td class="mono">${fmt(r.r2)}${miss(r,"r2")}</td><td class="mono">${r.status==="absent"?"—":`${r.r3pct}<span class="hint"> (${r.r3})</span>`}</td><td class="mono">${fmt(r.vssFinal)}${miss(r,"vss")}</td>
         <td class="mono"><b>${fmt(r.final)}</b></td><td class="mono">${r.status==="absent"?"—":fmt(r.hard)}</td>
@@ -11513,10 +11537,10 @@ async function exportMeritTable(list, cfg, rankField, deltaOf){
   try{
     const XLSX = await loadSheetJS();
     const lab = MT_RANKS.find(x=>x[2]===rankField)?.[1] || "Category";
-    const head = ["Rank ("+lab+")", ...(deltaOf?["Moved (vs saved)"]:[]), "Tied", "Status", "Roll no","Name","Father","Form B","Category","District","City","School","Centre","Test day","Phone",
+    const head = ["Rank ("+lab+")", ...(deltaOf?["Moved (vs saved)"]:[]), "Tied", "Status", "Roll no","Name","Father","Form B","Date of birth","Age on test day","Date of birth from","Category","District","City","School","Centre","Test day","Phone",
       "Round 1","Round 2","Round 3 marks","Round 3 %","VSS final","Final score","Tie-break points","Category rank","District rank","School rank","Centre rank","All-categories rank","Missing scores","Already in VSS","VSS decision","Lahore catchment","DOB check","DOB difference","Cheating reported","Left out because"];
     const st = {ranked:"Ranked", provisional:"Provisional (VSS decision pending)", excluded:"Excluded", notcounted:"Not counted (VSS)", flagout:"Left out (flag rule)", absent:"No result"};
-    const rows = list.map(r=>[r[rankField]??"", ...(deltaOf?[deltaOf(r)??""]:[]), r[rankField+"Tied"]?"tie":"", st[r.status]||"", r.rollNo??"", r.name||"", r.fatherName||"", r.formB, r.level, r.district||"", r.city||"", r.school||"", r.center||r.testCity||"", r.testDay||"", r.phone||"",
+    const rows = list.map(r=>[r[rankField]??"", ...(deltaOf?[deltaOf(r)??""]:[]), r[rankField+"Tied"]?"tie":"", st[r.status]||"", r.rollNo??"", r.name||"", r.fatherName||"", r.formB, fmtDob(r.dobDate), r.age?.text||"", r.dobSrc||"", r.level, r.district||"", r.city||"", r.school||"", r.center||r.testCity||"", r.testDay||"", r.phone||"",
       r.r1??"", r.r2??"", r.status==="absent"?"":r.r3, r.status==="absent"?"":r.r3pct, r.vssFinal??"", r.final??"", r.status==="absent"?"":Math.round(r.hard*100)/100, r.catRank??"", r.distRank??"", r.schoolRank??"", r.centreRank??"", r.combRank??"",
       (r.missing||[]).map(k=>MERIT_COMPS.find(c=>c[0]===k)[1]).join(", "), r.vssFlag?"Yes":"", r.vssFlag?(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending"):"", r.catchment?"Yes":"", dobFlagLabel(r.dobFlag), r.dob?.diffText||"", (r.cheats||[]).map(c=>`${(c.reasons||[]).join(", ")} — ${c.remark||""}`).join("; "), (r.flagOut||[]).join(", ")]);
     const wb = XLSX.utils.book_new();
@@ -12503,8 +12527,8 @@ function renderRoundStudentTable(){
   const paperOf = s=>{ const ps = roundPaperFor(cdGroup, s); return ps.length ? `<span title="${escapeHtml(ps.map(paperDisplayName).join(", "))}">✓ ${escapeHtml(s.category)}${ps.length>1?` (${ps.length})`:""}</span>` : `<span style="color:var(--red);">⚠ none</span>`; };
   box.innerHTML = renderRoundPapersHtml(cdGroup) + `<div class="cd-card-title" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">Students on this list${cdLevel?` — ${escapeHtml(cdLevel)}`:""} (${all.length}) <span style="flex:1;"></span><input type="search" id="rs-q" placeholder="Search" value="${escapeHtml(rsQuery)}" />${nVss?`<label class="btn small" style="cursor:pointer; ${rsVssOnly?"border-color:var(--gold); color:var(--gold);":""}" title="PMC students who are already in VSS"><input type="checkbox" id="rs-vss" ${rsVssOnly?"checked":""} /> ⚑ Already in VSS only (${nVss})</label>`:""}${canManageContests?`<label class="btn small" style="cursor:pointer;" title="Excel or CSV with Form B and any of: Round 1, Round 2, VSS final. Only those scores change.">⬆ Upload scores<input type="file" id="rs-scores-file" accept=".csv,.xlsx,.xls" style="display:none;" /></label>`:""}<button class="btn small" id="rs-add">+ Add student</button></div>
     <div id="rs-scores-preview"></div>
-    ${list.length===0 ? `<p class="hint">${all.length?"Nobody matches.":"No students on this round's list yet."}</p>` : `<div class="table-wrap"><table class="data cd-table"><thead><tr><th>Roll</th><th>Form B</th><th>Name</th><th>Father</th><th>Category</th><th>School</th><th>District</th><th>Phone</th><th>Centre</th><th title="Round 1 score">R1</th><th title="Round 2 score">R2</th><th title="VSS semester final score">VSS final</th><th>Paper</th><th></th></tr></thead><tbody>
-      ${list.slice(0,rsShow).map(s=>`<tr data-cd-edit="${escapeHtml(s.formB)}" style="cursor:pointer;" title="Click to edit"><td class="mono">${s.rollNo??""}</td><td class="mono">${escapeHtml(s.formB)}</td><td><b>${escapeHtml(s.name||"")}</b>${s.vssFlag?` <span class="pill" style="background:var(--gold-soft); color:var(--gold);" title="Already in VSS${s.registration?.vssClasses!=null?` — said ${s.registration.vssClasses} classes at the desk`:""}">⚑ VSS${s.registration?.vssClasses!=null?` · ${s.registration.vssClasses} cl.`:""}</span>`:""}</td><td>${escapeHtml(s.fatherName||"")}</td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.school||"")}</td><td>${escapeHtml(s.district||s.city||"")}</td><td class="mono">${escapeHtml(s.phone||"")}</td><td>${escapeHtml(s.center||"")}</td><td class="mono">${fmtScore(s.round1Score)}</td><td class="mono">${fmtScore(s.round2Score)}</td><td class="mono">${fmtScore(s.vssFinalScore)}</td><td>${paperOf(s)}</td><td>${canManageContests?`<button class="btn small" data-rs-sheet="${escapeHtml(s.formB)}" title="Print this student's QR response sheet">🖨</button>`:""}</td></tr>`).join("")}
+    ${list.length===0 ? `<p class="hint">${all.length?"Nobody matches.":"No students on this round's list yet."}</p>` : `<div class="table-wrap"><table class="data cd-table"><thead><tr><th>Roll</th><th>Form B</th><th>Name</th><th>Father</th><th title="Date of birth (original Form-B at the desk, else the record) and age on the test day">DOB / age</th><th>Category</th><th>School</th><th>District</th><th>Phone</th><th>Centre</th><th title="Round 1 score">R1</th><th title="Round 2 score">R2</th><th title="VSS semester final score">VSS final</th><th>Paper</th><th></th></tr></thead><tbody>
+      ${list.slice(0,rsShow).map(s=>`<tr data-cd-edit="${escapeHtml(s.formB)}" style="cursor:pointer;" title="Click to edit"><td class="mono">${s.rollNo??""}</td><td class="mono">${escapeHtml(s.formB)}</td><td><b>${escapeHtml(s.name||"")}</b>${s.vssFlag?` <span class="pill" style="background:var(--gold-soft); color:var(--gold);" title="Already in VSS${s.registration?.vssClasses!=null?` — said ${s.registration.vssClasses} classes at the desk`:""}">⚑ VSS${s.registration?.vssClasses!=null?` · ${s.registration.vssClasses} cl.`:""}</span>`:""}</td><td>${escapeHtml(s.fatherName||"")}</td><td class="mono" style="white-space:nowrap;">${(()=>{ const di = studentDobInfo(s), ag = ageOn(di.dob, s.testDay); return di.dob ? `${fmtDob(di.dob)}${ag?`<div class="hint">${ag.text}</div>`:""}` : `<span class="hint">—</span>`; })()}</td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.school||"")}</td><td>${escapeHtml(s.district||s.city||"")}</td><td class="mono">${escapeHtml(s.phone||"")}</td><td>${escapeHtml(s.center||"")}</td><td class="mono">${fmtScore(s.round1Score)}</td><td class="mono">${fmtScore(s.round2Score)}</td><td class="mono">${fmtScore(s.vssFinalScore)}</td><td>${paperOf(s)}</td><td>${canManageContests?`<button class="btn small" data-rs-sheet="${escapeHtml(s.formB)}" title="Print this student's QR response sheet">🖨</button>`:""}</td></tr>`).join("")}
     </tbody></table></div>${list.length>rsShow?`<button class="btn small" id="rs-more" style="margin-top:6px;">Show more (${list.length-rsShow})</button>`:""}`}`;
   const q = document.getElementById("rs-q");
   q.addEventListener("input", ()=>{ rsQuery = q.value; rsShow = 150; renderRoundStudentTable(); const q2 = document.getElementById("rs-q"); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); });
@@ -12537,10 +12561,11 @@ function previewScoresImport({header, rows}){
     round1Score: findColIndex(header, ["Round 1","Round 1 Score","R1","Round1","Round 1 Marks","R1 Score","Round 1 score /30"]),
     round2Score: findColIndex(header, ["Round 2","Round 2 Score","R2","Round2","Round 2 Marks","R2 Score","Round 2 score /30"]),
     vssFinalScore: findColIndex(header, ["VSS Final","VSS Final Score","VSS Sem Final","VSS Semester Final","VSS Semester Final Score","Semester Final","Semester Final Score","Final Exam","Final Exam Score","Final Score","Sem Final","Final"]),
+    dob: findColIndex(header, ["Date of Birth","DOB","Birth Date","Date of birth (Form-B)","D.O.B","Birthdate"]),
   };
   if(col.formB<0){ box.innerHTML = `<div class="callout warn">No "Form B" column found. Columns in the file: ${escapeHtml(header.join(", "))}</div>`; return; }
-  const keys = SCORE_FIELDS.map(f=>f.k).filter(k=>col[k]>=0);
-  if(!keys.length){ box.innerHTML = `<div class="callout warn">No score column found. Name the columns "Round 1", "Round 2" and/or "VSS Final". Columns in the file: ${escapeHtml(header.join(", "))}</div>`; return; }
+  const keys = [...SCORE_FIELDS.map(f=>f.k), "dob"].filter(k=>col[k]>=0);
+  if(!keys.length){ box.innerHTML = `<div class="callout warn">No score column found. Name the columns "Round 1", "Round 2", "VSS Final" and/or "Date of Birth". Columns in the file: ${escapeHtml(header.join(", "))}</div>`; return; }
   const roster = roundSlug(cdGroup);
   const byF = new Map((studentsCacheFor===roster ? studentsCache||[] : []).map(s=>[s.formB, s]));
   const changes = [], notOnList = [], bad = [];
@@ -12549,17 +12574,20 @@ function previewScoresImport({header, rows}){
     const formB = normalizeFormB(String(r[col.formB]??"")); if(!formB) return;
     const s = byF.get(formB); if(!s){ notOnList.push(formB); return; }
     const patch = {};
-    keys.forEach(k=>{ const raw = String(r[col[k]]??"").trim(); if(raw==="") return; const n = parseScoreCell(raw); if(n==null){ bad.push(`Row ${i+2}: "${raw}"`); return; } if((s[k]??null)!==n) patch[k] = n; });
+    keys.forEach(k=>{ const raw = String(r[col[k]]??"").trim(); if(raw==="") return;
+      if(k==="dob"){ const d = parseDob(r[col[k]]); if(!d){ bad.push(`Row ${i+2}: date "${raw}"`); return; } if((s.dob||"")!==d) patch.dob = d; return; }
+      const n = parseScoreCell(raw); if(n==null){ bad.push(`Row ${i+2}: "${raw}"`); return; } if((s[k]??null)!==n) patch[k] = n; });
     if(Object.keys(patch).length) changes.push({s, patch}); else same++;
   });
-  const lbl = k=>SCORE_FIELDS.find(f=>f.k===k).l;
+  const lbl = k=>k==="dob" ? "Date of birth" : SCORE_FIELDS.find(f=>f.k===k).l;
+  const fmtV = (k,v)=>k==="dob" ? fmtDob(v) : fmtScore(v);
   box.innerHTML = `<div class="cd-card" style="margin-top:8px;"><div class="cd-card-title">Scores to upload — ${escapeHtml(cdGroup)}</div>
     <p class="hint">Columns found: ${keys.map(k=>`<b>${lbl(k)}</b>`).join(", ")}. Blank cells are left as they are.</p>
-    <div class="cd-kpis">${cdKpi(changes.length,"Students to update","good")}${cdKpi(same,"Already the same")}${cdKpi(notOnList.length,"Not on this round's list",notOnList.length?"warn":"")}${cdKpi(bad.length,"Cells that aren't numbers",bad.length?"bad":"")}</div>
+    <div class="cd-kpis">${cdKpi(changes.length,"Students to update","good")}${cdKpi(same,"Already the same")}${cdKpi(notOnList.length,"Not on this round's list",notOnList.length?"warn":"")}${cdKpi(bad.length,"Cells that can't be read",bad.length?"bad":"")}</div>
     ${notOnList.length?`<p class="hint">Not on the list (skipped): ${notOnList.slice(0,15).map(escapeHtml).join(", ")}${notOnList.length>15?` … +${notOnList.length-15}`:""}</p>`:""}
     ${bad.length?`<p class="hint" style="color:var(--red);">${bad.slice(0,10).map(escapeHtml).join(" · ")}${bad.length>10?` … +${bad.length-10}`:""}</p>`:""}
     ${changes.length?`<div class="table-wrap"><table class="data cd-table"><thead><tr><th>Name</th><th>Form B</th>${keys.map(k=>`<th>${lbl(k)}</th>`).join("")}</tr></thead><tbody>
-      ${changes.slice(0,10).map(({s,patch})=>`<tr><td>${escapeHtml(s.name||"")}</td><td class="mono">${escapeHtml(s.formB)}</td>${keys.map(k=>`<td class="mono">${k in patch?`${fmtScore(s[k])||"—"} → <b>${fmtScore(patch[k])}</b>`:fmtScore(s[k])}</td>`).join("")}</tr>`).join("")}
+      ${changes.slice(0,10).map(({s,patch})=>`<tr><td>${escapeHtml(s.name||"")}</td><td class="mono">${escapeHtml(s.formB)}</td>${keys.map(k=>`<td class="mono">${k in patch?`${fmtV(k,s[k])||"—"} → <b>${fmtV(k,patch[k])}</b>`:fmtV(k,s[k])}</td>`).join("")}</tr>`).join("")}
       </tbody></table></div>${changes.length>10?`<p class="hint">… and ${changes.length-10} more</p>`:""}
     <div style="display:flex; gap:8px; margin-top:8px;"><button class="btn primary" id="rs-scores-go">Update ${changes.length} student(s)</button><button class="btn ghost" id="rs-scores-cancel">Cancel</button></div>`:`<button class="btn ghost" id="rs-scores-cancel">Close</button>`}</div>`;
   document.getElementById("rs-scores-cancel").addEventListener("click", ()=>{ box.innerHTML = ""; });
@@ -12809,6 +12837,7 @@ function previewStudentImport({header, rows}){
     vss: findColIndex(header, ["Already in VSS","Already VSS","In VSS","VSS","VSS Student","Existing VSS Student","Part of VSS","Already part of VSS","VSS Flag","Flagged","Flag"]),
     category: findColIndex(header, ["Category","PMC","Level","Contest","Class","Grade","Contest / class"]),
     gender: findColIndex(header, ["Gender","Sex"]),
+    dob: findColIndex(header, ["Date of Birth","DOB","Birth Date","Date of birth (Form-B)","D.O.B","Birthdate"]),
     inviteGroup: findColIndex(header, ["Round 3 group","Invite group","Invite category","Invite type","Invitation group","Message group","Group"]),
     r1: findColIndex(header, ["Round 1","Round 1 Score","R1","Round1","Round 1 Marks","R1 Score","Round 1 score /30"]),
     r2: findColIndex(header, ["Round 2","Round 2 Score","R2","Round2","Round 2 Marks","R2 Score","Round 2 score /30"]),
@@ -12834,6 +12863,7 @@ function previewStudentImport({header, rows}){
     if(col.r1>=0) rec.round1Score = parseScoreCell(get(r,"r1"));
     if(col.r2>=0) rec.round2Score = parseScoreCell(get(r,"r2"));
     if(col.vf>=0) rec.vssFinalScore = parseScoreCell(get(r,"vf"));
+    if(col.dob>=0){ const d = parseDob(r[col.dob] ?? get(r,"dob")); if(d) rec.dob = d; }
     recs.set(formB, rec);
   });
   const list = [...recs.values()];
@@ -12857,7 +12887,7 @@ function previewStudentImport({header, rows}){
       .forEach(s=>{ while(used.has(next)) next++; s.rollNo = next; used.add(next); });
     return out;
   };
-  const found = Object.entries(col).filter(([,i])=>i>=0).map(([k])=>({formB:"Form B",roll:"Roll No",name:"Name",fatherName:"Father Name",school:"School",phone:"Phone",city:"City",district:"District",testCity:"Test City",testDay:"Test Day",center:"Test Center",vss:"Already in VSS",category:"Category",gender:"Gender",inviteGroup:"Invite group",r1:"Round 1",r2:"Round 2"}[k]));
+  const found = Object.entries(col).filter(([,i])=>i>=0).map(([k])=>({formB:"Form B",roll:"Roll No",name:"Name",fatherName:"Father Name",school:"School",phone:"Phone",city:"City",district:"District",testCity:"Test City",testDay:"Test Day",center:"Test Center",vss:"Already in VSS",category:"Category",gender:"Gender",dob:"Date of birth",inviteGroup:"Invite group",r1:"Round 1",r2:"Round 2"}[k]));
   const notInFile = existing.filter(s=>!recs.has(s.formB));
   const draw = ()=>{
     const renumber = !!document.getElementById("cd-renumber")?.checked;
