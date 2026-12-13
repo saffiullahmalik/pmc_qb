@@ -669,6 +669,10 @@
   .cd-warn{ color:var(--gold); font-weight:600; } .cd-bad{ color:var(--red); font-weight:600; }
   .cd-people{ display:flex; gap:6px; flex-wrap:wrap; }
   /* Merit table, Prizes, Admissions (Dec 2026) */
+  .mt-order{ display:flex; flex-wrap:wrap; gap:4px; }
+  .mt-ord{ display:inline-flex; align-items:center; gap:2px; border:1px solid var(--border); border-radius:8px; padding:1px 2px; font-size:12.5px; background:var(--surface); cursor:grab; }
+  .mt-ord .btn{ padding:0 5px; min-height:0; }
+  th[data-mt-drag]{ cursor:grab; } .mt-dragging{ opacity:.45; } .mt-drop{ outline:2px dashed var(--accent); outline-offset:-2px; }
   .mt-colgrid{ display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; }
 .mt-th{ cursor:pointer; white-space:nowrap; user-select:none; } .mt-th.on{ color:var(--accent); }
   .mt-table td{ white-space:nowrap; } .mt-table td .cheat-tag{ white-space:normal; min-width:260px; }
@@ -11705,6 +11709,9 @@ let mtColsOpen = false;
 const MT_COLS_KEY = "pmcqb-mt-cols";
 function mtColsGet(){ try{ const v = JSON.parse(localStorage.getItem(MT_COLS_KEY)||"null"); return Array.isArray(v) ? v : null; }catch(e){ return null; } }
 function mtColsSet(v){ try{ v ? localStorage.setItem(MT_COLS_KEY, JSON.stringify(v)) : localStorage.removeItem(MT_COLS_KEY); }catch(e){} }
+const MT_ORDER_KEY = "pmcqb-mt-order";
+function mtOrderGet(){ try{ const v = JSON.parse(localStorage.getItem(MT_ORDER_KEY)||"null"); return Array.isArray(v) ? v : null; }catch(e){ return null; } }
+function mtOrderSet(v){ try{ v ? localStorage.setItem(MT_ORDER_KEY, JSON.stringify(v)) : localStorage.removeItem(MT_ORDER_KEY); }catch(e){} }
 const MT_COL_PRESETS = [["default","Default"],["compact","Compact"],["contact","Contact list"],["scores","Scores & ranks"],["desk","Desk & flags"],["all","Everything"]];
 const MT_PRESET_COLS = {compact:["roll","cat","school","final","catRank"], contact:["roll","father","formB","cat","district","school","centre","testDay","phone","whatsapp","final","catRank"],
   scores:["roll","cat","r1","r2","r3","r3marks","vss","final","tie","catRank","distRank","schoolRank","centreRank","combRank"], desk:["roll","formB","cat","centre","testDay","status","vssFlag","vssClasses","desk","deskRemark","dobCheck","cheat","open","final","catRank"]};
@@ -11858,10 +11865,22 @@ function renderDashMerit(body){
   ];
   const MT_DEFAULT = ["rank","delta","roll","name","dob",...(cdLevel?[]:["cat"]),"district","school","centre","r1","r2","r3","vss","final","tie","catRank","distRank","schoolRank","centreRank","combRank","notes","scan"];
   const chosen = mtColsGet() || MT_DEFAULT;
-  const vcols = ALLCOLS.filter(c=>c.lock || chosen.includes(c.k));
+  // Column order (Dec 2026, real request: "move columns left or right in the
+  // Results tab"). Default = the usual table order (MT_DEFAULT), then the rest
+  // in registry order; a saved order (localStorage pmcqb-mt-order, per device)
+  // wins, and a column ticked later goes at the end until moved.
+  const baseOrder = [...MT_DEFAULT, ...ALLCOLS.map(c=>c.k).filter(k=>!MT_DEFAULT.includes(k))];
+  const savedOrder = mtOrderGet();
+  const visSet = new Set(ALLCOLS.filter(c=>c.lock || chosen.includes(c.k)).map(c=>c.k));
+  const orderKeys = [...(savedOrder||baseOrder).filter(k=>visSet.has(k)), ...baseOrder.filter(k=>visSet.has(k) && !(savedOrder||baseOrder).includes(k))];
+  const colByK = new Map(ALLCOLS.map(c=>[c.k, c]));
+  const vcols = [...new Set(orderKeys)].map(k=>colByK.get(k)).filter(Boolean);
+  const mtMove = (k, to)=>{ const o = vcols.map(c=>c.k); const i = o.indexOf(k); if(i<0) return; o.splice(i,1); o.splice(Math.max(0, Math.min(o.length, to)), 0, k); mtOrderSet(o); mtColsOpen = true; renderDashboardBody(); };
   const colsHtml = `<details class="cd-card" id="mt-cols" style="padding:8px 12px; margin:6px 0;" ${mtColsOpen?"open":""}><summary style="cursor:pointer;"><b>☰ Columns</b> — ${vcols.length} shown of ${ALLCOLS.length}. Tick to show or hide; "⬇ This table (Excel)" downloads exactly these columns and the filtered rows.</summary>
       <div style="display:flex; gap:6px; flex-wrap:wrap; margin:8px 0;"><span class="hint">Quick:</span>${MT_COL_PRESETS.map(([k,l])=>`<button class="btn small" data-mt-preset="${k}">${l}</button>`).join("")}</div>
-      <div class="mt-colgrid">${["Ranks","Student","Scores","Desk & flags"].map(gn=>`<div><div class="hint" style="font-weight:600; margin-bottom:3px;">${gn}</div>${ALLCOLS.filter(c=>c.g===gn).map(c=>`<label style="display:block; white-space:nowrap; font-size:13px;"><input type="checkbox" data-mt-col="${c.k}" ${c.lock||chosen.includes(c.k)?"checked":""} ${c.lock?"disabled":""} /> ${escapeHtml(c.l)}${c.lock?' <span class="hint">(always)</span>':""}</label>`).join("")}</div>`).join("")}</div></details>`;
+      <div class="mt-colgrid">${["Ranks","Student","Scores","Desk & flags"].map(gn=>`<div><div class="hint" style="font-weight:600; margin-bottom:3px;">${gn}</div>${ALLCOLS.filter(c=>c.g===gn).map(c=>`<label style="display:block; white-space:nowrap; font-size:13px;"><input type="checkbox" data-mt-col="${c.k}" ${c.lock||chosen.includes(c.k)?"checked":""} ${c.lock?"disabled":""} /> ${escapeHtml(c.l)}${c.lock?' <span class="hint">(always)</span>':""}</label>`).join("")}</div>`).join("")}</div>
+      <div style="margin-top:10px;"><div class="hint" style="font-weight:600; margin-bottom:4px;">Order (left → right) — use ◀ ▶, or drag a column heading in the table onto another heading. ${savedOrder?`<button class="btn small ghost" id="mt-order-reset">Reset order</button>`:""}</div>
+        <div class="mt-order">${vcols.map((c,i)=>`<span class="mt-ord" data-mt-ord="${c.k}" draggable="true"><button type="button" class="btn small ghost" data-mt-mv="${c.k}|${i-1}" ${i===0?"disabled":""} title="Move left">◀</button>${escapeHtml(c.l)}<button type="button" class="btn small ghost" data-mt-mv="${c.k}|${i+1}" ${i===vcols.length-1?"disabled":""} title="Move right">▶</button></span>`).join("")}</div></div></details>`;
   const inC = r=>!mtF.center || (r.center||r.testCity)===mtF.center;
   const cRows = rows.filter(inC), cAbsent = absent.filter(inC);
   const totals = {ranked: cRows.filter(r=>r.rankable).length, prov: cRows.filter(r=>r.status==="provisional").length, out: cRows.filter(r=>!r.rankable).length, absent: cAbsent.length, missing: cRows.filter(r=>r.missing.length).length};
@@ -11929,7 +11948,7 @@ function renderDashMerit(body){
     <p class="hint" style="margin:4px 0 6px;">${list.length} student(s) shown${cdLevel?` in ${escapeHtml(cdLevel)}`:" — all categories"}${cdDay?` sitting on ${escapeHtml(cdDay)}`:""}. Ranks are always worked out over the whole category (or all categories), not just the filtered rows. Click a column heading to sort.${mtRankBy!=="cat"&&mtRankBy!=="all"?` Sorted by ${escapeHtml(mtRankBy)}, then rank inside it.`:""}</p>
     ${list.length===0 ? emptyState(mtF.status==="absent" ? "Everyone on the list has a result." : "No students match.") : `
     <div class="cd-card" style="padding:0;"><div class="table-wrap"><table class="data cd-table mt-table">
-      <thead><tr>${vcols.map(c=>c.nosort?`<th ${c.t?`title="${escapeHtml(c.t)}"`:""}>${c.h||c.l}</th>`:th(c.k, c.h||c.l, c.t)).join("")}</tr></thead>
+      <thead><tr>${vcols.map(c=>(c.nosort?`<th ${c.t?`title="${escapeHtml(c.t)}"`:""}>${c.h||c.l}</th>`:th(c.k, c.h||c.l, c.t)).replace("<th ", `<th draggable="true" data-mt-drag="${c.k}" `)).join("")}</tr></thead>
       <tbody>${shown.map(r=>`<tr class="${r.rankable===false||r.status==="absent"?"mt-off":""}">${vcols.map(c=>c.td(r)).join("")}</tr>`).join("")}</tbody></table></div></div>
     ${list.length>mtShow ? `<button class="btn small" id="mt-more" style="margin-top:6px;">Show all ${list.length}</button>` : ""}`}`;
   // formula
@@ -11974,9 +11993,21 @@ function renderDashMerit(body){
     const on = [...colBox.querySelectorAll("[data-mt-col]")].filter(x=>x.checked && !x.disabled).map(x=>x.dataset.mtCol);
     mtColsSet(on); mtColsOpen = true; setTimeout(renderDashboardBody, 0);
   }));
+  colBox?.querySelectorAll("[data-mt-mv]").forEach(b=>b.addEventListener("click", e=>{ e.preventDefault(); const [k, to] = b.dataset.mtMv.split("|"); mtMove(k, +to); }));
+  document.getElementById("mt-order-reset")?.addEventListener("click", ()=>{ mtOrderSet(null); mtColsOpen = true; renderDashboardBody(); });
+  // Drag a heading (or an order chip) onto another: it takes that place.
+  let mtDragK = null;
+  body.querySelectorAll("[data-mt-drag], [data-mt-ord]").forEach(el=>{
+    const k = el.dataset.mtDrag || el.dataset.mtOrd;
+    el.addEventListener("dragstart", e=>{ mtDragK = k; e.dataTransfer.effectAllowed = "move"; try{ e.dataTransfer.setData("text/plain", k); }catch(_){} el.classList.add("mt-dragging"); });
+    el.addEventListener("dragend", ()=>{ el.classList.remove("mt-dragging"); body.querySelectorAll(".mt-drop").forEach(x=>x.classList.remove("mt-drop")); });
+    el.addEventListener("dragover", e=>{ if(mtDragK && mtDragK!==k){ e.preventDefault(); el.classList.add("mt-drop"); } });
+    el.addEventListener("dragleave", ()=>el.classList.remove("mt-drop"));
+    el.addEventListener("drop", e=>{ e.preventDefault(); const from = mtDragK; mtDragK = null; if(!from || from===k) return; mtMove(from, vcols.findIndex(c=>c.k===k)); });
+  });
   colBox?.querySelectorAll("[data-mt-preset]").forEach(b=>b.addEventListener("click", ()=>{
     const k = b.dataset.mtPreset;
-    mtColsSet(k==="default" ? null : k==="all" ? ALLCOLS.map(c=>c.k) : MT_PRESET_COLS[k]); mtColsOpen = true; renderDashboardBody();
+    mtColsSet(k==="default" ? null : k==="all" ? ALLCOLS.map(c=>c.k) : MT_PRESET_COLS[k]); mtOrderSet(null); mtColsOpen = true; renderDashboardBody();
   }));
   document.getElementById("cd-ceremony")?.addEventListener("click", ()=>openCeremonySheet(LEVELS.filter(l=>cdPapers(cdGroup, l).length)));
   wireMeritRowActions(body, rows);

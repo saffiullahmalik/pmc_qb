@@ -1839,6 +1839,8 @@ The harder part of this bug: an already-affected session was saved with `status:
 
 **Results centre buttons show "entered / on the list" (Dec 2026, real request: "against centre show how many scanned, and out of how many")**. `ctrCount(c)` in `renderDashMerit()`: n = result rows at that centre (open sheets left out), of = n + absent students at that centre, both following the day and category filters; the hover adds the open-sheet count. Shown as "📍 Karachi (33 / 40)", "All centres (197 / 315)".
 
+**Results column order (Dec 2026, real request: "move each column anywhere left or right in the Results tab")**. Default order = `MT_DEFAULT` (the usual table order) then the rest of `ALLCOLS`; a saved order (localStorage `pmcqb-mt-order`, per device, `mtOrderGet/Set`) wins, and a newly ticked column goes at the end. Move with the ◀ ▶ chips (`data-mt-mv="key|newIndex"`) in the ☰ Columns panel's "Order" strip, or drag a table heading (`th[data-mt-drag]`, also the chips) onto another; `mtMove()` saves and redraws. "Reset order" clears it; presets also reset it. The Excel "This table" download follows the same order (it uses `vcols`).
+
 ## Files in this repo
 
 - `index.html` — the entire app (UI + Firebase config + all logic). Real Firebase config values are already filled in (project `pmc-qb`) — not placeholders.
