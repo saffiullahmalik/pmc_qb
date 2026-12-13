@@ -152,7 +152,7 @@ service cloud.firestore {
     match /settings/{id} {
       allow read: if isTeacher();
       // studentSummary_<round>: one small summary per round's student list.
-      allow write: if isAdmin() || (isContestManager() && (id == "integrityThresholds" || id == "studentSummary" || id == "profilesMeta" || id.matches("studentSummary_.*")));
+      allow write: if isAdmin() || (isContestManager() && (id == "integrityThresholds" || id == "studentSummary" || id == "profilesMeta" || id.matches("studentSummary_.*"))) || (isInvigilator() && id == "profilesMeta");
     }
 
     // Student lists for physical rounds (Dec 2026), one per round: doc id
@@ -175,6 +175,8 @@ service cloud.firestore {
       allow read: if canManageContests() || isInvigilator() || isRegistrationManager();
       allow write: if canManageContests();
       allow create: if isRegistrationManager() && request.resource.data.walkIn == true;
+      // a new student met on an open (spare) QR sheet in Response Entry
+      allow create: if isInvigilator() && request.resource.data.addedFrom == "open_sheet";
       allow update: if isRegistrationManager() &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(["hasPhoto", "photoUpdatedAt", "photoSource", "updatedAt", "updatedBy"]);
     }
@@ -214,7 +216,7 @@ service cloud.firestore {
     // every registration-desk action.
     match /studentAudit/{id} {
       allow read: if canManageContests();
-      allow create: if (canManageContests() || isRegistrationManager()) && request.resource.data.by.lower() == request.auth.token.email.lower();
+      allow create: if (canManageContests() || isRegistrationManager() || isInvigilator()) && request.resource.data.by.lower() == request.auth.token.email.lower();
       allow update, delete: if false;
     }
 

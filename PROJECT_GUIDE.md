@@ -397,3 +397,6 @@ At the Registration Desk, choose the **🏅 Certificate** station. Every student
 
 ### Certificate station: verifier's comments
 If the verify desk writes a comment (for example a corrected name), the certificate writer sees it in a yellow box on the student's card and in the certificate window. The **💬 Comments to check** tab lists every student with a comment. A certificate that was already written before the comment was added is flagged in red: compare the name, rewrite the certificate if needed, then press **Checked**.
+
+### Open (spare) QR sheets: extra and re-test students
+Students who write on an open (spare) QR sheet are scanned like any other sheet. The app then asks two things: **which paper the student wrote** (it does not guess from the sheet) and **the Form B**. If the student is in the system, their details are filled in automatically; if not, type name, father's name, school and so on, and a new student is added. These results are marked "📄 Open sheet" and, by default, **ranked separately** from the main merit list (Results → Ranking formula → Flags lets you count them in the main list or leave them out). Response Entry has an "Open sheets" tab listing them.
