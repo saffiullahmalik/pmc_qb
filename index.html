@@ -10487,7 +10487,7 @@ function openCoordAssignDialog(){
 }
 
 /* --- Contest Dashboard: Registration tab (managers) --- */
-let rgFilter = "", rgQuery = "", rgShow = 150, cdStudLiveUnsub = null, cdStudLiveFor = "";
+let rgFilter = "", rgQuery = "", rgShow = 150, rgCentre = "", rgDob = "", cdStudLiveUnsub = null, cdStudLiveFor = "";
 // While the Registration tab is open, keep the round list live so desk
 // check-ins appear as they happen (one read per student once, then changes).
 // Live sync status of the dashboard (Dec 2026, real report: "mobile is showing
@@ -10576,7 +10576,22 @@ function regDayCentreTilesHtml(all, regOf){
 function renderDashRegistration(body){
   ensureCdStudentsLive(cdGroup);
   ensureCdContacts(cdGroup);
-  const all = (studentsCache||[]).filter(s=>!cdLevel || s.category===cdLevel);
+  // Test day + centre filters (Dec 2026, real request: "day-wise filter ... separate
+  // day-wise student list along with DOB differs and a centre filter of the reg desk list")
+  const allCat = (studentsCache||[]).filter(s=>!cdLevel || s.category===cdLevel);
+  const dayOfS = s=>String(s.testDay||"").trim();
+  const ctrOfS = s=>s.center||s.testCity||"";
+  const dayChips = cdDayChipsHtml(d=>allCat.filter(s=>(!d || dayOfS(s)===d) && (!rgCentre || ctrOfS(s)===rgCentre)).length);
+  const allDay = allCat.filter(s=>!cdDay || dayOfS(s)===cdDay);
+  const centres = [...new Set(allCat.map(ctrOfS).filter(Boolean))].sort();
+  if(rgCentre && !centres.includes(rgCentre)) rgCentre = "";
+  const centreChips = centres.length>1 ? `<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:0 0 10px;"><span class="hint">Centre:</span><div class="cd-chips"><button class="${!rgCentre?"active":""}" data-rg-centre="">All centres (${allDay.length})</button>${centres.map(c=>`<button class="${rgCentre===c?"active":""}" data-rg-centre="${escapeHtml(c)}">📍 ${escapeHtml(c)} (${allDay.filter(s=>ctrOfS(s)===c).length})</button>`).join("")}</div></div>` : "";
+  const all = allDay.filter(s=>!rgCentre || ctrOfS(s)===rgCentre);
+  const dobOf = s=>meritDobCheck(s);
+  const dobSev = s=>DOB_SEV[dobOf(s).flag];
+  const RG_DOB = [["","DOB: all"],["diff","DOB differs (any)"],["months","DOB differs — months or more"],["1y","DOB differs — 1 year or more"],["2y","DOB differs — 2 years or more"],["match","DOB same"],["unchecked","DOB not checked yet"],["missing","No DOB uploaded"]];
+  const dobOk = s=>{ if(!rgDob) return true; const v = dobSev(s);
+    return rgDob==="diff" ? v>=1 : rgDob==="months" ? v>=2 : rgDob==="1y" ? v>=3 : rgDob==="2y" ? v>=4 : rgDob==="match" ? v===0 : rgDob==="unchecked" ? v==null : rgDob==="missing" ? !parseDob(s.dob) : true; };
   const contactsBy = new Map([...cdContacts.values()].map(c=>[c.formB, c]));
   const regOf = s=>s.registration?.status==="verified" ? "verified" : s.registration ? "rejected" : "waiting";
   const n = {verified:0, rejected:0, waiting:0}; all.forEach(s=>n[regOf(s)]++);
@@ -10586,27 +10601,54 @@ function renderDashRegistration(body){
     if(s.registration?.by){ const who = s.registration.byName||s.registration.by; byDesk[who] = (byDesk[who]||0)+1; } });
   const qv = rgQuery.trim().toLowerCase();
   const rgHit = new Map(qv ? deskSearch(all, qv).map((h,i)=>[h.s.formB, i]) : []);
-  const list = all.filter(s=>(!rgFilter || regOf(s)===rgFilter || (rgFilter==="dob" && (DOB_SEV[s.registration?.dob?.flag]||0)>=1) || (rgFilter==="confirmed_waiting" && regOf(s)==="waiting" && contactsBy.get(s.formB)?.status==="confirmed"))
-      && (!qv || rgHit.has(s.formB)))
-    .sort(qv ? (a,b)=>rgHit.get(a.formB)-rgHit.get(b.formB) : (a,b)=>(+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name||"").localeCompare(String(b.name||"")));
+  const list = all.filter(s=>(!rgFilter || regOf(s)===rgFilter || (rgFilter==="dob" && (dobSev(s)||0)>=1) || (rgFilter==="confirmed_waiting" && regOf(s)==="waiting" && contactsBy.get(s.formB)?.status==="confirmed"))
+      && dobOk(s) && (!qv || rgHit.has(s.formB)))
+    .sort(qv ? (a,b)=>rgHit.get(a.formB)-rgHit.get(b.formB) : (a,b)=>(parseDayDate(dayOfS(a))-parseDayDate(dayOfS(b))) || dayOfS(a).localeCompare(dayOfS(b)) || (+a.rollNo||1e9)-(+b.rollNo||1e9) || String(a.name||"").localeCompare(String(b.name||"")));
   const checks = s=>REG_CHECKS.map(c=>s.registration?.checks?.[c.k]==="ok"?"✓":s.registration?.checks?.[c.k]==="no"?"✗":"·").join(" ");
+  const multiDay = new Set(list.map(dayOfS)).size>1 && !qv;
+  const nCols = 12 + (cdContacts.size?1:0);
+  const dobCell = s=>{ const d = dobOf(s); const up = parseDob(s.dob);
+    return `${d.flag?dobPill(d)+"<br>":""}<span class="hint mono" style="font-size:11px;">${up?`list ${escapeHtml(fmtDob(up))}`:`<span style="color:var(--red);">no DOB uploaded</span>`}${d.onDocument?` · Form-B ${escapeHtml(fmtDob(d.onDocument))}`:""}</span>`; };
+  const rowsHtml = []; let lastDay = null;
+  list.slice(0,rgShow).forEach(s=>{
+    if(multiDay && dayOfS(s)!==lastDay){ lastDay = dayOfS(s); const inDay = list.filter(x=>dayOfS(x)===lastDay); rowsHtml.push(`<tr class="rg-dayrow"><td colspan="${nCols}" style="background:var(--accent-soft); font-weight:700;">📅 ${escapeHtml(lastDay||"(no test day)")} — ${inDay.length} student(s) · ${inDay.filter(x=>regOf(x)==="verified").length} verified · ${inDay.filter(x=>(dobSev(x)||0)>=1).length} DOB differs</td></tr>`); }
+    rowsHtml.push(`<tr data-cd-edit="${escapeHtml(s.formB)}" style="cursor:pointer;"><td class="mono">${s.rollNo??""}</td><td><b>${escapeHtml(s.name||"")}</b>${s.fatherName?`<div class="hint">s/o ${escapeHtml(s.fatherName)}</div>`:""}</td><td class="mono">${escapeHtml(s.formB)}</td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(ctrOfS(s))}</td><td>${escapeHtml(dayOfS(s))}</td><td>${regStatusPill(s)}</td><td class="mono">${s.registration?checks(s):""}</td><td>${dobCell(s)}</td><td class="hint">${s.vssFlag?`<b style="color:var(--gold);">⚑ VSS${s.registration?.vssClasses!=null?` · ${s.registration.vssClasses} classes`:""}</b> `:""}${escapeHtml(s.registration?.remark||"")}</td><td>${escapeHtml(s.registration?.byName||s.registration?.by||"")}</td><td class="mono hint">${s.registration?.at?fmtDate(s.registration.at):""}</td>${cdContacts.size?`<td>${contactsBy.get(s.formB)?attPill(contactsBy.get(s.formB)):`<span class="hint">—</span>`}</td>`:""}</tr>`);
+  });
   body.innerHTML = `
-    <div class="cd-kpis">${cdKpi(all.length,"On the student list")}${cdKpi(n.verified,"Verified at the desk","good")}${cdKpi(all.filter(s=>s.deskPhoto).length,"Live photo taken")}${cdKpi(all.filter(s=>s.deskSlip).length,"Slip handed over")}${cdKpi(all.filter(s=>s.certificate).length,"Certificate written")}${cdKpi(n.rejected,"Not verified",n.rejected?"bad":"")}${(()=>{ const k = all.filter(s=>(DOB_SEV[s.registration?.dob?.flag]||0)>=1).length; return cdKpi(k,"Date of birth differs",k?"warn":""); })()}${cdKpi(n.waiting,"Not at the desk yet",n.waiting?"warn":"")}${cdContacts.size?cdKpi(confirmedWaiting,"Confirmed attending, not yet arrived",confirmedWaiting?"warn":""):""}</div>
+    ${dayChips}${centreChips}
+    <div class="cd-kpis">${cdKpi(all.length,"On the student list")}${cdKpi(n.verified,"Verified at the desk","good")}${cdKpi(all.filter(s=>s.deskPhoto).length,"Live photo taken")}${cdKpi(all.filter(s=>s.deskSlip).length,"Slip handed over")}${cdKpi(all.filter(s=>s.certificate).length,"Certificate written")}${cdKpi(n.rejected,"Not verified",n.rejected?"bad":"")}${(()=>{ const k = all.filter(s=>(dobSev(s)||0)>=1).length; return cdKpi(k,"Date of birth differs",k?"warn":""); })()}${cdKpi(n.waiting,"Not at the desk yet",n.waiting?"warn":"")}${cdContacts.size?cdKpi(confirmedWaiting,"Confirmed attending, not yet arrived",confirmedWaiting?"warn":""):""}</div>
     ${all.length ? regDayCentreTilesHtml(all, regOf) : ""}
     ${Object.keys(byDesk).length ? `<div class="cd-card"><div class="cd-card-title">Registrations by desk person</div><div class="cd-people">${Object.entries(byDesk).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<span class="pill">${escapeHtml(k)} · <b>${v}</b></span>`).join(" ")}</div></div>` : ""}
     <div class="cd-filters" style="margin-bottom:6px;">
       <input type="search" id="rg-q" placeholder="Name, Form B or phone (any digits), roll no" value="${escapeHtml(rgQuery)}" style="min-width:220px;" />
       <select id="rg-filter">${[["","Everyone"],["waiting","Not at the desk yet"],["verified","Verified"],["rejected","Not verified"],["confirmed_waiting","Confirmed attending, not yet arrived"],["dob","Date of birth differs"]].map(([k,l])=>`<option value="${k}" ${rgFilter===k?"selected":""}>${l}</option>`).join("")}</select>
-      <span class="hint">${list.length} shown · click a row to edit the student</span></div>
-    ${list.length===0 ? emptyState(all.length ? "Nobody matches." : "No student list for this round yet.") : `
+      <select id="rg-dob">${RG_DOB.map(([k,l])=>`<option value="${k}" ${rgDob===k?"selected":""}>${l}</option>`).join("")}</select>
+      <button class="btn small" id="rg-xlsx">⬇ This list (Excel)</button>
+      <span class="hint">${list.length} shown${cdDay?` · ${escapeHtml(cdDay)}`:""}${rgCentre?` · ${escapeHtml(rgCentre)}`:""} · click a row to edit the student</span></div>
+    ${list.length===0 ? emptyState(allCat.length ? "Nobody matches."+(cdDay||rgCentre?" Try All days / All centres.":"") : "No student list for this round yet.") : `
     <div class="cd-card" style="padding:0;"><div class="table-wrap"><table class="data cd-table">
-      <thead><tr><th>Roll</th><th>Name</th><th>Form B</th><th>Category</th><th>Centre</th><th>Desk</th><th title="${escapeHtml(REG_CHECKS.map(c=>c.l).join(" · "))}">Checks</th><th>DOB / remark</th><th>By</th><th>When</th>${cdContacts.size?"<th>Attendance call</th>":""}</tr></thead>
-      <tbody>${list.slice(0,rgShow).map(s=>`<tr data-cd-edit="${escapeHtml(s.formB)}" style="cursor:pointer;"><td class="mono">${s.rollNo??""}</td><td><b>${escapeHtml(s.name||"")}</b></td><td class="mono">${escapeHtml(s.formB)}</td><td>${escapeHtml(s.category||"")}</td><td>${escapeHtml(s.center||"")}</td><td>${regStatusPill(s)}</td><td class="mono">${s.registration?checks(s):""}</td><td class="hint">${s.registration?.dob?.flag?dobPill(s.registration.dob, true)+" ":""}${s.vssFlag?`<b style="color:var(--gold);">⚑ VSS${s.registration?.vssClasses!=null?` · ${s.registration.vssClasses} classes`:""}</b> `:""}${escapeHtml(s.registration?.remark||"")}</td><td>${escapeHtml(s.registration?.byName||s.registration?.by||"")}</td><td class="mono hint">${s.registration?.at?fmtDate(s.registration.at):""}</td>${cdContacts.size?`<td>${contactsBy.get(s.formB)?attPill(contactsBy.get(s.formB)):`<span class="hint">—</span>`}</td>`:""}</tr>`).join("")}</tbody>
+      <thead><tr><th>Roll</th><th>Name</th><th>Form B</th><th>Category</th><th>Centre</th><th>Test day</th><th>Desk</th><th title="${escapeHtml(REG_CHECKS.map(c=>c.l).join(" · "))}">Checks</th><th title="Uploaded DOB compared with the DOB the desk read off the original Form-B">DOB</th><th>VSS / remark</th><th>By</th><th>When</th>${cdContacts.size?"<th>Attendance call</th>":""}</tr></thead>
+      <tbody>${rowsHtml.join("")}</tbody>
     </table></div></div>
     ${list.length>rgShow ? `<button class="btn small" id="rg-more" style="margin-top:6px;">Show more (${list.length-rgShow})</button>` : ""}`}`;
   const q = document.getElementById("rg-q");
   q.addEventListener("input", ()=>{ rgQuery = q.value; rgShow = 150; renderDashRegistration(body); const q2 = document.getElementById("rg-q"); q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); });
   document.getElementById("rg-filter").addEventListener("change", e=>{ rgFilter = e.target.value; rgShow = 150; renderDashRegistration(body); });
+  document.getElementById("rg-dob").addEventListener("change", e=>{ rgDob = e.target.value; rgShow = 150; renderDashRegistration(body); });
+  wireCdDayChips(body);
+  body.querySelectorAll("[data-rg-centre]").forEach(b=>b.addEventListener("click", ()=>{ rgCentre = b.dataset.rgCentre; rgShow = 150; renderDashRegistration(body); }));
+  document.getElementById("rg-xlsx").addEventListener("click", async ()=>{
+    const XLSX = await loadSheetJS();
+    const st = s=>regOf(s)==="verified" ? "Verified" : regOf(s)==="rejected" ? "Not verified" : "Not at the desk yet";
+    const head = ["Test day","Roll No","Form B","Name","Father Name","Category","Test Center","School","Desk status",...REG_CHECKS.map(c=>c.l),"DOB uploaded","DOB on Form-B (desk)","DOB check","DOB difference","Already in VSS","VSS classes taken","Remark","By","When"];
+    const row = s=>{ const d = dobOf(s); return [dayOfS(s), s.rollNo??"", s.formB, s.name||"", s.fatherName||"", s.category||"", ctrOfS(s), s.school||"", st(s), ...REG_CHECKS.map(c=>s.registration?.checks?.[c.k]==="ok"?"✓":s.registration?.checks?.[c.k]==="no"?"✗":""), parseDob(s.dob)||"", d.onDocument||"", d.flag?dobFlagLabel(d.flag):"", d.diffText||"", s.vssFlag?"Yes":"", s.vssFlag?(s.registration?.vssClasses??""):"", s.registration?.remark||"", s.registration?.byName||s.registration?.by||"", s.registration?.at||""]; };
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...list.map(row)]), "All shown");
+    const days = [...new Set(list.map(dayOfS))];
+    if(days.length>1) days.forEach(d=>XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...list.filter(s=>dayOfS(s)===d).map(row)]), String(d||"No day").replace(/[\\/?*\[\]:]/g," ").slice(0,31)));
+    XLSX.writeFile(wb, xlsxName("registration"+(cdDay?"_"+cdDay:"")+(rgCentre?"_"+rgCentre:"")));
+    logActivity("registration_list_downloaded", `Downloaded the registration list (${list.length})${cdDay?` · ${cdDay}`:""}${rgCentre?` · ${rgCentre}`:""}`, null);
+  });
   document.getElementById("rg-more")?.addEventListener("click", ()=>{ rgShow += 300; renderDashRegistration(body); });
   body.querySelectorAll("[data-cd-edit]").forEach(tr=>tr.addEventListener("click", ()=>openRoundStudentEditor(cdGroup, tr.dataset.cdEdit)));
 }

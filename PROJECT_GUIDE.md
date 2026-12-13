@@ -400,3 +400,6 @@ If the verify desk writes a comment (for example a corrected name), the certific
 
 ### Open (spare) QR sheets: extra and re-test students
 Students who write on an open (spare) QR sheet are scanned like any other sheet. The app then asks two things: **which paper the student wrote** (it does not guess from the sheet) and **the Form B**. If the student is in the system, their details are filled in automatically; if not, type name, father's name, school and so on, and a new student is added. These results are marked "📄 Open sheet" and, by default, **ranked separately** from the main merit list (Results → Ranking formula → Flags lets you count them in the main list or leave them out). Response Entry has an "Open sheets" tab listing them.
+
+### Contest Dashboard → Registration Desk: filters
+Pick a **test day** and a **centre** at the top: the numbers, tiles and the list follow. The **DOB** filter shows students whose date of birth on the uploaded list differs from the Form-B checked at the desk (any difference, months, 1 or 2 years or more), not checked yet, or with no DOB uploaded. With "All days" the list is grouped by day. "⬇ This list (Excel)" downloads what is on screen, with one sheet per day.
