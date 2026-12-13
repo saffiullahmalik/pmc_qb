@@ -670,6 +670,9 @@
   .cd-people{ display:flex; gap:6px; flex-wrap:wrap; }
   /* Merit table, Prizes, Admissions (Dec 2026) */
   .mt-scope{ display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; margin:8px 0; padding:6px 8px; background:var(--surface-2); border-radius:8px; font-size:13px; }
+  .mt-table th{ position:relative; } table.data.mt-table td{ font-size:var(--mt-fs,12.5px); } table.data.mt-table th{ font-size:calc(var(--mt-fs,12.5px) * .84); } .mt-rz{ position:absolute; top:0; right:-3px; width:8px; height:100%; cursor:col-resize; z-index:2; touch-action:none; }
+  .mt-rz:hover, .mt-rz.on{ background:var(--accent); opacity:.5; }
+  .mt-table.mt-pad-compact th, .mt-table.mt-pad-compact td{ padding:2px 6px; } .mt-table.mt-pad-roomy th, .mt-table.mt-pad-roomy td{ padding:12px 14px; }
   .mt-order{ display:flex; flex-wrap:wrap; gap:4px; }
   .mt-ord{ display:inline-flex; align-items:center; gap:2px; border:1px solid var(--border); border-radius:8px; padding:1px 2px; font-size:12.5px; background:var(--surface); cursor:grab; }
   .mt-ord .btn{ padding:0 5px; min-height:0; }
@@ -11715,7 +11718,15 @@ let mtShared, mtSharedUnsub = null;
 function mtKey(k){ return `pmcqb-mt-${k}:${(currentUser?.email||"").toLowerCase()}`; }
 function mtHasOwn(){ try{ return localStorage.getItem(mtKey("own"))==="1"; }catch(e){ return false; } }
 function mtScope(){ try{ return localStorage.getItem(mtKey("scope"))==="all" ? "all" : "me"; }catch(e){ return "me"; } }
-function mtLayout(){ return mtHasOwn() ? {cols: mtColsGet(), order: mtOrderGet(), src:"own"} : mtShared && (mtShared.cols || mtShared.order) ? {cols: mtShared.cols||null, order: mtShared.order||null, src:"shared"} : {cols:null, order:null, src:"default"}; }
+const MT_FONTS = [11,12,12.5,13,14,15,16,18,20], MT_PADS = [["compact","Tight"],["normal","Normal"],["roomy","Roomy"]];
+function mtStyleGet(){ try{ const v = JSON.parse(localStorage.getItem(mtKey("style"))||"null"); return v && typeof v==="object" ? v : null; }catch(e){ return null; } }
+function mtStyleSet(v){ try{ v && (v.widths&&Object.keys(v.widths).length || v.font || v.pad) ? localStorage.setItem(mtKey("style"), JSON.stringify(v)) : localStorage.removeItem(mtKey("style")); }catch(e){} }
+function mtLayout(){
+  if(mtHasOwn()){ const st = mtStyleGet()||{}; return {cols: mtColsGet(), order: mtOrderGet(), widths: st.widths||null, font: st.font||null, pad: st.pad||null, src:"own"}; }
+  const S = mtShared;
+  if(S && (S.cols || S.order || (S.widths && Object.keys(S.widths).length) || S.font || S.pad)) return {cols: S.cols||null, order: S.order||null, widths: S.widths||null, font: S.font||null, pad: S.pad||null, src:"shared"};
+  return {cols:null, order:null, widths:null, font:null, pad:null, src:"default"};
+}
 function mtWatchShared(){
   if(mtSharedUnsub) return;
   mtSharedUnsub = onSnapshot(doc(db,"settings","resultsColumns"), snap=>{
@@ -11724,17 +11735,18 @@ function mtWatchShared(){
   }, err=>{ console.warn("resultsColumns", err); mtShared = null; });
 }
 async function mtApply(patch){
-  const L = mtLayout(), n = {cols: L.cols, order: L.order, ...patch};
+  const L = mtLayout(), n = {cols: L.cols, order: L.order, widths: L.widths, font: L.font, pad: L.pad, ...patch};
   if(mtScope()==="all"){
     try{
-      await setDoc(doc(db,"settings","resultsColumns"), {cols: n.cols||null, order: n.order||null, by: currentUser.email, byName: currentUser.displayName||currentUser.email, at: new Date().toISOString()});
-      mtShared = {...(mtShared||{}), cols: n.cols||null, order: n.order||null, by: currentUser.email, byName: currentUser.displayName||currentUser.email, at: new Date().toISOString()};
+      const rec = {cols: n.cols||null, order: n.order||null, widths: n.widths||null, font: n.font||null, pad: n.pad||null, by: currentUser.email, byName: currentUser.displayName||currentUser.email, at: new Date().toISOString()};
+      await setDoc(doc(db,"settings","resultsColumns"), rec);
+      mtShared = rec;
       try{ localStorage.removeItem(mtKey("own")); }catch(e){}
-      mtColsSet(null); mtOrderSet(null);
-      logActivity("result_settings", "Changed the Results table columns for everyone", "resultsColumns");
+      mtColsSet(null); mtOrderSet(null); mtStyleSet(null);
+      logActivity("result_settings", "Changed the Results table layout for everyone", "resultsColumns");
     }catch(err){ console.error(err); toast("Couldn't save for everyone ("+(err.code||err.message)+")"); }
   } else {
-    mtColsSet(n.cols); mtOrderSet(n.order);
+    mtColsSet(n.cols); mtOrderSet(n.order); mtStyleSet({widths: n.widths||null, font: n.font||null, pad: n.pad||null});
     try{ localStorage.setItem(mtKey("own"), "1"); }catch(e){}
   }
   mtColsOpen = true; renderDashboardBody();
@@ -11908,6 +11920,13 @@ function renderDashMerit(body){
   const orderKeys = [...(savedOrder||baseOrder).filter(k=>visSet.has(k)), ...baseOrder.filter(k=>visSet.has(k) && !(savedOrder||baseOrder).includes(k))];
   const colByK = new Map(ALLCOLS.map(c=>[c.k, c]));
   const vcols = [...new Set(orderKeys)].map(k=>colByK.get(k)).filter(Boolean);
+  // Column widths / text size / cell spacing (Dec 2026, real request: "control
+  // of column width, cell size and font of the table text"). Part of the same
+  // layout as columns and order (Only me / Everyone). Width = fixed px per
+  // column (text wraps inside); no width = automatic.
+  const mtW = LAY.widths || {};
+  vcols.forEach(c=>{ c.w = mtW[c.k]||null; });
+  const mtStyleTag = `<style id="mt-style">${vcols.map((c,i)=>mtW[c.k] ? `.mt-table tr > :nth-child(${i+1}){ width:${mtW[c.k]}px; min-width:${mtW[c.k]}px; max-width:${mtW[c.k]}px; white-space:normal; overflow-wrap:anywhere; }` : "").join("")}</style>`;
   const mtMove = (k, to)=>{ const o = vcols.map(c=>c.k); const i = o.indexOf(k); if(i<0) return; o.splice(i,1); o.splice(Math.max(0, Math.min(o.length, to)), 0, k); mtApply({order:o}); };
   const colsHtml = `<details class="cd-card" id="mt-cols" style="padding:8px 12px; margin:6px 0;" ${mtColsOpen?"open":""}><summary style="cursor:pointer;"><b>☰ Columns</b> — ${vcols.length} shown of ${ALLCOLS.length}. Tick to show or hide; "⬇ This table (Excel)" downloads exactly these columns and the filtered rows.</summary>
       <div class="mt-scope">
@@ -11921,7 +11940,14 @@ function renderDashMerit(body){
       <div style="display:flex; gap:6px; flex-wrap:wrap; margin:8px 0;"><span class="hint">Quick:</span>${MT_COL_PRESETS.map(([k,l])=>`<button class="btn small" data-mt-preset="${k}">${l}</button>`).join("")}</div>
       <div class="mt-colgrid">${["Ranks","Student","Scores","Desk & flags"].map(gn=>`<div><div class="hint" style="font-weight:600; margin-bottom:3px;">${gn}</div>${ALLCOLS.filter(c=>c.g===gn).map(c=>`<label style="display:block; white-space:nowrap; font-size:13px;"><input type="checkbox" data-mt-col="${c.k}" ${c.lock||chosen.includes(c.k)?"checked":""} ${c.lock?"disabled":""} /> ${escapeHtml(c.l)}${c.lock?' <span class="hint">(always)</span>':""}</label>`).join("")}</div>`).join("")}</div>
       <div style="margin-top:10px;"><div class="hint" style="font-weight:600; margin-bottom:4px;">Order (left → right) — use ◀ ▶, or drag a column heading in the table onto another heading. ${savedOrder?`<button class="btn small ghost" id="mt-order-reset">Reset order</button>`:""}</div>
-        <div class="mt-order">${vcols.map((c,i)=>`<span class="mt-ord" data-mt-ord="${c.k}" draggable="true"><button type="button" class="btn small ghost" data-mt-mv="${c.k}|${i-1}" ${i===0?"disabled":""} title="Move left">◀</button>${escapeHtml(c.l)}<button type="button" class="btn small ghost" data-mt-mv="${c.k}|${i+1}" ${i===vcols.length-1?"disabled":""} title="Move right">▶</button></span>`).join("")}</div></div></details>`;
+        <div class="mt-order">${vcols.map((c,i)=>`<span class="mt-ord" data-mt-ord="${c.k}" draggable="true"><button type="button" class="btn small ghost" data-mt-mv="${c.k}|${i-1}" ${i===0?"disabled":""} title="Move left">◀</button>${escapeHtml(c.l)}<button type="button" class="btn small ghost" data-mt-mv="${c.k}|${i+1}" ${i===vcols.length-1?"disabled":""} title="Move right">▶</button></span>`).join("")}</div></div>
+      <div class="mt-scope" style="margin-top:10px;">
+        <label>Text size <select id="mt-font">${MT_FONTS.map(f=>`<option value="${f}" ${(LAY.font||12.5)===f?"selected":""}>${f} px${f===12.5?" (normal)":""}</option>`).join("")}</select></label>
+        <label>Cell spacing <select id="mt-pad">${MT_PADS.map(([k,l])=>`<option value="${k}" ${(LAY.pad||"normal")===k?"selected":""}>${l}</option>`).join("")}</select></label>
+        <span class="hint">Column width: drag the right edge of a heading (double-click it for automatic).${Object.keys(mtW).length?` ${Object.keys(mtW).length} column(s) have a set width.`:""}</span>
+        ${Object.keys(mtW).length ? `<button class="btn small ghost" id="mt-w-reset">Automatic widths</button>` : ""}
+        ${Object.keys(mtW).length ? `<span style="display:flex; flex-wrap:wrap; gap:4px;">${vcols.filter(c=>mtW[c.k]).map(c=>`<label class="mt-ord" style="cursor:default;">${escapeHtml(c.l)} <input type="number" min="40" max="800" step="10" value="${mtW[c.k]}" data-mt-w="${c.k}" style="width:64px;" /> px</label>`).join("")}</span>` : ""}
+      </div></details>`;
   const inC = r=>!mtF.center || (r.center||r.testCity)===mtF.center;
   const cRows = rows.filter(inC), cAbsent = absent.filter(inC);
   const totals = {ranked: cRows.filter(r=>r.rankable).length, prov: cRows.filter(r=>r.status==="provisional").length, out: cRows.filter(r=>!r.rankable).length, absent: cAbsent.length, missing: cRows.filter(r=>r.missing.length).length};
@@ -11988,8 +12014,8 @@ function renderDashMerit(body){
     ${colsHtml}
     <p class="hint" style="margin:4px 0 6px;">${list.length} student(s) shown${cdLevel?` in ${escapeHtml(cdLevel)}`:" — all categories"}${cdDay?` sitting on ${escapeHtml(cdDay)}`:""}. Ranks are always worked out over the whole category (or all categories), not just the filtered rows. Click a column heading to sort.${mtRankBy!=="cat"&&mtRankBy!=="all"?` Sorted by ${escapeHtml(mtRankBy)}, then rank inside it.`:""}</p>
     ${list.length===0 ? emptyState(mtF.status==="absent" ? "Everyone on the list has a result." : "No students match.") : `
-    <div class="cd-card" style="padding:0;"><div class="table-wrap"><table class="data cd-table mt-table">
-      <thead><tr>${vcols.map(c=>(c.nosort?`<th ${c.t?`title="${escapeHtml(c.t)}"`:""}>${c.h||c.l}</th>`:th(c.k, c.h||c.l, c.t)).replace("<th ", `<th draggable="true" data-mt-drag="${c.k}" `)).join("")}</tr></thead>
+    <div class="cd-card" style="padding:0;"><div class="table-wrap">${mtStyleTag}<table class="data cd-table mt-table mt-pad-${LAY.pad||"normal"}" ${LAY.font?`style="--mt-fs:${LAY.font}px;"`:""}>
+      <thead><tr>${vcols.map(c=>(c.nosort?`<th ${c.t?`title="${escapeHtml(c.t)}"`:""}>${c.h||c.l}</th>`:th(c.k, c.h||c.l, c.t)).replace("<th ", `<th draggable="true" data-mt-drag="${c.k}" `).replace(/<\/th>$/, `<span class="mt-rz" data-mt-rz="${c.k}" title="Drag to change the width · double-click: automatic"></span></th>`)).join("")}</tr></thead>
       <tbody>${shown.map(r=>`<tr class="${r.rankable===false||r.status==="absent"?"mt-off":""}">${vcols.map(c=>c.td(r)).join("")}</tr>`).join("")}</tbody></table></div></div>
     ${list.length>mtShow ? `<button class="btn small" id="mt-more" style="margin-top:6px;">Show all ${list.length}</button>` : ""}`}`;
   // formula
@@ -12040,14 +12066,34 @@ function renderDashMerit(body){
     toast(r.value==="all" ? "Your changes now apply to everyone" : "Your changes now apply only to you");
     mtColsOpen = true; renderDashboardBody();
   }));
-  document.getElementById("mt-use-shared")?.addEventListener("click", ()=>{ try{ localStorage.removeItem(mtKey("own")); }catch(e){} mtColsSet(null); mtOrderSet(null); mtColsOpen = true; renderDashboardBody(); });
+  document.getElementById("mt-use-shared")?.addEventListener("click", ()=>{ try{ localStorage.removeItem(mtKey("own")); }catch(e){} mtColsSet(null); mtOrderSet(null); mtStyleSet(null); mtColsOpen = true; renderDashboardBody(); });
   document.getElementById("mt-share-mine")?.addEventListener("click", async ()=>{
     if(!(await confirmDialog("Show your columns and order to everyone who opens the Results tab?"))) return;
     const L = mtLayout();
     try{ localStorage.setItem(mtKey("scope"), "all"); }catch(e){}
-    await mtApply({cols: L.cols, order: L.order});
+    await mtApply({cols: L.cols, order: L.order, widths: L.widths, font: L.font, pad: L.pad});
     try{ localStorage.setItem(mtKey("scope"), "me"); }catch(e){}
     toast("Shared with everyone");
+  });
+  document.getElementById("mt-font")?.addEventListener("change", e=>{ const f = +e.target.value; setTimeout(()=>mtApply({font: f===12.5 ? null : f}), 0); });
+  document.getElementById("mt-pad")?.addEventListener("change", e=>{ const v = e.target.value; setTimeout(()=>mtApply({pad: v==="normal" ? null : v}), 0); });
+  document.getElementById("mt-w-reset")?.addEventListener("click", ()=>mtApply({widths:null}));
+  colBox?.querySelectorAll("[data-mt-w]").forEach(inp=>inp.addEventListener("change", ()=>{ const w = Math.max(40, Math.min(800, Math.round(+inp.value||0))); const ws = {...mtW}; if(+inp.value>0) ws[inp.dataset.mtW] = w; else delete ws[inp.dataset.mtW]; setTimeout(()=>mtApply({widths: Object.keys(ws).length ? ws : null}), 0); }));
+  // Resize a column by dragging the edge of its heading.
+  body.querySelectorAll("[data-mt-rz]").forEach(h=>{
+    const k = h.dataset.mtRz, th = h.parentElement, idx = vcols.findIndex(c=>c.k===k);
+    h.addEventListener("click", e=>e.stopPropagation());
+    h.addEventListener("dblclick", e=>{ e.stopPropagation(); const ws = {...mtW}; delete ws[k]; mtApply({widths: Object.keys(ws).length ? ws : null}); });
+    h.addEventListener("pointerdown", e=>{
+      e.preventDefault(); e.stopPropagation();
+      const x0 = e.clientX, w0 = th.getBoundingClientRect().width; let w = Math.round(w0);
+      th.draggable = false; h.classList.add("on"); try{ h.setPointerCapture(e.pointerId); }catch(_){}
+      const live = document.createElement("style"); document.head.appendChild(live);
+      const move = ev=>{ w = Math.max(40, Math.min(800, Math.round(w0 + ev.clientX - x0))); live.textContent = `.mt-table tr > :nth-child(${idx+1}){ width:${w}px !important; min-width:${w}px !important; max-width:${w}px !important; white-space:normal; overflow-wrap:anywhere; }`; };
+      const up = ()=>{ h.removeEventListener("pointermove", move); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up); live.remove(); th.draggable = true; h.classList.remove("on");
+        if(Math.abs(w-w0)>=3) mtApply({widths: {...mtW, [k]: w}}); };
+      h.addEventListener("pointermove", move); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
+    });
   });
   colBox?.querySelectorAll("[data-mt-mv]").forEach(b=>b.addEventListener("click", e=>{ e.preventDefault(); const [k, to] = b.dataset.mtMv.split("|"); mtMove(k, +to); }));
   document.getElementById("mt-order-reset")?.addEventListener("click", ()=>mtApply({order:null}));
@@ -12135,7 +12181,9 @@ async function exportMeritTable(list, cfg, rankField, deltaOf, cols){
     const lab = MT_RANKS.find(x=>x[2]===rankField)?.[1] || "Category";
     if(cols){
       const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([cols.map(c=>c.l==="Rank" ? "Rank ("+lab+")" : c.l), ...list.map(r=>cols.map(c=>{ const v = c.x(r); return v==null ? "" : v; }))]), "Results");
+      const wsR = XLSX.utils.aoa_to_sheet([cols.map(c=>c.l==="Rank" ? "Rank ("+lab+")" : c.l), ...list.map(r=>cols.map(c=>{ const v = c.x(r); return v==null ? "" : v; }))]);
+      wsR["!cols"] = cols.map(c=>c.w ? {wpx: c.w} : {wch: Math.max(8, Math.min(40, String(c.l).length+4))});
+      XLSX.utils.book_append_sheet(wb, wsR, "Results");
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Round", cdGroup],["Category", cdLevel||"All"],["Test day", cdDay||"All"],["Formula", meritCfgText(cfg)],["Ranked within", lab],["Filters", Object.entries(mtF).filter(([,v])=>v).map(([k,v])=>`${k}: ${v}`).join("; ")||"none"],["Rows", list.length],["Downloaded", new Date().toLocaleString()],["By", currentUser.email]]), "How ranked");
       XLSX.writeFile(wb, `${roundSlug(cdGroup)}_${cdLevel?cdLevel.toLowerCase().replace(/\s+/g,"_"):"all"}_results.xlsx`);
       logActivity("download", `Downloaded the results table (${cols.length} columns, ${list.length} rows) — ${cdGroup}${cdLevel?" ("+cdLevel+")":""}`, roundSlug(cdGroup));
