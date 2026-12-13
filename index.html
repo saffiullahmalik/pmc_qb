@@ -669,7 +669,8 @@
   .cd-warn{ color:var(--gold); font-weight:600; } .cd-bad{ color:var(--red); font-weight:600; }
   .cd-people{ display:flex; gap:6px; flex-wrap:wrap; }
   /* Merit table, Prizes, Admissions (Dec 2026) */
-  .mt-th{ cursor:pointer; white-space:nowrap; user-select:none; } .mt-th.on{ color:var(--accent); }
+  .mt-colgrid{ display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; }
+.mt-th{ cursor:pointer; white-space:nowrap; user-select:none; } .mt-th.on{ color:var(--accent); }
   .mt-table td{ white-space:nowrap; } .mt-table td .cheat-tag{ white-space:normal; min-width:260px; }
   tr.mt-off td{ opacity:.55; }
   .mt-filters{ align-items:flex-end; gap:6px; }
@@ -11700,6 +11701,13 @@ function meritAskText(title, label, required){
 }
 
 /* ---------- Results tab: the merit table ---------- */
+let mtColsOpen = false;
+const MT_COLS_KEY = "pmcqb-mt-cols";
+function mtColsGet(){ try{ const v = JSON.parse(localStorage.getItem(MT_COLS_KEY)||"null"); return Array.isArray(v) ? v : null; }catch(e){ return null; } }
+function mtColsSet(v){ try{ v ? localStorage.setItem(MT_COLS_KEY, JSON.stringify(v)) : localStorage.removeItem(MT_COLS_KEY); }catch(e){} }
+const MT_COL_PRESETS = [["default","Default"],["compact","Compact"],["contact","Contact list"],["scores","Scores & ranks"],["desk","Desk & flags"],["all","Everything"]];
+const MT_PRESET_COLS = {compact:["roll","cat","school","final","catRank"], contact:["roll","father","formB","cat","district","school","centre","testDay","phone","whatsapp","final","catRank"],
+  scores:["roll","cat","r1","r2","r3","r3marks","vss","final","tie","catRank","distRank","schoolRank","centreRank","combRank"], desk:["roll","formB","cat","centre","testDay","status","vssFlag","vssClasses","desk","deskRemark","dobCheck","cheat","open","final","catRank"]};
 let mtSort = {k:"rank", dir:1}, mtF = {district:"", school:"", center:"", status:"", q:"", top:""}, mtRankBy = "cat", mtTrial = null, mtShow = 200, mtFormulaOpen = false;
 const MT_RANKS = [["cat","Category (national)","catRank"],["district","District","distRank"],["school","School","schoolRank"],["centre","Centre","centreRank"],["all","All categories together","combRank"]];
 const MT_STATUS = [["","Everyone with a result"],["ranked","Ranked"],["provisional","Provisional — VSS decision pending"],["missing","Missing a Round 1/2/VSS score"],["excluded","Excluded (cheating / integrity)"],["notcounted","Not counted (VSS)"],["flagout","Left out by a flag rule"],["vss","⚑ Already in VSS (all of them)"],["dob","⚑ Date of birth differs"],["dobmissing","Date of birth missing"],["cheat","🚩 Cheating reported"],["opensheet","📄 Open sheet (extra / re-test) — own ranking"],["absent","No result (absent)"]];
@@ -11760,7 +11768,7 @@ function renderDashMerit(body){
   const rows = cdDay ? rowsAllDays.filter(r=>dayOf(r.formB, r.testDay)===cdDay) : rowsAllDays;
   const savedBy = MS ? new Map(MS.rows.map(r=>[r.formB+"|"+r.level, r])) : null;
   const deltaOf = r=>{ if(!savedBy) return null; const s = savedBy.get(r.formB+"|"+r.level); if(!s || s[rankField]==null || r[rankField]==null) return null; return s[rankField]-r[rankField]; };
-  const absent = levels.flatMap(l=>(M.byLevel[l]?.absent||[]).filter(s=>!cdDay || (s.testDay||"")===cdDay).map(s=>({formB:s.formB, level:l, name:s.name||"", school:s.school||"", district:s.district||"", city:s.city||"", center:s.center||"", testCity:s.testCity||"", rollNo:s.rollNo??null, phone:s.phone||"", status:"absent", ...(()=>{ const di = studentDobInfo(s), ag = ageOn(di.dob, s.testDay); return {dobDate: di.dob, dobSrc: di.src, age: ag}; })(), r1:meritNum(s.round1Score), r2:meritNum(s.round2Score), vssFinal:meritNum(s.vssFinalScore), comp:{}, missing:[], final:null})));
+  const absent = levels.flatMap(l=>(M.byLevel[l]?.absent||[]).filter(s=>!cdDay || (s.testDay||"")===cdDay).map(s=>({formB:s.formB, level:l, name:s.name||"", school:s.school||"", district:s.district||"", city:s.city||"", center:s.center||"", testCity:s.testCity||"", rollNo:s.rollNo??null, phone:s.phone||"", fatherName:s.fatherName||"", testDay:s.testDay||"", vssFlag:!!s.vssFlag, decision:s.meritDecision||"", status:"absent", ...(()=>{ const di = studentDobInfo(s), ag = ageOn(di.dob, s.testDay); return {dobDate: di.dob, dobSrc: di.src, age: ag}; })(), r1:meritNum(s.round1Score), r2:meritNum(s.round2Score), vssFinal:meritNum(s.vssFinalScore), comp:{}, missing:[], final:null})));
   const pool = mtF.status==="absent" ? absent : rows;
   const opts = f=>Array.from(new Set(pool.map(f).filter(Boolean))).sort((a,b)=>a.localeCompare(b));
   const dists = opts(r=>r.district||r.city), schools = opts(r=>r.school), centres = opts(r=>r.center||r.testCity);
@@ -11774,7 +11782,9 @@ function renderDashMerit(body){
   if(mtF.top && mtF.status!=="absent") list = list.filter(r=>r[rankField]!=null && r[rankField]<=+mtF.top);
   const SORT = {rank:r=>r[rankField], roll:r=>meritNum(r.rollNo), name:r=>r.name, cat:r=>r.level, district:r=>r.district||r.city, school:r=>r.school, centre:r=>r.center||r.testCity,
     dob:r=>r.dobDate||null, r1:r=>r.r1, r2:r=>r.r2, r3:r=>r.status==="absent"?null:r.r3pct, vss:r=>r.vssFinal, final:r=>r.final, tie:r=>r.status==="absent"?null:r.hard,
-    catRank:r=>r.catRank, distRank:r=>r.distRank, schoolRank:r=>r.schoolRank, centreRank:r=>r.centreRank, combRank:r=>r.combRank, delta:r=>deltaOf(r)};
+    catRank:r=>r.catRank, distRank:r=>r.distRank, schoolRank:r=>r.schoolRank, centreRank:r=>r.centreRank, combRank:r=>r.combRank, delta:r=>deltaOf(r),
+    father:r=>r.fatherName||null, formB:r=>r.formB, age:r=>r.dobDate||null, city:r=>r.city||null, testDay:r=>parseDayDate(r.testDay||"")?.getTime?.() ?? (r.testDay||null), phone:r=>r.phone||null, status:r=>r.status, r3marks:r=>r.status==="absent"?null:r.r3,
+    vssFlag:r=>r.vssFlag?(r.decision||"~"):null, vssClasses:r=>r.vssClasses, enteredBy:r=>r.enteredBy||null, open:r=>r.openSheet?1:null, catchment:r=>r.catchment||null, dobCheck:r=>DOB_SEV[r.dobFlag]||null, cheat:r=>r.cheats?.length||null};
   const get = SORT[mtSort.k] || SORT.rank;
   const grouped = mtSort.k==="rank" && ["district","school","centre"].includes(mtRankBy);
   list = list.slice().sort((a,b)=>{
@@ -11790,6 +11800,68 @@ function renderDashMerit(body){
   const rk = (r,f)=>r[f]==null ? `<span class="hint">—</span>` : `${r[f]}${r[f+"Tied"]?"=":""}`;
   const th = (k,l,t)=>`<th data-mt-sort="${k}" class="mt-th ${mtSort.k===k?"on":""}" ${t?`title="${escapeHtml(t)}"`:""}>${l}${mtSort.k===k?(mtSort.dir>0?" ▲":" ▼"):""}</th>`;
   const miss = (r,k)=>r.missing?.includes(k) ? ` <span title="${cfg.missing==="zero"?"No score — counted as 0":"No score — left out, other weights scaled up"}" class="cd-warn">*</span>` : "";
+  // Column chooser (Dec 2026, real request: "add some filter in result tab to
+  // hide columns or add columns in the table of students; same can be
+  // downloaded as sheet"). One registry: what the table shows (td) and what
+  // "⬇ This table (Excel)" writes (x) come from the same list, so the sheet
+  // always has exactly the columns and rows on screen (all filtered rows,
+  // not just the first mtShow).
+  const sdMap = new Map((studentsCache||[]).map(s=>[s.formB, s]));
+  const sdOf = r=>sdMap.get(r.formB) || {};
+  const tdT = v=>`<td>${escapeHtml(v==null?"":String(v))}</td>`, tdM = v=>`<td class="mono">${escapeHtml(v==null?"":String(v))}</td>`;
+  const rkX = (r,f)=>r[f]==null ? "" : (r[f+"Tied"] ? r[f]+"=" : r[f]);
+  const ST_TXT = {ranked:"Ranked", provisional:"Provisional (VSS decision pending)", excluded:"Excluded", notcounted:"Not counted (VSS)", flagout:"Left out (flag rule)", opensheet:"Open sheet — ranked separately", absent:"No result"};
+  const deskTxt = r=>{ const g = sdOf(r).registration; return !g ? "Not at desk yet" : g.status==="verified" ? "Verified" : g.status==="not_verified" ? "Not verified" : (g.status||""); };
+  const rankLab = MT_RANKS.find(x=>x[2]===rankField)?.[1] || "Category";
+  const ALLCOLS = [
+    {k:"rank", g:"Ranks", l:"Rank", h: mtRankBy==="cat"?"Rank":"Rank*", t:"Rank within: "+rankLab, lock:true, td:r=>`<td class="mono">${r.status==="absent" ? `<span class="pill">No result</span>` : r.status==="excluded" ? `<span class="pill" style="background:var(--red-soft); color:var(--red);">Excluded</span>` : r.status==="notcounted" ? `<span class="pill" style="background:var(--red-soft); color:var(--red);">Not counted</span>` : r.status==="flagout" ? `<span class="pill" style="background:var(--red-soft); color:var(--red);" title="${escapeHtml("Left out: "+r.flagOut.join(", "))}">Left out</span>` : r.status==="opensheet" ? `<span class="pill" style="background:var(--gold-soft); color:var(--gold);" title="Open sheet (extra / re-test): ranked in its own list">📄 ${r.openRank??"—"}${r.openRankTied?"=":""}</span>` : `<b>${rk(r, rankField)}</b>${r.status==="provisional"?` <span title="Provisional: VSS decision pending" class="cd-warn">⚑</span>`:""}`}</td>`, x:r=>r.status==="opensheet" ? (r.openRank!=null?"open "+r.openRank+(r.openRankTied?"=":""):"") : rkX(r, rankField)},
+    ...(trialOn ? [{k:"delta", g:"Ranks", l:"Δ moved", h:"Δ", t:"Places moved compared with the saved formula", lock:true, td:r=>`<td class="mono">${(()=>{ const d = deltaOf(r); return d==null?"—":d>0?`<span style="color:var(--accent);">▲${d}</span>`:d<0?`<span style="color:var(--red);">▼${-d}</span>`:"·"; })()}</td>`, x:r=>deltaOf(r)??""}] : []),
+    {k:"catRank", g:"Ranks", l:"Category rank", h:"Cat #", t:"Rank in the category (national)", td:r=>`<td class="mono">${rk(r,"catRank")}</td>`, x:r=>rkX(r,"catRank")},
+    {k:"distRank", g:"Ranks", l:"District rank", h:"Dist #", t:"Rank in the district, within the category", td:r=>`<td class="mono">${rk(r,"distRank")}</td>`, x:r=>rkX(r,"distRank")},
+    {k:"schoolRank", g:"Ranks", l:"School rank", h:"Sch #", t:"Rank in the school, within the category", td:r=>`<td class="mono">${rk(r,"schoolRank")}</td>`, x:r=>rkX(r,"schoolRank")},
+    {k:"centreRank", g:"Ranks", l:"Centre rank", h:"Ctr #", t:"Rank at the centre, within the category", td:r=>`<td class="mono">${rk(r,"centreRank")}</td>`, x:r=>rkX(r,"centreRank")},
+    {k:"combRank", g:"Ranks", l:"All-categories rank", h:"All #", t:"Rank across all categories together", td:r=>`<td class="mono">${rk(r,"combRank")}</td>`, x:r=>rkX(r,"combRank")},
+    {k:"status", g:"Ranks", l:"Status", td:r=>tdT(ST_TXT[r.status]||""), x:r=>ST_TXT[r.status]||""},
+    {k:"roll", g:"Student", l:"Roll", td:r=>`<td class="mono">${r.rollNo??""}</td>`, x:r=>r.rollNo??""},
+    {k:"name", g:"Student", l:"Name", lock:true, td:r=>`<td><a href="#" data-cd-edit="${escapeHtml(r.formB)}">${escapeHtml(r.name||"—")}</a>${(r.cheats||[]).map(ch=>`<div class="cheat-tag">🚩 Cheating: ${escapeHtml((ch.reasons||[]).join(", "))} — ${escapeHtml(ch.remark||"")} <span class="hint">(${escapeHtml(ch.byName||ch.by||"")})</span>${canManageContests?` <button class="btn small" data-cheat-merit="${escapeHtml(ch.subId)}" data-v="${ch.meritStatus==="excluded"?"eligible":"excluded"}">${ch.meritStatus==="excluded"?"Count again":"Exclude from merit"}</button>`:""}</div>`).join("")}${r.openSheet ? `<div class="hint" style="color:var(--gold); font-weight:600; margin-top:2px;">📄 Open sheet${r.openSheetNo?" "+escapeHtml(String(r.openSheetNo)):""} · ${(studentsCache||[]).some(x=>x.formB===r.formB && x.category===r.level) ? "retest" : "extra"}${r.newStudent?" · new student":""}</div>${canManageContests ? `<select class="mt-open-dec" data-open-dec="${escapeHtml((r.openSubIds||[]).join(","))}" style="font-size:12px; margin-top:2px;"><option value="" ${!r.openDecision?"selected":""}>Merit: follow the rule (${escapeHtml((MERIT_FLAG_OPEN.find(x=>x[0]===cfg.flags.open)||[,""])[1].split(" (")[0])})</option><option value="count" ${r.openDecision==="count"?"selected":""}>In merit (main list)</option><option value="separate" ${r.openDecision==="separate"?"selected":""}>Separate list only</option><option value="exclude" ${r.openDecision==="exclude"?"selected":""}>Out of merit</option></select>` : ""}` : ""}</td>`, x:r=>r.name||""},
+    {k:"father", g:"Student", l:"Father", td:r=>tdT(r.fatherName||sdOf(r).fatherName), x:r=>r.fatherName||sdOf(r).fatherName||""},
+    {k:"formB", g:"Student", l:"Form B", td:r=>tdM(r.formB), x:r=>r.formB},
+    {k:"dob", g:"Student", l:"DOB / age", t:"Date of birth (uploaded list, else the original Form-B at the desk, else the record) and age on the test day", td:r=>`<td class="mono" style="white-space:nowrap;" title="${escapeHtml(r.dobSrc?"From the "+r.dobSrc:"No date of birth")}">${r.dobDate?`${fmtDob(r.dobDate)}${r.age?`<div class="hint">${r.age.text}</div>`:""}${r.dob?.onRecord && r.dob?.onDocument ? (r.dob.flag==="match" ? `<div class="hint" style="color:var(--accent);">✓ same as desk</div>` : `<div class="hint">desk: ${fmtDob(r.dob.onDocument)}</div><div>${dobPill(r.dob, true)}</div>`) : ""}`:`<span class="pill" style="background:var(--red-soft); color:var(--red);">DOB missing</span>`}</td>`, x:r=>fmtDob(r.dobDate)},
+    {k:"age", g:"Student", l:"Age on test day", td:r=>tdT(r.age?.text), x:r=>r.age?.text||""},
+    {k:"gender", g:"Student", l:"Gender", td:r=>tdT(sdOf(r).gender), x:r=>sdOf(r).gender||""},
+    {k:"cat", g:"Student", l:"Category", td:r=>tdT(r.level), x:r=>r.level},
+    {k:"district", g:"Student", l:"District", td:r=>tdT(r.district||r.city), x:r=>r.district||r.city||""},
+    {k:"city", g:"Student", l:"City", td:r=>tdT(r.city), x:r=>r.city||""},
+    {k:"school", g:"Student", l:"School", td:r=>tdT(r.school), x:r=>r.school||""},
+    {k:"centre", g:"Student", l:"Centre", td:r=>tdT(r.center||r.testCity), x:r=>r.center||r.testCity||""},
+    {k:"testDay", g:"Student", l:"Test day", td:r=>tdT(r.testDay||sdOf(r).testDay), x:r=>r.testDay||sdOf(r).testDay||""},
+    {k:"phone", g:"Student", l:"Phone", td:r=>tdM(r.phone||sdOf(r).phone), x:r=>r.phone||sdOf(r).phone||""},
+    {k:"whatsapp", g:"Student", l:"WhatsApp", td:r=>tdM(sdOf(r).whatsapp), x:r=>sdOf(r).whatsapp||""},
+    {k:"r1", g:"Scores", l:"R1", td:r=>`<td class="mono">${fmt(r.r1)}${miss(r,"r1")}</td>`, x:r=>r.r1??""},
+    {k:"r2", g:"Scores", l:"R2", td:r=>`<td class="mono">${fmt(r.r2)}${miss(r,"r2")}</td>`, x:r=>r.r2??""},
+    {k:"r3", g:"Scores", l:"R3 %", t:"Round 3 as % of the paper"+(DIFFS.every(d=>cfg.diffW[d.v]===cfg.diffW.medium)?"":" (difficulty points)"), td:r=>`<td class="mono">${r.status==="absent"?"—":`${r.r3pct}<span class="hint"> (${r.r3})</span>`}</td>`, x:r=>r.status==="absent"?"":r.r3pct},
+    {k:"r3marks", g:"Scores", l:"R3 marks", td:r=>tdM(r.status==="absent"?"—":r.r3), x:r=>r.status==="absent"?"":r.r3},
+    {k:"vss", g:"Scores", l:"VSS", t:"VSS semester final (shown only, not in the formula unless weighted)", td:r=>`<td class="mono">${fmt(r.vssFinal)}${miss(r,"vss")}</td>`, x:r=>r.vssFinal??""},
+    {k:"final", g:"Scores", l:"Final", td:r=>`<td class="mono"><b>${fmt(r.final)}</b></td>`, x:r=>r.final??""},
+    {k:"tie", g:"Scores", l:"Tie pts", t:"Sum of (1 − p) over questions answered correctly", td:r=>`<td class="mono">${r.status==="absent"?"—":fmt(r.hard)}</td>`, x:r=>r.status==="absent"?"":Math.round(r.hard*100)/100},
+    {k:"notes", g:"Desk & flags", l:"VSS / notes", nosort:true, t:"Left-out reasons, VSS classes and the Count / Don't count decision", td:r=>`<td>${r.flagOut?.length?`<div class="hint" style="color:var(--red);">Left out: ${escapeHtml(r.flagOut.join(", "))}</div>`:""}${r.vssFlag && r.vssClasses!=null ? `<div class="hint" style="white-space:nowrap;">${r.vssClasses} VSS class${r.vssClasses===1?"":"es"}</div>` : r.vssFlag ? `<div class="hint">classes not asked</div>` : ""}${r.vssFlag ? (canManageContests ? `<select data-vss-decision="${escapeHtml(r.formB)}" style="font-size:12px; ${r.decision?"":"border-color:var(--gold);"}"><option value="" ${!r.decision?"selected":""}>⚑ Decide…</option><option value="count" ${r.decision==="count"?"selected":""}>Count</option><option value="exclude" ${r.decision==="exclude"?"selected":""}>Don't count</option></select>` : (r.decision==="count"?"Counted":r.decision==="exclude"?"Not counted":"⚑ Pending")) : ""}${r.onList===false?`<div class="hint">not on the round list</div>`:""}</td>`, x:r=>[(r.flagOut||[]).length?"Left out: "+r.flagOut.join(", "):"", r.vssFlag?("VSS: "+(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending")):""].filter(Boolean).join("; ")},
+    {k:"vssFlag", g:"Desk & flags", l:"Already in VSS", td:r=>tdT(r.vssFlag?(r.decision==="count"?"Yes · Count":r.decision==="exclude"?"Yes · Don't count":"Yes · Pending"):""), x:r=>r.vssFlag?"Yes":""},
+    {k:"vssClasses", g:"Desk & flags", l:"VSS classes", td:r=>tdM(r.vssClasses), x:r=>r.vssClasses??""},
+    {k:"desk", g:"Desk & flags", l:"Desk", t:"Registration at the desk", td:r=>tdT(deskTxt(r)), x:deskTxt},
+    {k:"deskRemark", g:"Desk & flags", l:"Desk remark", td:r=>tdT(sdOf(r).registration?.remark), x:r=>sdOf(r).registration?.remark||""},
+    {k:"dobCheck", g:"Desk & flags", l:"DOB check", td:r=>`<td>${r.dob?.flag&&r.dob.flag!=="match"?dobPill(r.dob,true):r.dob?.flag==="match"?"✓ same":""}</td>`, x:r=>[dobFlagLabel(r.dobFlag), r.dob?.diffText||""].filter(Boolean).join(" — ")},
+    {k:"cheat", g:"Desk & flags", l:"Cheating", td:r=>tdT((r.cheats||[]).map(c=>`${(c.reasons||[]).join(", ")} — ${c.remark||""}`).join("; ")), x:r=>(r.cheats||[]).map(c=>`${(c.reasons||[]).join(", ")} — ${c.remark||""}`).join("; ")},
+    {k:"open", g:"Desk & flags", l:"Open sheet", td:r=>tdT(r.openSheet?"Open sheet"+(r.openSheetNo?" "+r.openSheetNo:""):""), x:r=>r.openSheet?"Yes":""},
+    {k:"catchment", g:"Desk & flags", l:"Lahore catchment", td:r=>tdT(r.catchment?("Yes"+(r.catchmentArea?" · "+r.catchmentArea:"")):""), x:r=>r.catchment?"Yes":""},
+    {k:"enteredBy", g:"Desk & flags", l:"Entered by", td:r=>tdT(r.enteredBy), x:r=>r.enteredBy||""},
+    {k:"scan", g:"Desk & flags", l:"Scan", nosort:true, td:r=>`<td>${(r.scans||[]).map(cidx=>{ const [cid, op] = cidx.split("|"); const p = (M.byLevel[r.level]?.papers||[]).find(x=>x.id===cid); return `<button class="btn small" data-scan-proof="${escapeHtml(cid)}|${escapeHtml(r.formB)}|${op||""}" title="View the scanned sheet">📄${p&&(M.byLevel[r.level].papers.length>1)?` D${p.day}S${p.slot}`:""}</button>`; }).join(" ")}</td>`, x:r=>(r.scans||[]).length?"Yes":""},
+  ];
+  const MT_DEFAULT = ["rank","delta","roll","name","dob",...(cdLevel?[]:["cat"]),"district","school","centre","r1","r2","r3","vss","final","tie","catRank","distRank","schoolRank","centreRank","combRank","notes","scan"];
+  const chosen = mtColsGet() || MT_DEFAULT;
+  const vcols = ALLCOLS.filter(c=>c.lock || chosen.includes(c.k));
+  const colsHtml = `<details class="cd-card" id="mt-cols" style="padding:8px 12px; margin:6px 0;" ${mtColsOpen?"open":""}><summary style="cursor:pointer;"><b>☰ Columns</b> — ${vcols.length} shown of ${ALLCOLS.length}. Tick to show or hide; "⬇ This table (Excel)" downloads exactly these columns and the filtered rows.</summary>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin:8px 0;"><span class="hint">Quick:</span>${MT_COL_PRESETS.map(([k,l])=>`<button class="btn small" data-mt-preset="${k}">${l}</button>`).join("")}</div>
+      <div class="mt-colgrid">${["Ranks","Student","Scores","Desk & flags"].map(gn=>`<div><div class="hint" style="font-weight:600; margin-bottom:3px;">${gn}</div>${ALLCOLS.filter(c=>c.g===gn).map(c=>`<label style="display:block; white-space:nowrap; font-size:13px;"><input type="checkbox" data-mt-col="${c.k}" ${c.lock||chosen.includes(c.k)?"checked":""} ${c.lock?"disabled":""} /> ${escapeHtml(c.l)}${c.lock?' <span class="hint">(always)</span>':""}</label>`).join("")}</div>`).join("")}</div></details>`;
   const inC = r=>!mtF.center || (r.center||r.testCity)===mtF.center;
   const cRows = rows.filter(inC), cAbsent = absent.filter(inC);
   const totals = {ranked: cRows.filter(r=>r.rankable).length, prov: cRows.filter(r=>r.status==="provisional").length, out: cRows.filter(r=>!r.rankable).length, absent: cAbsent.length, missing: cRows.filter(r=>r.missing.length).length};
@@ -11844,28 +11916,16 @@ function renderDashMerit(body){
       ${Object.values(mtF).some(Boolean) ? `<button class="btn small ghost" id="mt-clear">Clear filters</button>` : ""}
       <span style="flex:1;"></span>
       <button class="btn small" id="mt-xlsx">⬇ This table (Excel)</button>
+      <button class="btn small ghost" id="mt-xlsx-all" title="Every column, whatever is shown on screen">⬇ All columns</button>
       <button class="btn small" id="cd-ceremony">🎤 Ceremony sheet</button>
     </div>
     ${canManageContests && (cdSubs||[]).some(x=>x.openSheet) ? `<div class="callout" style="margin:6px 0; border-color:var(--gold);">📄 <b>Open sheets (retest / extra):</b> ${(cdSubs||[]).filter(x=>x.openSheet).length} result(s). Each has its own Merit choice under the name. <button class="btn small" id="mt-os-filter">Show only them</button> <button class="btn small" id="mt-os-xlsx">⬇ List (Excel)</button> <button class="btn small" id="mt-os-zip">⬇ Scanned sheets (ZIP)</button></div>` : ""}
+    ${colsHtml}
     <p class="hint" style="margin:4px 0 6px;">${list.length} student(s) shown${cdLevel?` in ${escapeHtml(cdLevel)}`:" — all categories"}${cdDay?` sitting on ${escapeHtml(cdDay)}`:""}. Ranks are always worked out over the whole category (or all categories), not just the filtered rows. Click a column heading to sort.${mtRankBy!=="cat"&&mtRankBy!=="all"?` Sorted by ${escapeHtml(mtRankBy)}, then rank inside it.`:""}</p>
     ${list.length===0 ? emptyState(mtF.status==="absent" ? "Everyone on the list has a result." : "No students match.") : `
     <div class="cd-card" style="padding:0;"><div class="table-wrap"><table class="data cd-table mt-table">
-      <thead><tr>${th("rank", MT_RANKS.find(x=>x[0]===mtRankBy)[0]==="cat"?"Rank":"Rank*", "Rank within: "+MT_RANKS.find(x=>x[0]===mtRankBy)[1])}${trialOn?th("delta","Δ","Places moved compared with the saved formula"):""}${th("roll","Roll")}${th("name","Name")}${th("dob","DOB / age","Date of birth (from the original Form-B at the desk, else the record) and age on the test day")}${cdLevel?"":th("cat","Category")}${th("district","District")}${th("school","School")}${th("centre","Centre")}
-        ${th("r1","R1")}${th("r2","R2")}${th("r3","R3 %","Round 3 as % of the paper"+(DIFFS.every(d=>cfg.diffW[d.v]===cfg.diffW.medium)?"":" (difficulty points)"))}${th("vss","VSS")}${th("final","Final")}${th("tie","Tie pts","Sum of (1 − p) over questions answered correctly")}
-        ${th("catRank","Cat #","Rank in the category (national)")}${th("distRank","Dist #","Rank in the district, within the category")}${th("schoolRank","Sch #","Rank in the school, within the category")}${th("centreRank","Ctr #","Rank at the centre, within the category")}${th("combRank","All #","Rank across all categories together")}
-        <th>VSS / notes</th><th>Scan</th></tr></thead>
-      <tbody>${shown.map(r=>{ const d = deltaOf(r); return `<tr class="${r.rankable===false||r.status==="absent"?"mt-off":""}">
-        <td class="mono">${r.status==="absent" ? `<span class="pill">No result</span>` : r.status==="excluded" ? `<span class="pill" style="background:var(--red-soft); color:var(--red);">Excluded</span>` : r.status==="notcounted" ? `<span class="pill" style="background:var(--red-soft); color:var(--red);">Not counted</span>` : r.status==="flagout" ? `<span class="pill" style="background:var(--red-soft); color:var(--red);" title="${escapeHtml("Left out: "+r.flagOut.join(", "))}">Left out</span>` : r.status==="opensheet" ? `<span class="pill" style="background:var(--gold-soft); color:var(--gold);" title="Open sheet (extra / re-test): ranked in its own list">📄 ${r.openRank??"—"}${r.openRankTied?"=":""}</span>` : `<b>${rk(r, rankField)}</b>${r.status==="provisional"?` <span title="Provisional: VSS decision pending" class="cd-warn">⚑</span>`:""}`}</td>
-        ${trialOn ? `<td class="mono">${d==null?"—":d>0?`<span style="color:var(--accent);">▲${d}</span>`:d<0?`<span style="color:var(--red);">▼${-d}</span>`:"·"}</td>` : ""}
-        <td class="mono">${r.rollNo??""}</td><td><a href="#" data-cd-edit="${escapeHtml(r.formB)}">${escapeHtml(r.name||"—")}</a>${(r.cheats||[]).map(ch=>`<div class="cheat-tag">🚩 Cheating: ${escapeHtml((ch.reasons||[]).join(", "))} — ${escapeHtml(ch.remark||"")} <span class="hint">(${escapeHtml(ch.byName||ch.by||"")})</span>${canManageContests?` <button class="btn small" data-cheat-merit="${escapeHtml(ch.subId)}" data-v="${ch.meritStatus==="excluded"?"eligible":"excluded"}">${ch.meritStatus==="excluded"?"Count again":"Exclude from merit"}</button>`:""}</div>`).join("")}${r.openSheet ? `<div class="hint" style="color:var(--gold); font-weight:600; margin-top:2px;">📄 Open sheet${r.openSheetNo?" "+escapeHtml(String(r.openSheetNo)):""} · ${(studentsCache||[]).some(x=>x.formB===r.formB && x.category===r.level) ? "retest" : "extra"}${r.newStudent?" · new student":""}</div>${canManageContests ? `<select class="mt-open-dec" data-open-dec="${escapeHtml((r.openSubIds||[]).join(","))}" style="font-size:12px; margin-top:2px;"><option value="" ${!r.openDecision?"selected":""}>Merit: follow the rule (${escapeHtml((MERIT_FLAG_OPEN.find(x=>x[0]===cfg.flags.open)||[,""])[1].split(" (")[0])})</option><option value="count" ${r.openDecision==="count"?"selected":""}>In merit (main list)</option><option value="separate" ${r.openDecision==="separate"?"selected":""}>Separate list only</option><option value="exclude" ${r.openDecision==="exclude"?"selected":""}>Out of merit</option></select>` : ""}` : ""}</td>
-        <td class="mono" style="white-space:nowrap;" title="${escapeHtml(r.dobSrc?"From the "+r.dobSrc:"No date of birth")}">${r.dobDate?`${fmtDob(r.dobDate)}${r.age?`<div class="hint">${r.age.text}</div>`:""}${r.dob?.onRecord && r.dob?.onDocument ? (r.dob.flag==="match" ? `<div class="hint" style="color:var(--accent);">✓ same as desk</div>` : `<div class="hint">desk: ${fmtDob(r.dob.onDocument)}</div><div>${dobPill(r.dob, true)}</div>`) : ""}`:`<span class="pill" style="background:var(--red-soft); color:var(--red);">DOB missing</span>`}</td>
-        ${cdLevel?"":`<td>${escapeHtml(r.level)}</td>`}<td>${escapeHtml(r.district||r.city||"")}</td><td>${escapeHtml(r.school||"")}</td><td>${escapeHtml(r.center||r.testCity||"")}</td>
-        <td class="mono">${fmt(r.r1)}${miss(r,"r1")}</td><td class="mono">${fmt(r.r2)}${miss(r,"r2")}</td><td class="mono">${r.status==="absent"?"—":`${r.r3pct}<span class="hint"> (${r.r3})</span>`}</td><td class="mono">${fmt(r.vssFinal)}${miss(r,"vss")}</td>
-        <td class="mono"><b>${fmt(r.final)}</b></td><td class="mono">${r.status==="absent"?"—":fmt(r.hard)}</td>
-        <td class="mono">${rk(r,"catRank")}</td><td class="mono">${rk(r,"distRank")}</td><td class="mono">${rk(r,"schoolRank")}</td><td class="mono">${rk(r,"centreRank")}</td><td class="mono">${rk(r,"combRank")}</td>
-        <td>${r.flagOut?.length?`<div class="hint" style="color:var(--red);">Left out: ${escapeHtml(r.flagOut.join(", "))}</div>`:""}${r.vssFlag && r.vssClasses!=null ? `<div class="hint" style="white-space:nowrap;">${r.vssClasses} VSS class${r.vssClasses===1?"":"es"}</div>` : r.vssFlag ? `<div class="hint">classes not asked</div>` : ""}${r.vssFlag ? (canManageContests ? `<select data-vss-decision="${escapeHtml(r.formB)}" style="font-size:12px; ${r.decision?"":"border-color:var(--gold);"}"><option value="" ${!r.decision?"selected":""}>⚑ Decide…</option><option value="count" ${r.decision==="count"?"selected":""}>Count</option><option value="exclude" ${r.decision==="exclude"?"selected":""}>Don't count</option></select>` : (r.decision==="count"?"Counted":r.decision==="exclude"?"Not counted":"⚑ Pending")) : ""}${r.onList===false?`<div class="hint">not on the round list</div>`:""}</td>
-        <td>${(r.scans||[]).map(cidx=>{ const [cid, op] = cidx.split("|"); const p = (M.byLevel[r.level]?.papers||[]).find(x=>x.id===cid); return `<button class="btn small" data-scan-proof="${escapeHtml(cid)}|${escapeHtml(r.formB)}|${op||""}" title="View the scanned sheet">📄${p&&(M.byLevel[r.level].papers.length>1)?` D${p.day}S${p.slot}`:""}</button>`; }).join(" ")}</td>
-      </tr>`; }).join("")}</tbody></table></div></div>
+      <thead><tr>${vcols.map(c=>c.nosort?`<th ${c.t?`title="${escapeHtml(c.t)}"`:""}>${c.h||c.l}</th>`:th(c.k, c.h||c.l, c.t)).join("")}</tr></thead>
+      <tbody>${shown.map(r=>`<tr class="${r.rankable===false||r.status==="absent"?"mt-off":""}">${vcols.map(c=>c.td(r)).join("")}</tr>`).join("")}</tbody></table></div></div>
     ${list.length>mtShow ? `<button class="btn small" id="mt-more" style="margin-top:6px;">Show all ${list.length}</button>` : ""}`}`;
   // formula
   const fbox = document.getElementById("mt-formula");
@@ -11901,7 +11961,18 @@ function renderDashMerit(body){
     else mtSort = {k, dir: ["r1","r2","r3","vss","final","tie","delta"].includes(k) ? -1 : 1};
     renderDashboardBody();
   }));
-  document.getElementById("mt-xlsx").addEventListener("click", ()=>exportMeritTable(list, cfg, rankField, trialOn ? deltaOf : null));
+  document.getElementById("mt-xlsx").addEventListener("click", ()=>exportMeritTable(list, cfg, rankField, trialOn ? deltaOf : null, vcols));
+  document.getElementById("mt-xlsx-all")?.addEventListener("click", ()=>exportMeritTable(list, cfg, rankField, trialOn ? deltaOf : null));
+  const colBox = document.getElementById("mt-cols");
+  colBox?.addEventListener("toggle", ()=>{ mtColsOpen = colBox.open; });
+  colBox?.querySelectorAll("[data-mt-col]").forEach(cb=>cb.addEventListener("change", ()=>{
+    const on = [...colBox.querySelectorAll("[data-mt-col]")].filter(x=>x.checked && !x.disabled).map(x=>x.dataset.mtCol);
+    mtColsSet(on); mtColsOpen = true; setTimeout(renderDashboardBody, 0);
+  }));
+  colBox?.querySelectorAll("[data-mt-preset]").forEach(b=>b.addEventListener("click", ()=>{
+    const k = b.dataset.mtPreset;
+    mtColsSet(k==="default" ? null : k==="all" ? ALLCOLS.map(c=>c.k) : MT_PRESET_COLS[k]); mtColsOpen = true; renderDashboardBody();
+  }));
   document.getElementById("cd-ceremony")?.addEventListener("click", ()=>openCeremonySheet(LEVELS.filter(l=>cdPapers(cdGroup, l).length)));
   wireMeritRowActions(body, rows);
 }
@@ -11966,10 +12037,18 @@ function wireMeritRowActions(body, rows){
     }catch(err){ console.error(err); toast("Couldn't save ("+(err.code||err.message)+")"); }
   }));
 }
-async function exportMeritTable(list, cfg, rankField, deltaOf){
+async function exportMeritTable(list, cfg, rankField, deltaOf, cols){
   try{
     const XLSX = await loadSheetJS();
     const lab = MT_RANKS.find(x=>x[2]===rankField)?.[1] || "Category";
+    if(cols){
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([cols.map(c=>c.l==="Rank" ? "Rank ("+lab+")" : c.l), ...list.map(r=>cols.map(c=>{ const v = c.x(r); return v==null ? "" : v; }))]), "Results");
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Round", cdGroup],["Category", cdLevel||"All"],["Test day", cdDay||"All"],["Formula", meritCfgText(cfg)],["Ranked within", lab],["Filters", Object.entries(mtF).filter(([,v])=>v).map(([k,v])=>`${k}: ${v}`).join("; ")||"none"],["Rows", list.length],["Downloaded", new Date().toLocaleString()],["By", currentUser.email]]), "How ranked");
+      XLSX.writeFile(wb, `${roundSlug(cdGroup)}_${cdLevel?cdLevel.toLowerCase().replace(/\s+/g,"_"):"all"}_results.xlsx`);
+      logActivity("download", `Downloaded the results table (${cols.length} columns, ${list.length} rows) — ${cdGroup}${cdLevel?" ("+cdLevel+")":""}`, roundSlug(cdGroup));
+      return;
+    }
     const head = ["Rank ("+lab+")", ...(deltaOf?["Moved (vs saved)"]:[]), "Tied", "Status", "Roll no","Name","Father","Form B","Date of birth","Age on test day","Date of birth from","DOB on Form-B at desk","Category","District","City","School","Centre","Test day","Phone",
       "Round 1","Round 2","Round 3 marks","Round 3 %","VSS final","Final score","Tie-break points","Category rank","District rank","School rank","Centre rank","All-categories rank","Missing scores","Already in VSS","VSS decision","Lahore catchment","DOB check","DOB difference","Cheating reported","Left out because"];
     const st = {ranked:"Ranked", provisional:"Provisional (VSS decision pending)", excluded:"Excluded", notcounted:"Not counted (VSS)", flagout:"Left out (flag rule)", opensheet:"Open sheet — ranked separately", absent:"No result"};
