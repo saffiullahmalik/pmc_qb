@@ -403,3 +403,5 @@ Students who write on an open (spare) QR sheet are scanned like any other sheet.
 
 ### Contest Dashboard → Registration Desk: filters
 Pick a **test day** and a **centre** at the top: the numbers, tiles and the list follow. The **DOB** filter shows students whose date of birth on the uploaded list differs from the Form-B checked at the desk (any difference, months, 1 or 2 years or more), not checked yet, or with no DOB uploaded. With "All days" the list is grouped by day. "⬇ This list (Excel)" downloads what is on screen, with one sheet per day.
+
+Open-sheet results never replace a student's normal result: a retest on the same paper is kept as a second, separate result. In **Results**, each open-sheet student has a **Merit** choice under the name: follow the rule, in merit (main list), separate list only, or out of merit. The gold "Open sheets" bar on the Results tab (and Contest Dashboard → ⬇ Download) gives the **list (Excel)** and the **scanned sheets (ZIP)**.
