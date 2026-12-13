@@ -669,6 +669,7 @@
   .cd-warn{ color:var(--gold); font-weight:600; } .cd-bad{ color:var(--red); font-weight:600; }
   .cd-people{ display:flex; gap:6px; flex-wrap:wrap; }
   /* Merit table, Prizes, Admissions (Dec 2026) */
+  .mt-scope{ display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; margin:8px 0; padding:6px 8px; background:var(--surface-2); border-radius:8px; font-size:13px; }
   .mt-order{ display:flex; flex-wrap:wrap; gap:4px; }
   .mt-ord{ display:inline-flex; align-items:center; gap:2px; border:1px solid var(--border); border-radius:8px; padding:1px 2px; font-size:12.5px; background:var(--surface); cursor:grab; }
   .mt-ord .btn{ padding:0 5px; min-height:0; }
@@ -2328,6 +2329,7 @@ onAuthStateChanged(auth, user=>{
   leanUnsubs.forEach(u=>u()); leanUnsubs = []; leanQIds = new Set(); leanQUnsubs = [];
   bankReady = false; bankPromise = null; questions = []; eventsReady = false;
   if(typeof stopCoSubs==="function") stopCoSubs();
+  if(typeof mtSharedUnsub!=="undefined" && mtSharedUnsub){ mtSharedUnsub(); mtSharedUnsub = null; mtShared = undefined; }
   if(typeof stopCdContacts==="function") stopCdContacts();
   dataReady = { questions:false, contests:false, assignments:false };
   if(!user){
@@ -11706,12 +11708,41 @@ function meritAskText(title, label, required){
 
 /* ---------- Results tab: the merit table ---------- */
 let mtColsOpen = false;
-const MT_COLS_KEY = "pmcqb-mt-cols";
-function mtColsGet(){ try{ const v = JSON.parse(localStorage.getItem(MT_COLS_KEY)||"null"); return Array.isArray(v) ? v : null; }catch(e){ return null; } }
-function mtColsSet(v){ try{ v ? localStorage.setItem(MT_COLS_KEY, JSON.stringify(v)) : localStorage.removeItem(MT_COLS_KEY); }catch(e){} }
-const MT_ORDER_KEY = "pmcqb-mt-order";
-function mtOrderGet(){ try{ const v = JSON.parse(localStorage.getItem(MT_ORDER_KEY)||"null"); return Array.isArray(v) ? v : null; }catch(e){ return null; } }
-function mtOrderSet(v){ try{ v ? localStorage.setItem(MT_ORDER_KEY, JSON.stringify(v)) : localStorage.removeItem(MT_ORDER_KEY); }catch(e){} }
+// Results column layout: "only me" (this person, this device: localStorage keyed
+// by email) or "everyone" (settings/resultsColumns, read live by everyone who
+// opens the Results tab). Own layout wins while it exists (pmcqb-mt-own:<email>).
+let mtShared, mtSharedUnsub = null;
+function mtKey(k){ return `pmcqb-mt-${k}:${(currentUser?.email||"").toLowerCase()}`; }
+function mtHasOwn(){ try{ return localStorage.getItem(mtKey("own"))==="1"; }catch(e){ return false; } }
+function mtScope(){ try{ return localStorage.getItem(mtKey("scope"))==="all" ? "all" : "me"; }catch(e){ return "me"; } }
+function mtLayout(){ return mtHasOwn() ? {cols: mtColsGet(), order: mtOrderGet(), src:"own"} : mtShared && (mtShared.cols || mtShared.order) ? {cols: mtShared.cols||null, order: mtShared.order||null, src:"shared"} : {cols:null, order:null, src:"default"}; }
+function mtWatchShared(){
+  if(mtSharedUnsub) return;
+  mtSharedUnsub = onSnapshot(doc(db,"settings","resultsColumns"), snap=>{
+    mtShared = snap.exists() ? snap.data() : null;
+    if(currentTab==="dashboard" && cdTab==="merit" && !mtHasOwn()) cdScheduleRender();
+  }, err=>{ console.warn("resultsColumns", err); mtShared = null; });
+}
+async function mtApply(patch){
+  const L = mtLayout(), n = {cols: L.cols, order: L.order, ...patch};
+  if(mtScope()==="all"){
+    try{
+      await setDoc(doc(db,"settings","resultsColumns"), {cols: n.cols||null, order: n.order||null, by: currentUser.email, byName: currentUser.displayName||currentUser.email, at: new Date().toISOString()});
+      mtShared = {...(mtShared||{}), cols: n.cols||null, order: n.order||null, by: currentUser.email, byName: currentUser.displayName||currentUser.email, at: new Date().toISOString()};
+      try{ localStorage.removeItem(mtKey("own")); }catch(e){}
+      mtColsSet(null); mtOrderSet(null);
+      logActivity("result_settings", "Changed the Results table columns for everyone", "resultsColumns");
+    }catch(err){ console.error(err); toast("Couldn't save for everyone ("+(err.code||err.message)+")"); }
+  } else {
+    mtColsSet(n.cols); mtOrderSet(n.order);
+    try{ localStorage.setItem(mtKey("own"), "1"); }catch(e){}
+  }
+  mtColsOpen = true; renderDashboardBody();
+}
+function mtColsGet(){ try{ const v = JSON.parse(localStorage.getItem(mtKey("cols"))||"null"); return Array.isArray(v) ? v : null; }catch(e){ return null; } }
+function mtColsSet(v){ try{ v ? localStorage.setItem(mtKey("cols"), JSON.stringify(v)) : localStorage.removeItem(mtKey("cols")); }catch(e){} }
+function mtOrderGet(){ try{ const v = JSON.parse(localStorage.getItem(mtKey("order"))||"null"); return Array.isArray(v) ? v : null; }catch(e){ return null; } }
+function mtOrderSet(v){ try{ v ? localStorage.setItem(mtKey("order"), JSON.stringify(v)) : localStorage.removeItem(mtKey("order")); }catch(e){} }
 const MT_COL_PRESETS = [["default","Default"],["compact","Compact"],["contact","Contact list"],["scores","Scores & ranks"],["desk","Desk & flags"],["all","Everything"]];
 const MT_PRESET_COLS = {compact:["roll","cat","school","final","catRank"], contact:["roll","father","formB","cat","district","school","centre","testDay","phone","whatsapp","final","catRank"],
   scores:["roll","cat","r1","r2","r3","r3marks","vss","final","tie","catRank","distRank","schoolRank","centreRank","combRank"], desk:["roll","formB","cat","centre","testDay","status","vssFlag","vssClasses","desk","deskRemark","dobCheck","cheat","open","final","catRank"]};
@@ -11864,19 +11895,29 @@ function renderDashMerit(body){
     {k:"scan", g:"Desk & flags", l:"Scan", nosort:true, td:r=>`<td>${(r.scans||[]).map(cidx=>{ const [cid, op] = cidx.split("|"); const p = (M.byLevel[r.level]?.papers||[]).find(x=>x.id===cid); return `<button class="btn small" data-scan-proof="${escapeHtml(cid)}|${escapeHtml(r.formB)}|${op||""}" title="View the scanned sheet">📄${p&&(M.byLevel[r.level].papers.length>1)?` D${p.day}S${p.slot}`:""}</button>`; }).join(" ")}</td>`, x:r=>(r.scans||[]).length?"Yes":""},
   ];
   const MT_DEFAULT = ["rank","delta","roll","name","dob",...(cdLevel?[]:["cat"]),"district","school","centre","r1","r2","r3","vss","final","tie","catRank","distRank","schoolRank","centreRank","combRank","notes","scan"];
-  const chosen = mtColsGet() || MT_DEFAULT;
+  mtWatchShared();
+  const LAY = mtLayout();
+  const chosen = LAY.cols || MT_DEFAULT;
   // Column order (Dec 2026, real request: "move columns left or right in the
   // Results tab"). Default = the usual table order (MT_DEFAULT), then the rest
   // in registry order; a saved order (localStorage pmcqb-mt-order, per device)
   // wins, and a column ticked later goes at the end until moved.
   const baseOrder = [...MT_DEFAULT, ...ALLCOLS.map(c=>c.k).filter(k=>!MT_DEFAULT.includes(k))];
-  const savedOrder = mtOrderGet();
+  const savedOrder = LAY.order;
   const visSet = new Set(ALLCOLS.filter(c=>c.lock || chosen.includes(c.k)).map(c=>c.k));
   const orderKeys = [...(savedOrder||baseOrder).filter(k=>visSet.has(k)), ...baseOrder.filter(k=>visSet.has(k) && !(savedOrder||baseOrder).includes(k))];
   const colByK = new Map(ALLCOLS.map(c=>[c.k, c]));
   const vcols = [...new Set(orderKeys)].map(k=>colByK.get(k)).filter(Boolean);
-  const mtMove = (k, to)=>{ const o = vcols.map(c=>c.k); const i = o.indexOf(k); if(i<0) return; o.splice(i,1); o.splice(Math.max(0, Math.min(o.length, to)), 0, k); mtOrderSet(o); mtColsOpen = true; renderDashboardBody(); };
+  const mtMove = (k, to)=>{ const o = vcols.map(c=>c.k); const i = o.indexOf(k); if(i<0) return; o.splice(i,1); o.splice(Math.max(0, Math.min(o.length, to)), 0, k); mtApply({order:o}); };
   const colsHtml = `<details class="cd-card" id="mt-cols" style="padding:8px 12px; margin:6px 0;" ${mtColsOpen?"open":""}><summary style="cursor:pointer;"><b>☰ Columns</b> — ${vcols.length} shown of ${ALLCOLS.length}. Tick to show or hide; "⬇ This table (Excel)" downloads exactly these columns and the filtered rows.</summary>
+      <div class="mt-scope">
+        <span><b>My changes apply to:</b></span>
+        <label><input type="radio" name="mt-scope" value="me" ${mtScope()==="me"?"checked":""} /> Only me</label>
+        <label><input type="radio" name="mt-scope" value="all" ${mtScope()==="all"?"checked":""} /> Everyone who opens Results</label>
+        <span class="hint">Now showing: ${LAY.src==="own" ? "your own layout (only you see it)" : LAY.src==="shared" ? `the shared layout${mtShared?.byName?` set by ${escapeHtml(mtShared.byName)}`:""}${mtShared?.at?` on ${escapeHtml(new Date(mtShared.at).toLocaleString())}`:""}` : "the default layout"}.</span>
+        ${LAY.src==="own" && mtShared && (mtShared.cols||mtShared.order) ? `<button class="btn small" id="mt-use-shared">Use the shared layout</button>` : ""}
+        ${LAY.src==="own" ? `<button class="btn small" id="mt-share-mine">Share my layout with everyone</button>` : ""}
+      </div>
       <div style="display:flex; gap:6px; flex-wrap:wrap; margin:8px 0;"><span class="hint">Quick:</span>${MT_COL_PRESETS.map(([k,l])=>`<button class="btn small" data-mt-preset="${k}">${l}</button>`).join("")}</div>
       <div class="mt-colgrid">${["Ranks","Student","Scores","Desk & flags"].map(gn=>`<div><div class="hint" style="font-weight:600; margin-bottom:3px;">${gn}</div>${ALLCOLS.filter(c=>c.g===gn).map(c=>`<label style="display:block; white-space:nowrap; font-size:13px;"><input type="checkbox" data-mt-col="${c.k}" ${c.lock||chosen.includes(c.k)?"checked":""} ${c.lock?"disabled":""} /> ${escapeHtml(c.l)}${c.lock?' <span class="hint">(always)</span>':""}</label>`).join("")}</div>`).join("")}</div>
       <div style="margin-top:10px;"><div class="hint" style="font-weight:600; margin-bottom:4px;">Order (left → right) — use ◀ ▶, or drag a column heading in the table onto another heading. ${savedOrder?`<button class="btn small ghost" id="mt-order-reset">Reset order</button>`:""}</div>
@@ -11991,10 +12032,25 @@ function renderDashMerit(body){
   colBox?.addEventListener("toggle", ()=>{ mtColsOpen = colBox.open; });
   colBox?.querySelectorAll("[data-mt-col]").forEach(cb=>cb.addEventListener("change", ()=>{
     const on = [...colBox.querySelectorAll("[data-mt-col]")].filter(x=>x.checked && !x.disabled).map(x=>x.dataset.mtCol);
-    mtColsSet(on); mtColsOpen = true; setTimeout(renderDashboardBody, 0);
+    setTimeout(()=>mtApply({cols:on}), 0);
   }));
+  colBox?.querySelectorAll('input[name="mt-scope"]').forEach(r=>r.addEventListener("change", async ()=>{
+    if(r.value==="all" && !(await confirmDialog("From now on, the columns and their order you change here will change the Results table for EVERYONE who opens it (other admins and contest managers too).\n\nYour own layout, if you have one, stays until you share it or switch to the shared one.\n\nContinue?"))){ r.checked = false; colBox.querySelector('input[name="mt-scope"][value="me"]').checked = true; return; }
+    try{ localStorage.setItem(mtKey("scope"), r.value); }catch(e){}
+    toast(r.value==="all" ? "Your changes now apply to everyone" : "Your changes now apply only to you");
+    mtColsOpen = true; renderDashboardBody();
+  }));
+  document.getElementById("mt-use-shared")?.addEventListener("click", ()=>{ try{ localStorage.removeItem(mtKey("own")); }catch(e){} mtColsSet(null); mtOrderSet(null); mtColsOpen = true; renderDashboardBody(); });
+  document.getElementById("mt-share-mine")?.addEventListener("click", async ()=>{
+    if(!(await confirmDialog("Show your columns and order to everyone who opens the Results tab?"))) return;
+    const L = mtLayout();
+    try{ localStorage.setItem(mtKey("scope"), "all"); }catch(e){}
+    await mtApply({cols: L.cols, order: L.order});
+    try{ localStorage.setItem(mtKey("scope"), "me"); }catch(e){}
+    toast("Shared with everyone");
+  });
   colBox?.querySelectorAll("[data-mt-mv]").forEach(b=>b.addEventListener("click", e=>{ e.preventDefault(); const [k, to] = b.dataset.mtMv.split("|"); mtMove(k, +to); }));
-  document.getElementById("mt-order-reset")?.addEventListener("click", ()=>{ mtOrderSet(null); mtColsOpen = true; renderDashboardBody(); });
+  document.getElementById("mt-order-reset")?.addEventListener("click", ()=>mtApply({order:null}));
   // Drag a heading (or an order chip) onto another: it takes that place.
   let mtDragK = null;
   body.querySelectorAll("[data-mt-drag], [data-mt-ord]").forEach(el=>{
@@ -12007,7 +12063,7 @@ function renderDashMerit(body){
   });
   colBox?.querySelectorAll("[data-mt-preset]").forEach(b=>b.addEventListener("click", ()=>{
     const k = b.dataset.mtPreset;
-    mtColsSet(k==="default" ? null : k==="all" ? ALLCOLS.map(c=>c.k) : MT_PRESET_COLS[k]); mtOrderSet(null); mtColsOpen = true; renderDashboardBody();
+    mtApply({cols: k==="default" ? null : k==="all" ? ALLCOLS.map(c=>c.k) : MT_PRESET_COLS[k], order:null});
   }));
   document.getElementById("cd-ceremony")?.addEventListener("click", ()=>openCeremonySheet(LEVELS.filter(l=>cdPapers(cdGroup, l).length)));
   wireMeritRowActions(body, rows);

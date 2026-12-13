@@ -152,7 +152,8 @@ service cloud.firestore {
     match /settings/{id} {
       allow read: if isTeacher();
       // studentSummary_<round>: one small summary per round's student list.
-      allow write: if isAdmin() || (isContestManager() && (id == "integrityThresholds" || id == "studentSummary" || id == "profilesMeta" || id.matches("studentSummary_.*"))) || (isInvigilator() && id == "profilesMeta");
+      // resultsColumns: the Results-tab column layout shared with everyone.
+      allow write: if isAdmin() || (isContestManager() && (id == "integrityThresholds" || id == "studentSummary" || id == "profilesMeta" || id == "resultsColumns" || id.matches("studentSummary_.*"))) || (isInvigilator() && id == "profilesMeta");
     }
 
     // Student lists for physical rounds (Dec 2026), one per round: doc id
