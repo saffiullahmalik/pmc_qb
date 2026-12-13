@@ -394,3 +394,6 @@ At the Registration Desk, choose the **🏅 Certificate** station. Every student
 1. Contest Dashboard → find the student → change **Category** to the right one → Save. Merit, results and the answer key now follow the new category.
 2. The student can still write on the QR sheet printed for the old category. When it's scanned, Response Entry opens the new category's paper, says "Sheet printed for PMC-6, student sits PMC-4", and marks answer 1 on the sheet as question 1 of the new paper, and so on. Rows that don't match (a bubble row where the new paper has a written answer) are highlighted to type in by hand.
 3. If answers were already entered on the old paper, open the student again (as admin): under "Admin — undo or correct staff mistakes" press **⇄ Mark with the PMC-4 key**, give the reason, and the result moves to the new paper, re-marked.
+
+### Certificate station: verifier's comments
+If the verify desk writes a comment (for example a corrected name), the certificate writer sees it in a yellow box on the student's card and in the certificate window. The **💬 Comments to check** tab lists every student with a comment. A certificate that was already written before the comment was added is flagged in red: compare the name, rewrite the certificate if needed, then press **Checked**.
