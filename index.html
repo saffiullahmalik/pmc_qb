@@ -11512,6 +11512,9 @@ function meritRankList(list, cmp, field){
 const meritNormName = s=>String(s||"").trim().toLowerCase().replace(/\s+/g," ");
 let meritMemo = [];
 function meritMemoClear(){ meritMemo = []; }
+// IQ score as a % of the IQ questions on the category's paper(s); null when the
+// student has no result or the paper has no IQ questions.
+function iqPctOf(r){ return r.status==="absent" || !r.iqMax ? null : Math.round(r.iq/r.iqMax*1000)/10; }
 function computeMerit(group, cfgIn, subsAll){
   const cfg = normMeritCfg(cfgIn), subsSrc = subsAll || cdSubs || [];
   const key = group+"|"+JSON.stringify(cfg);
@@ -11527,13 +11530,13 @@ function computeMerit(group, cfgIn, subsAll){
     const papers = contests.filter(c=>paperRoundGroup(c)===group && c.contestLevel===level);
     const ids = new Set(papers.map(c=>c.id));
     const subs = subsSrc.filter(s=>ids.has(s.contestId));
-    const qd = new Map(); let r3Max = 0, r3WMax = 0;
-    papers.forEach(c=>paperQuestions(c).forEach(q=>{ const d = diffOf(q); qd.set(q.id, d); r3Max++; r3WMax += cfg.diffW[d]; }));
+    const qd = new Map(), iqIds = new Set(); let r3Max = 0, r3WMax = 0, iqMax = 0;
+    papers.forEach(c=>paperQuestions(c).forEach(q=>{ const d = diffOf(q); qd.set(q.id, d); r3Max++; r3WMax += cfg.diffW[d]; if(q.qType==="iq_puzzle"){ iqIds.add(q.id); iqMax++; } }));
     const stats = itemStatsFromSubs(subs);
     const byF = new Map();
     subs.forEach(s=>{
       const bk = subMapKey(s);
-      const r = byF.get(bk) || {formB:s.formB, rowKey:bk, level, name:s.name||"", school:s.school||"", city:s.city||"", district:s.district||"", testCity:s.testCity||"", center:s.center||"", r3:0, r3w:0, hard:0, dsum:0, excluded:false, enteredBy:new Set()};
+      const r = byF.get(bk) || {formB:s.formB, rowKey:bk, level, name:s.name||"", school:s.school||"", city:s.city||"", district:s.district||"", testCity:s.testCity||"", center:s.center||"", r3:0, r3w:0, iq:0, iqMax, hard:0, dsum:0, excluded:false, enteredBy:new Set()};
       r.r3 += +s.score||0;
       if(s.hasScan) (r.scans = r.scans||[]).push(s.contestId + (s.openSheet ? "|open" : ""));
       if(s.meritStatus==="excluded") r.excluded = true;
@@ -11543,6 +11546,7 @@ function computeMerit(group, cfgIn, subsAll){
       (s.answers||[]).forEach(a=>{
         if(a.result!=="Correct") return;
         r.r3w += cfg.diffW[qd.get(a.questionId)||"medium"];
+        if(iqIds.has(a.questionId)) r.iq++;
         const q = stats.get(a.questionId);
         if(q && q.p!=null){ r.hard += 1-q.p; r.dsum += q.d||0; }
       });
@@ -11757,7 +11761,7 @@ function mtOrderGet(){ try{ const v = JSON.parse(localStorage.getItem(mtKey("ord
 function mtOrderSet(v){ try{ v ? localStorage.setItem(mtKey("order"), JSON.stringify(v)) : localStorage.removeItem(mtKey("order")); }catch(e){} }
 const MT_COL_PRESETS = [["default","Default"],["compact","Compact"],["contact","Contact list"],["scores","Scores & ranks"],["desk","Desk & flags"],["all","Everything"]];
 const MT_PRESET_COLS = {compact:["roll","cat","school","final","catRank"], contact:["roll","father","formB","cat","district","school","centre","testDay","phone","whatsapp","final","catRank"],
-  scores:["roll","cat","r1","r2","r3","r3marks","vss","final","tie","catRank","distRank","schoolRank","centreRank","combRank"], desk:["roll","formB","cat","centre","testDay","status","vssFlag","vssClasses","desk","deskRemark","dobCheck","cheat","open","final","catRank"]};
+  scores:["roll","cat","r1","r2","r3","r3marks","iq","iqPct","vss","final","tie","catRank","distRank","schoolRank","centreRank","combRank"], desk:["roll","formB","cat","centre","testDay","status","vssFlag","vssClasses","desk","deskRemark","dobCheck","cheat","open","final","catRank"]};
 let mtSort = {k:"rank", dir:1}, mtF = {district:"", school:"", center:"", status:"", q:"", top:""}, mtRankBy = "cat", mtTrial = null, mtShow = 200, mtFormulaOpen = false;
 const MT_RANKS = [["cat","Category (national)","catRank"],["district","District","distRank"],["school","School","schoolRank"],["centre","Centre","centreRank"],["all","All categories together","combRank"]];
 const MT_STATUS = [["","Everyone with a result"],["ranked","Ranked"],["provisional","Provisional — VSS decision pending"],["missing","Missing a Round 1/2/VSS score"],["excluded","Excluded (cheating / integrity)"],["notcounted","Not counted (VSS)"],["flagout","Left out by a flag rule"],["vss","⚑ Already in VSS (all of them)"],["dob","⚑ Date of birth differs"],["dobmissing","Date of birth missing"],["cheat","🚩 Cheating reported"],["opensheet","📄 Open sheet (extra / re-test) — own ranking"],["absent","No result (absent)"]];
@@ -11833,6 +11837,7 @@ function renderDashMerit(body){
   const SORT = {rank:r=>r[rankField], roll:r=>meritNum(r.rollNo), name:r=>r.name, cat:r=>r.level, district:r=>r.district||r.city, school:r=>r.school, centre:r=>r.center||r.testCity,
     dob:r=>r.dobDate||null, r1:r=>r.r1, r2:r=>r.r2, r3:r=>r.status==="absent"?null:r.r3pct, vss:r=>r.vssFinal, final:r=>r.final, tie:r=>r.status==="absent"?null:r.hard,
     catRank:r=>r.catRank, distRank:r=>r.distRank, schoolRank:r=>r.schoolRank, centreRank:r=>r.centreRank, combRank:r=>r.combRank, delta:r=>deltaOf(r),
+    iq:r=>iqPctOf(r)==null?null:r.iq, iqPct:iqPctOf,
     father:r=>r.fatherName||null, formB:r=>r.formB, age:r=>r.dobDate||null, city:r=>r.city||null, testDay:r=>parseDayDate(r.testDay||"")?.getTime?.() ?? (r.testDay||null), phone:r=>r.phone||null, status:r=>r.status, r3marks:r=>r.status==="absent"?null:r.r3,
     vssFlag:r=>r.vssFlag?(r.decision||"~"):null, vssClasses:r=>r.vssClasses, enteredBy:r=>r.enteredBy||null, open:r=>r.openSheet?1:null, catchment:r=>r.catchment||null, dobCheck:r=>DOB_SEV[r.dobFlag]||null, cheat:r=>r.cheats?.length||null};
   const get = SORT[mtSort.k] || SORT.rank;
@@ -11891,6 +11896,8 @@ function renderDashMerit(body){
     {k:"r2", g:"Scores", l:"R2", td:r=>`<td class="mono">${fmt(r.r2)}${miss(r,"r2")}</td>`, x:r=>r.r2??""},
     {k:"r3", g:"Scores", l:"R3 %", t:"Round 3 as % of the paper"+(DIFFS.every(d=>cfg.diffW[d.v]===cfg.diffW.medium)?"":" (difficulty points)"), td:r=>`<td class="mono">${r.status==="absent"?"—":`${r.r3pct}<span class="hint"> (${r.r3})</span>`}</td>`, x:r=>r.status==="absent"?"":r.r3pct},
     {k:"r3marks", g:"Scores", l:"R3 marks", td:r=>tdM(r.status==="absent"?"—":r.r3), x:r=>r.status==="absent"?"":r.r3},
+    {k:"iq", g:"Scores", l:"IQ score", t:"IQ / logic questions answered correctly, out of the IQ questions on the paper (already part of R3)", td:r=>`<td class="mono">${iqPctOf(r)==null?"—":`${r.iq}<span class="hint"> / ${r.iqMax}</span>`}</td>`, x:r=>iqPctOf(r)==null?"":r.iq},
+    {k:"iqPct", g:"Scores", l:"IQ %", t:"IQ score as % of the IQ questions on the paper", td:r=>tdM(iqPctOf(r)==null?"—":iqPctOf(r)+"%"), x:r=>iqPctOf(r)??""},
     {k:"vss", g:"Scores", l:"VSS", t:"VSS semester final (shown only, not in the formula unless weighted)", td:r=>`<td class="mono">${fmt(r.vssFinal)}${miss(r,"vss")}</td>`, x:r=>r.vssFinal??""},
     {k:"final", g:"Scores", l:"Final", td:r=>`<td class="mono"><b>${fmt(r.final)}</b></td>`, x:r=>r.final??""},
     {k:"tie", g:"Scores", l:"Tie pts", t:"Sum of (1 − p) over questions answered correctly", td:r=>`<td class="mono">${r.status==="absent"?"—":fmt(r.hard)}</td>`, x:r=>r.status==="absent"?"":Math.round(r.hard*100)/100},
@@ -11906,7 +11913,7 @@ function renderDashMerit(body){
     {k:"enteredBy", g:"Desk & flags", l:"Entered by", td:r=>tdT(r.enteredBy), x:r=>r.enteredBy||""},
     {k:"scan", g:"Desk & flags", l:"Scan", nosort:true, td:r=>`<td>${(r.scans||[]).map(cidx=>{ const [cid, op] = cidx.split("|"); const p = (M.byLevel[r.level]?.papers||[]).find(x=>x.id===cid); return `<button class="btn small" data-scan-proof="${escapeHtml(cid)}|${escapeHtml(r.formB)}|${op||""}" title="View the scanned sheet">📄${p&&(M.byLevel[r.level].papers.length>1)?` D${p.day}S${p.slot}`:""}</button>`; }).join(" ")}</td>`, x:r=>(r.scans||[]).length?"Yes":""},
   ];
-  const MT_DEFAULT = ["rank","delta","roll","name","dob",...(cdLevel?[]:["cat"]),"district","school","centre","r1","r2","r3","vss","final","tie","catRank","distRank","schoolRank","centreRank","combRank","notes","scan"];
+  const MT_DEFAULT = ["rank","delta","roll","name","dob",...(cdLevel?[]:["cat"]),"district","school","centre","r1","r2","r3","iq","iqPct","vss","final","tie","catRank","distRank","schoolRank","centreRank","combRank","notes","scan"];
   mtWatchShared();
   const LAY = mtLayout();
   const chosen = LAY.cols || MT_DEFAULT;
@@ -12049,7 +12056,7 @@ function renderDashMerit(body){
   body.querySelectorAll("[data-mt-sort]").forEach(h=>h.addEventListener("click", ()=>{
     const k = h.dataset.mtSort;
     if(mtSort.k===k) mtSort.dir = -mtSort.dir;
-    else mtSort = {k, dir: ["r1","r2","r3","vss","final","tie","delta"].includes(k) ? -1 : 1};
+    else mtSort = {k, dir: ["r1","r2","r3","r3marks","iq","iqPct","vss","final","tie","delta"].includes(k) ? -1 : 1};
     renderDashboardBody();
   }));
   document.getElementById("mt-xlsx").addEventListener("click", ()=>exportMeritTable(list, cfg, rankField, trialOn ? deltaOf : null, vcols));
@@ -12190,10 +12197,10 @@ async function exportMeritTable(list, cfg, rankField, deltaOf, cols){
       return;
     }
     const head = ["Rank ("+lab+")", ...(deltaOf?["Moved (vs saved)"]:[]), "Tied", "Status", "Roll no","Name","Father","Form B","Date of birth","Age on test day","Date of birth from","DOB on Form-B at desk","Category","District","City","School","Centre","Test day","Phone",
-      "Round 1","Round 2","Round 3 marks","Round 3 %","VSS final","Final score","Tie-break points","Category rank","District rank","School rank","Centre rank","All-categories rank","Missing scores","Already in VSS","VSS decision","Lahore catchment","DOB check","DOB difference","Cheating reported","Left out because"];
+      "Round 1","Round 2","Round 3 marks","Round 3 %","IQ score","IQ questions","IQ %","VSS final","Final score","Tie-break points","Category rank","District rank","School rank","Centre rank","All-categories rank","Missing scores","Already in VSS","VSS decision","Lahore catchment","DOB check","DOB difference","Cheating reported","Left out because"];
     const st = {ranked:"Ranked", provisional:"Provisional (VSS decision pending)", excluded:"Excluded", notcounted:"Not counted (VSS)", flagout:"Left out (flag rule)", opensheet:"Open sheet — ranked separately", absent:"No result"};
     const rows = list.map(r=>[r[rankField]??"", ...(deltaOf?[deltaOf(r)??""]:[]), r[rankField+"Tied"]?"tie":"", st[r.status]||"", r.rollNo??"", r.name||"", r.fatherName||"", r.formB, fmtDob(r.dobDate), r.age?.text||"", r.dobSrc||"", fmtDob(r.dob?.onDocument||""), r.level, r.district||"", r.city||"", r.school||"", r.center||r.testCity||"", r.testDay||"", r.phone||"",
-      r.r1??"", r.r2??"", r.status==="absent"?"":r.r3, r.status==="absent"?"":r.r3pct, r.vssFinal??"", r.final??"", r.status==="absent"?"":Math.round(r.hard*100)/100, r.catRank??"", r.distRank??"", r.schoolRank??"", r.centreRank??"", r.combRank??"",
+      r.r1??"", r.r2??"", r.status==="absent"?"":r.r3, r.status==="absent"?"":r.r3pct, iqPctOf(r)==null?"":r.iq, iqPctOf(r)==null?"":r.iqMax, iqPctOf(r)??"", r.vssFinal??"", r.final??"", r.status==="absent"?"":Math.round(r.hard*100)/100, r.catRank??"", r.distRank??"", r.schoolRank??"", r.centreRank??"", r.combRank??"",
       (r.missing||[]).map(k=>MERIT_COMPS.find(c=>c[0]===k)[1]).join(", "), r.vssFlag?"Yes":"", r.vssFlag?(r.decision==="count"?"Count":r.decision==="exclude"?"Don't count":"Pending"):"", r.catchment?"Yes":"", dobFlagLabel(r.dobFlag), r.dob?.diffText||"", (r.cheats||[]).map(c=>`${(c.reasons||[]).join(", ")} — ${c.remark||""}`).join("; "), (r.flagOut||[]).join(", ")]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...rows]), "Merit");
