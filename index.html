@@ -11830,6 +11830,7 @@ function categoryChangeList(group){
   const subsByF = new Map(); (cdSubs||[]).forEach(x=>{ if(x.openSheet) return; (subsByF.get(x.formB) || subsByF.set(x.formB, []).get(x.formB)).push(x); });
   const lvlOf = id=>contests.find(c=>c.id===id)?.contestLevel || "";
   const out = [];
+  let M = null; try{ M = computeMerit(group, meritCfgFrom(cdSettings||{})); }catch(e){ console.warn(e); }
   (studentsCache||[]).forEach(st=>{
     const ch = [];
     (st.categoryHistory||[]).forEach(h=>ch.push({...h, src:h.via==="profile"?"profile":"editor"}));
@@ -11853,7 +11854,8 @@ function categoryChangeList(group){
         : `Marked with the ${cur} key`;
     } else if(onOld.length){ state = "old"; sub = onOld[0]; how = `Result is still on the ${onOld[0].contestLevel||lvlOf(onOld[0].contestId)} paper — NOT marked with the ${cur} key`; }
     else { state = "none"; how = "No result entered yet"; }
-    out.push({st, changes:ch, from:ch[0].from, to:cur, state, how, sub, verify:sub?.verifyStatus||"", score:sub?.score??null, total:sub ? (sub.answers||[]).length : null});
+    const ranks = (M?.rows||[]).filter(r=>r.formB===st.formB && !r.openSheet).map(r=>({level:r.level, rank:r.catRank, tied:r.catRankTied, status:r.status, final:r.final}));
+    out.push({st, changes:ch, from:ch[0].from, to:cur, state, how, sub, ranks, verify:sub?.verifyStatus||"", score:sub?.score??null, total:sub ? (sub.answers||[]).length : null});
   });
   const ord = {old:0, none:1, ok:2};
   return out.sort((a,b)=>ord[a.state]-ord[b.state] || (meritNum(a.st.rollNo)??1e9)-(meritNum(b.st.rollNo)??1e9));
@@ -11867,15 +11869,17 @@ async function openCategoryChanges(group){
     root.innerHTML = `<div class="overlay" id="cc-ov"><div class="drawer wide" style="width:min(1100px,96vw);">
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;"><h2 style="margin:0; flex:1;">⇄ Category changes — ${escapeHtml(group)}</h2>
         <button class="btn small" id="cc-xlsx" ${L.length?"":"disabled"}>⬇ Excel</button><button class="btn small" id="cc-close">Close</button></div>
-      <p class="hint" style="margin:6px 0;">Every student whose category was changed (in the student editor, from the profile, by "Register again"), and what happened to their paper. A student sits the paper of their <b>current</b> category; their answers count only when the result is on that paper. ${note||""}</p>
+      <p class="hint" style="margin:6px 0;">Every student whose category was changed (in the student editor, from the profile, by "Register again"), and what happened to their paper. A student sits the paper of their <b>current</b> category; their answers count only when the result is on that paper. <b>Ranked in</b> = the category list the student is ranked in (saved Results formula); ⚠ means it is not their current category. ${note||""}</p>
       <div class="cd-kpis">${cdKpi(L.length,"Category changed")}${cdKpi(n("ok"),"Marked with the new key","good")}${cdKpi(n("old"),"Still on the old paper", n("old")?"bad":"")}${cdKpi(n("none"),"No result yet")}</div>
       ${n("old") ? `<div class="callout warn" style="margin:6px 0;">⚠ <b>${n("old")}</b> student(s) have their result on the old category's paper. Open each one → admin card → <b>"⇄ Mark with the … key"</b> to move and re-mark it.</div>` : ""}
-      ${L.length ? `<div class="table-wrap"><table class="data cd-table"><thead><tr><th>Roll</th><th>Name</th><th>Form B</th><th>Changed</th><th>When / by</th><th>Paper result</th><th>Score</th><th>Check</th><th></th></tr></thead><tbody>
+      ${L.length ? `<div class="table-wrap"><table class="data cd-table"><thead><tr><th>Roll</th><th>Name</th><th>Form B</th><th>Changed</th><th>When / by</th><th>Paper result</th><th>Score</th><th>Ranked in</th><th>Check</th><th></th></tr></thead><tbody>
         ${L.map(x=>`<tr class="${x.state==="old"?"mt-off":""}"><td class="mono">${x.st.rollNo??""}</td><td>${escapeHtml(x.st.name||"")}<div class="hint">${escapeHtml([x.st.center, x.st.testDay].filter(Boolean).join(" · "))}</div></td><td class="mono">${escapeHtml(x.st.formB)}</td>
           <td>${x.changes.map(c=>`<div><b>${escapeHtml(c.from||"—")}</b> → <b>${escapeHtml(c.to||"—")}</b> <span class="hint">(${escapeHtml(c.src)})</span></div>`).join("")}</td>
           <td class="hint" style="white-space:nowrap;">${x.changes.map(c=>`<div>${c.at?escapeHtml(new Date(c.at).toLocaleString()):"—"}${c.byName?` · ${escapeHtml(c.byName)}`:""}</div>`).join("")}</td>
           <td><span class="pill" style="${x.state==="ok"?"background:var(--accent-soft);":x.state==="old"?"background:var(--red-soft); color:var(--red);":""}">${x.state==="ok"?"✓ ":x.state==="old"?"⚠ ":""}${escapeHtml(x.how)}</span></td>
-          <td class="mono">${x.score==null?"—":`${x.score} / ${x.total}`}</td><td class="hint">${escapeHtml(VF[x.verify]||x.verify||"")}${x.sub?.hasScan?` <button class="btn small" data-cc-scan="${escapeHtml(x.sub.contestId)}|${escapeHtml(x.st.formB)}">📄</button>`:""}</td>
+          <td class="mono">${x.score==null?"—":`${x.score} / ${x.total}`}</td>
+          <td>${x.ranks.length ? x.ranks.map(k=>`<div style="white-space:nowrap;"><b>${escapeHtml(k.level)}</b> ${k.rank!=null?`#${k.rank}${k.tied?"=":""}`:`<span class="hint">not ranked (${escapeHtml(k.status)})</span>`}${k.level!==x.to?` <span class="cd-warn" title="Not the student's current category">⚠ old category</span>`:""}</div>`).join("") : `<span class="hint">—</span>`}</td>
+          <td class="hint">${escapeHtml(VF[x.verify]||x.verify||"")}${x.sub?.hasScan?` <button class="btn small" data-cc-scan="${escapeHtml(x.sub.contestId)}|${escapeHtml(x.st.formB)}">📄</button>`:""}</td>
           <td><button class="btn small" data-cc-open="${escapeHtml(x.st.formB)}">Open</button></td></tr>`).join("")}</tbody></table></div>`
         : emptyState("No category changes found for this round.")}
     </div></div>`;
@@ -11886,8 +11890,8 @@ async function openCategoryChanges(group){
     root.querySelectorAll("[data-cc-scan]").forEach(b=>b.addEventListener("click", ()=>{ const [cid, f] = b.dataset.ccScan.split("|"); openScanProof(cid, f); }));
     document.getElementById("cc-xlsx").onclick = async ()=>{
       try{ const XLSX = await loadSheetJS();
-        const rows = [["Roll","Name","Form B","Centre","Test day","From","Now","All changes","Changed by","Paper result","Score","Questions","Check"],
-          ...L.map(x=>[x.st.rollNo??"", x.st.name||"", x.st.formB, x.st.center||"", x.st.testDay||"", x.from, x.to, x.changes.map(c=>`${c.from} → ${c.to} (${c.src}${c.at?", "+new Date(c.at).toLocaleString():""})`).join("; "), x.changes.map(c=>c.byName).filter(Boolean).join("; "), x.how, x.score??"", x.total??"", VF[x.verify]||x.verify||""])];
+        const rows = [["Roll","Name","Form B","Centre","Test day","From","Now","All changes","Changed by","Paper result","Score","Questions","Ranked in","Category rank","Check"],
+          ...L.map(x=>[x.st.rollNo??"", x.st.name||"", x.st.formB, x.st.center||"", x.st.testDay||"", x.from, x.to, x.changes.map(c=>`${c.from} → ${c.to} (${c.src}${c.at?", "+new Date(c.at).toLocaleString():""})`).join("; "), x.changes.map(c=>c.byName).filter(Boolean).join("; "), x.how, x.score??"", x.total??"", x.ranks.map(k=>k.level).join("; "), x.ranks.map(k=>k.rank!=null?k.rank+(k.tied?"=":""):k.status).join("; "), VF[x.verify]||x.verify||""])];
         const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), "Category changes");
         XLSX.writeFile(wb, `${roster}_category_changes.xlsx`); logActivity("download", `Downloaded category changes — ${group}`, roster);
       }catch(err){ console.error(err); toast(err.message||"Couldn't build the file"); }
